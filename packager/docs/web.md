@@ -63,7 +63,23 @@ server = http://app:8069
 
 Application runtime configuration must bind an interface reachable by other containers, such as http://0.0.0.0:8069. Deployment provides app name resolution and networking. Container builds disable Web activation; see [installation](#installation).
 
-Packager does not start Nginx on the build machine, probe backends, issue certificates, or maintain runtime balancing state. Static-site hosting, a general rewrite language, certificate installation, and IIS/MSI are outside current common capabilities.
+Packager does not start Nginx on the build machine, probe backends, issue certificates, or maintain runtime balancing state. A general rewrite language, certificate installation, and IIS/MSI are outside current common capabilities.
+
+### Static sites
+
+Use `root = file:/opt/example/www` at the root, site or path scope to select a static target. The directory is an absolute Linux installation path, evaluated from variables without accessing the build machine. `root` and `server` are mutually exclusive within a declaration group and replace the inherited target together. Explicit child `server` declarations route API requests independently.
+
+```ini
+root = file:/opt/example/www
+[www]
+host = www.example.com
+bind!public = http://*:8081
+[www api]
+path = /api
+server = http://127.0.0.1:81
+```
+
+Nginx resolves the full request path beneath `root`, serves `index.html` for directories and returns 404 for missing files. This does not strip prefixes or add SPA history fallback. Native `root` and `alias` cannot override structured static targets. File paths in container templates use the existing resource markers. Static targets appear as `static` routes in `.bindings` without an upstream protocol or connection. `--daemon:none` keeps configuration delivery, activation and removal active without creating an application service.
 
 <a id="command"></a>
 ## Command option and input file

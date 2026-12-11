@@ -744,6 +744,8 @@ server = http://app:8069
 
 Omit server to combine packaged application bindings automatically; use an alias to restrict selection or an explicit URL for a remote backend. HTTP and native gRPC are routed independently. Adjust site settings for your environment.
 
+Static frontends use `root = file:/opt/example/www` instead of `server`. The directory is an absolute target-machine path. Static and proxy targets inherit and replace one another as a whole. Explicit child `server` settings can forward API paths while Nginx serves the remaining files. Static routes use `index.html` and return 404 for missing files. They support the same `--daemon:none` installation and Nginx activation pipeline.
+
 ### Payload and conversion are independent
 
 `--web` only converts; it does not decide whether the input `*.profile` file is packaged. Positional arguments and `--exclude` keep that responsibility. For example, `--exclude:*.profile` excludes the input file without preventing Nginx generation.

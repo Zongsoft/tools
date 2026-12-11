@@ -1535,7 +1535,7 @@ Web binding 的输入为下面一行，共 117 字节：
 | 远程路由 | 请求类别、路径、远程连接地址或显式上游池 | 以 `target.kind = remote` 标识；不计入本包监听或宿主端口发布 |
 | 上游连接 | 连接地址、Host、TLS 验证名及信任根资源引用 | 与原始监听端点分开；通配监听地址不直接作为连接地址 |
 
-本节给出 target、端点身份及远程上游池的具体 JSON 示例。每条 route 必须有 requestKind、path、target、protocol；同一站点内 requestKind + 规范 path 唯一。protocol 必须为一个具体 HTTP 版本组合；本包目标还必须从选中端点声明的能力中选出，信息不足时失败。
+本节给出 target、端点身份及远程上游池的具体 JSON 示例。每条 route 必须有 requestKind、path、target，同一站点内 requestKind + 规范 path 唯一。代理目标必须提供具体 HTTP 版本组合的 protocol，本包目标还必须从选中端点声明的能力中选出，信息不足时失败。静态目标使用 kind=static 和绝对 Linux root，仅处理 HTTP，省略上游 protocol、connection 和 policy。
 
 host 省略表示保留请求 Host。明文连接省略 tls；HTTPS 必须保存 tls 对象及显式 verify 值，制作期默认 verify=true。name 省略时仅允许从具体连接 DNS 名取得证书验证身份；使用 IP 且开启验证时必须显式 name。trust 省略表示目标运行环境的系统信任，显式值只接受绝对 `file:/` 资源引用；代理适配器负责提供实际 CA 配置，无法满足时失败。
 
@@ -1771,7 +1771,7 @@ server-tls-trust = file:/etc/demo/upstream-ca.pem
 | listener.default | false | 最终监听没有显式 default_server → 消费时不人为添加默认站点 |
 | route.requestKind | grpc / http | 绑定协议组合或显式远程连接语义 → 选择请求类别和代理方式 |
 | route.path | /opentelemetry、/、/orders | 前两项来自绑定 URL，第三项来自 profile 路径 → 按各请求类别的基路径规则匹配 |
-| target.kind | binding / remote | 自动本包目标或显式远程 URL → 决定能否关联应用容器、发布本包端口 |
+| target.kind | binding / remote / static | 自动本包目标或显式远程 URL → 决定能否关联应用容器、发布本包端口 |
 | 本包 target.binding / endpoint | B_OTLP/E_OTLP、B_WEB/E_WEB | 先选逻辑绑定，再选可连接端点 → 消费端据引用调整拓扑 |
 | remote target | 只有 kind=remote | 远程 URL 已给出连接目标 → 不伪造本地 binding/endpoint 引用 |
 | route.protocol | grpc+http2 / http1 | 从本包端点能力选定，或按显式远程 https 的普通 HTTP/1.1 语义确定 → 表示本条连接选定的能力；不同于端点完整 protocols 数组 |
@@ -2132,6 +2132,8 @@ Diagnostics 官方 OTLP exporter 使用含前缀的 Endpoint，不额外注入�
 
 `Definition.ServerGroup.Member` 属于指定的上游组，保存成员名称、连接端点和权重。例如 east/west 两项的权重 2/1 来自同一组的具名 server 设置。共用的 Endpoint、Header 和策略值仍由 Definition 组织；不把跨路由复用的值强行归入某个成员。
 
+
+静态站点使用 target.kind=static 和 target.root 的绝对 Linux 目录，不含 protocol、connection、host、tls 或 policy。root 与 server 属于同一目标声明组，继承时整组替换。Nginx 生成 root、默认 index.html 和 try_files，沿用按请求类别与原始 URI 分派的命名位置，静态目标仅服务普通 HTTP。资源目录在模板中沿用 file 标记。
 ### Nginx 生成与拓扑
 
 先生成 http 级请求类别 map，再将“类别 + 原始 URI”映射到固定命名 location；名称包含稳定的包/站点前缀。同类路径按规范长度降序，正则与参数分别转义，以忽略大小写及路径段边界匹配。目标使用静态 proxy_pass/grpc_pass，不附加 URI 后缀或 rewrite；内部 418 分派保留方法、正文和 URI，不拦截真实上游 418。gRPC 目标与无匹配响应都先检查 HTTP 承载及 POST，405 带 Allow: POST，并保留 Header、TLS、流式超时和明确的安全重试策略。

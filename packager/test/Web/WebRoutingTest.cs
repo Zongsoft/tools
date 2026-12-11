@@ -9,6 +9,38 @@ namespace Zongsoft.Tools.Packager.Tests.Web;
 public class WebRoutingTest
 {
 	[Fact]
+	public void StaticSiteKeepsApiRequestsOnTheirExplicitBackend()
+	{
+		using var files = new MigrationTestDirectory();
+		var result = Configure(files, "root=file:/opt/frontend\n[www]\nbind!public=http://*:8081\n[www api]\npath=/api\nserver=http://127.0.0.1:81\n", []);
+		var site = Assert.Single(result.Bindings.Sites);
+		var route = Route(site, "http", "/");
+
+		Assert.Equal("static", route.Target.Kind);
+		Assert.Equal("/opt/frontend", route.Target.Root);
+		Assert.Null(route.Protocol);
+		Assert.Null(route.Connection);
+		Assert.Equal("remote", Route(site, "http", "/api").Target.Kind);
+		Assert.DoesNotContain(site.Routes, item => item.RequestKind == "grpc");
+		Assert.Equal(result.Bindings.Serialize(), BindingDocument.Deserialize(result.Bindings.Serialize()).Serialize());
+		Assert.Contains("root /opt/frontend;", Configuration(result));
+		Assert.Contains("try_files $uri $uri/index.html =404;", Configuration(result));
+		Assert.Contains("proxy_pass http://127.0.0.1:81;", Configuration(result));
+		Assert.Contains("{{zongsoft:file:", Template(result));
+	}
+
+	[Theory]
+	[InlineData("root=file:relative")]
+	[InlineData("root=file://frontend")]
+	[InlineData("root=file:/opt/frontend\nserver=http://127.0.0.1:81")]
+	public void InvalidStaticTargetsFailBeforeGeneratingConfiguration(string target)
+	{
+		using var files = new MigrationTestDirectory();
+
+		Assert.Throws<DefinitionException>(() => Configure(files, "[www]\nbind!public=http://*:8081\n" + target, []));
+	}
+
+	[Fact]
 	public void AutomaticServicesSeparateKindsAndPreserveLongestPaths()
 	{
 		using var files = new MigrationTestDirectory();

@@ -165,6 +165,15 @@ partial class Configurator
 		{
 			var directives = new List<Directive>();
 			var group = route.Server;
+
+			if(group.Kind == Definition.ServerKind.Static)
+			{
+				directives.Add(Resource("root", group.Root.Value));
+				directives.Add(Expression("try_files", "$uri", "$uri/index.html", "=404"));
+				directives.AddRange(Native(route.Directives, false));
+				return directives;
+			}
+
 			var policy = group.Policy;
 			var grpc = route.Mapping.RequestKind == "grpc";
 			var prefix = grpc ? "grpc" : "proxy";

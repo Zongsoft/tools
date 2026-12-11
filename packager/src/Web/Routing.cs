@@ -46,6 +46,8 @@ internal static class Routing
 				throw DefinitionException.Create("Capability", scope.Source, "binding routes require a literal prefix and a structured server");
 			if(scope.Directives.Any(directive => directive.Name is "proxy_pass" or "grpc_pass" or "include" or "rewrite" or "try_files" or "return" or "error_page"))
 				throw DefinitionException.Create("Capability", scope.Source, "native request dispatch cannot be represented in bindings");
+			if(scope.Server.Kind == Definition.ServerKind.Static && scope.Directives.Any(directive => directive.Name is "root" or "alias"))
+				throw DefinitionException.Create("Capability", scope.Source, "static routes require a structured root");
 
 			var selected = Select(applications, scope.Server.Selector, scope.Source);
 
@@ -53,7 +55,7 @@ internal static class Routing
 				.Any(endpoint => (endpoint.Scheme is "http" or "https") && (Contains(scope.Path, endpoint.Path) || Contains(endpoint.Path, scope.Path))))
 				throw DefinitionException.Create("Conflict", scope.Source, "server binding/path: " + scope.Server.Selector);
 
-			if(scope.Server.Kind != Definition.ServerKind.Application &&
+			if(scope.Server.Kind is not (Definition.ServerKind.Application or Definition.ServerKind.Static) &&
 			   !scope.Server.Members.Any(member => Contains(scope.Path, member.Endpoint.Path) || Contains(member.Endpoint.Path, scope.Path)))
 				throw DefinitionException.Create("Conflict", scope.Source, "server path");
 		}
@@ -73,7 +75,13 @@ internal static class Routing
 				var group = scope.Server;
 				Definition.Route route;
 
-				if(group.Kind == Definition.ServerKind.Application)
+				if(group.Kind == Definition.ServerKind.Static)
+					route = kind == "http" ? scope with
+					{
+						Path = path,
+						Mapping = new("http", path, new() { Kind = "static", Root = group.Root.Value.Path }, null),
+					} : null;
+				else if(group.Kind == Definition.ServerKind.Application)
 					route = Application(scope, path, kind, Select(applications, group.Selector, scope.Source));
 				else
 					route = Remote(scope, path, kind);
@@ -87,7 +95,8 @@ internal static class Routing
 	}
 
 	private static bool Applies(Definition.ServerGroup group, string kind) =>
-		group.Kind == Definition.ServerKind.Application || (group.Members[0].Endpoint.Protocol == "grpc+http2" ? "grpc" : "http") == kind;
+		group.Kind == Definition.ServerKind.Application || group.Kind == Definition.ServerKind.Static && kind == "http" ||
+		group.Kind is Definition.ServerKind.Single or Definition.ServerKind.Pool && (group.Members[0].Endpoint.Protocol == "grpc+http2" ? "grpc" : "http") == kind;
 
 	private static BindingDocument.Binding[] Select(BindingDocument.Binding[] bindings, string selector, Diagnostic.Location source)
 	{

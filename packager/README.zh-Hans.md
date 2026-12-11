@@ -744,6 +744,8 @@ server = http://app:8069
 
 省略 server 自动组合包内应用绑定；可用别名限制选择，或用完整 URL 指定远程目标。HTTP 与原生 gRPC 分开路由。站点设置应按实际环境调整。
 
+静态前端使用 `root = file:/opt/example/www` 代替 `server`，目录为目标机器上的绝对路径。静态目标与代理目标整组继承、相互替换。子路径显式设置 `server` 可转发 API，其余路径由 Nginx 提供静态文件。静态路由默认使用 `index.html`，缺失文件返回 404。安装复用现有的 `--daemon:none` 和 Nginx 激活流程。
+
 ### 载荷与转换相互独立
 
 `--web` 只负责转换，不决定输入 `*.profile` 文件是否入包，这仍由位置参数和 `--exclude` 控制。例如 `--exclude:*.profile` 排除输入文件，但不影响生成 Nginx 配置。

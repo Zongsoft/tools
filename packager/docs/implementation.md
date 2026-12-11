@@ -1254,8 +1254,9 @@ Its digest is `025ae7cd729f6f9206ff7ba5504831755e33cd273e805563a1a71267f31d15bc`
 | --- | --- |
 | Site | Required `id`, `name`, `hosts`, `listeners`, `routes`. ID is `site:` plus lowercase name, unique within the package. Name is nonempty without whitespace/slashes. Hosts and routes can be empty; listeners cannot. |
 | Listener | Required `binding`, `endpoint`, `default`. The pair identifies an HTTP endpoint in an `nginx` binding. `default` records an explicit default site; at most one per endpoint. |
-| Route | Required `requestKind` (`http`/`grpc`), normalized `path`, `target`, concrete selected `protocol`. Category + path is unique within the site. Optional `host`, `tls`, `policy`. |
+| Route | Required `requestKind` (`http`/`grpc`), normalized `path`, `target`. Proxy targets require a concrete selected `protocol`; static targets omit it. Category + path is unique within the site. Optional `host`, `tls`, `policy`. |
 | Local target | `kind="binding"`, `binding`, `endpoint`. The pair must identify an `application` endpoint; selected protocol must be declared there. A route-level `connection` supplies scheme, host, port and path. |
+| Static target | `kind="static"`, absolute Linux `root`; HTTP only, without upstream protocol, connection or policy. |
 | Remote single target | `kind="remote"` plus a route-level `connection`; no local listener identity. |
 | Remote pool | `kind="remote"`, `balance`, `members`; no route-level connection. Members have unique case-insensitive names, positive integer weights and complete connections. At least two members. |
 
@@ -1570,6 +1571,8 @@ Reflection wraps the upstream implementation with the selected region's actual d
 
 Diagnostics OTLP exporters already append RPC paths to their configured Endpoint. Direct GrpcChannel callers use `GrpcClientHandler(path, innerHandler)` to validate and add a base path once, preserving query, metadata, streaming and cancellation without buffering. Handler/channel ownership follows DisposeHttpClient; owned chains set it true and shared chains remain caller-managed. Configuration changes to listeners, protocols, paths or service sets request restart; they do not independently reload Kestrel while retaining stale routes. Certificate rotation follows its separate facility.
 
+
+Static sites use target.kind=static and target.root with an absolute Linux directory. They omit protocol, connection, host, tls and policy. Root and server form one target declaration group and replace inherited targets as a whole. Nginx emits root, the default index.html and try_files within the existing request-kind/original-URI named-location dispatch. Static targets serve ordinary HTTP only. Directory resources use the existing file template marker.
 ### Nginx generation and topology
 
 Generate an HTTP-level request-category map, then a category/original-URI map to stable package/site-prefixed named locations. Order same-category ranges by normalized path length. Use escaped case-insensitive expressions with segment boundaries, static proxy_pass/grpc_pass targets and no URI suffix/rewrite. An internal 418 dispatch preserves method/body/URI; do not intercept genuine upstream 418 responses. Include explicit gRPC protocol/method checks, headers, TLS, timeouts and safe retry policy.

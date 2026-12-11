@@ -63,7 +63,23 @@ server = http://app:8069
 
 应用运行配置应监听其他容器可访问的接口，如 http://0.0.0.0:8069。部署系统提供 app 的解析和网络；容器构建时关闭 Web 激活，见[安装流程](#installation)。
 
-打包器生成配置，不在构建机启动 Nginx、探测后端、签发证书或维护负载均衡运行状态。静态文件服务、通用重写语言、证书安装和 IIS/MSI 不属于当前公共配置能力。
+打包器生成配置，不在构建机启动 Nginx、探测后端、签发证书或维护负载均衡运行状态。通用重写语言、证书安装和 IIS/MSI 不属于当前公共配置能力。
+
+### 静态站点
+
+根、站点和路径作用域使用 `root = file:/opt/example/www` 选择静态目标。目录是目标 Linux 上的绝对安装路径，支持变量求值，不访问制作机目录。同一声明组的 `root` 与 `server` 互斥，覆盖时整组替换父级目标。子路径显式设置 `server`，可以独立转发 API 请求。
+
+```ini
+root = file:/opt/example/www
+[www]
+host = www.example.com
+bind!public = http://*:8081
+[www api]
+path = /api
+server = http://127.0.0.1:81
+```
+
+Nginx 在根目录下按完整请求路径查找文件，目录默认使用 `index.html`，文件缺失返回 404。该行为不移除路径前缀，不提供 SPA history 回退。原生 `root`、`alias` 不能覆盖结构化静态目标。容器模板中的目录沿用资源标记。`.bindings` 使用 `static` 目标记录静态路由，省略上游协议和连接。`--daemon:none` 保留配置交付、激活和移除流程，不创建应用服务。
 
 <a id="command"></a>
 ## 命令选项与输入文件

@@ -233,6 +233,14 @@ partial class Definition
 		#region 后端策略
 		private ServerGroup Server(Settings values, Diagnostic.Location source)
 		{
+			if(values.Servers.Any(entry => entry.Name.Equals("root", StringComparison.OrdinalIgnoreCase)))
+			{
+				if(values.Servers.Count != 1)
+					throw DefinitionException.Create("Conflict", source, "root/server");
+
+				return new(ServerKind.Static, [], null, Root: this.Resource(values.Servers[0], false));
+			}
+
 			var members = new List<ServerGroup.Member>();
 			var pool = values.Servers.Count > 0 && values.Servers[0].Name.Contains('!');
 			var kind = pool ? ServerKind.Pool : ServerKind.Application;

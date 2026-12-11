@@ -28,7 +28,7 @@ partial class Definition
 	internal sealed record Model(IReadOnlyList<Site> Sites, IReadOnlyList<Diagnostic> Diagnostics);
 	internal sealed record Site(string Name, IReadOnlyList<string> Hosts, IReadOnlyList<Binding> Bindings, Certificate Certificates, IReadOnlyList<Route> Routes, IReadOnlyList<RawDirective> Directives, Diagnostic.Location Source, Route Default = null);
 	internal sealed record Route(string Name, string Path, MatchKind Match, ServerGroup Server, IReadOnlyList<Header> Headers, bool WebSocket, IReadOnlyList<RawDirective> Directives, Diagnostic.Location Source, BindingDocument.SiteRoute Mapping = null);
-	internal sealed record ServerGroup(ServerKind Kind, IReadOnlyList<ServerGroup.Member> Members, ServerPolicy Policy, string Selector = null)
+	internal sealed record ServerGroup(ServerKind Kind, IReadOnlyList<ServerGroup.Member> Members, ServerPolicy Policy, string Selector = null, ResourceReference? Root = null)
 	{
 		internal readonly record struct Member(string Name, Endpoint Endpoint, BigInteger Weight);
 	}
@@ -50,6 +50,6 @@ partial class Definition
 	internal readonly record struct RawDirective(string Name, string Suffix, string Value, Diagnostic.Location Source);
 
 	internal enum MatchKind { Prefix, Exact, Regex }
-	internal enum ServerKind { Application, Single, Pool }
+	internal enum ServerKind { Application, Single, Pool, Static }
 	internal sealed record Rules(string Hoster);
 }

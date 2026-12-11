@@ -177,7 +177,7 @@ partial class Definition
 			{
 				"bind" or "host" or "certificate" or "certificate-key" => depth == 1,
 				"path" or "match" => depth == 2,
-				"server" or "header" or "websocket" or "forwarded" or
+				"root" or "server" or "header" or "websocket" or "forwarded" or
 				"server-balance" or "server-failure-count" or "server-failure-timeout" or
 				"server-retry" or "server-retry-count" or "server-affinity" or "server-affinity-cookie" or
 				"server-tls-verify" or "server-tls-trust" or "server-tls-name" or

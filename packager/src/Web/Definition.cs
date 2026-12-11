@@ -68,7 +68,7 @@ internal sealed partial class Definition
 
 	private sealed record Declaration(string Name, string Value, Diagnostic.Location Source, object Owner)
 	{
-		internal bool IsServer => this.Name.Equals("server", StringComparison.OrdinalIgnoreCase) || this.Name.StartsWith("server!", StringComparison.OrdinalIgnoreCase);
+		internal bool IsServer => this.Name.Equals("root", StringComparison.OrdinalIgnoreCase) || this.Name.Equals("server", StringComparison.OrdinalIgnoreCase) || this.Name.StartsWith("server!", StringComparison.OrdinalIgnoreCase);
 	}
 	#endregion
 }

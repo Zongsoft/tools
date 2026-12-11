@@ -261,6 +261,9 @@ internal sealed class BindingDocument
 
 		static bool IsInvalidRouteProtocol(SiteRoute route)
 		{
+			if(route.Target.Kind == "static")
+				return route.RequestKind != "http" || route.Protocol != null;
+
 			return !NetworkProtocol.TryParse(route.Protocol, out var protocol) || protocol.ToString() != route.Protocol ||
 				protocol.HttpVersion == 0 || (route.RequestKind == "grpc") != (protocol.Name == "grpc");
 		}
@@ -277,6 +280,19 @@ internal sealed class BindingDocument
 	private static void Validate(SiteRoute route, Dictionary<string, Binding> bindings)
 	{
 		var target = route.Target;
+		if(target.Kind == "static")
+		{
+			if(string.IsNullOrEmpty(target.Root) || !target.Root.StartsWith('/') || target.Root.StartsWith("//", StringComparison.Ordinal) ||
+			   target.Root.Any(char.IsControl) || target.Root.Contains('\\') || target.Binding != null || target.Endpoint != null ||
+			   target.Members != null || target.Balance != null || route.Connection != null || route.Host != null || route.Tls != null || route.Policy != null)
+				throw CreateException("/sites/routes/target", "static-target");
+
+			return;
+		}
+
+		if(target.Root != null)
+			throw CreateException("/sites/routes/target/root", "target");
+
 		if(target.Kind == "binding")
 		{
 			var endpoint = NormalizeEndpoint(GetEndpoint(bindings, target.Binding, target.Endpoint, "application"));
@@ -402,6 +418,7 @@ internal sealed class BindingDocument
 	private static SiteRoute NormalizeRoute(SiteRoute route) => new(route.RequestKind, route.Path, new RouteTarget
 	{
 		Kind = route.Target.Kind,
+		Root = route.Target.Root,
 		Binding = route.Target.Binding,
 		Endpoint = route.Target.Endpoint,
 		Balance = route.Target.Balance,
@@ -752,7 +769,6 @@ internal sealed class BindingDocument
 		[JsonRequired]
 		public RouteTarget Target { get; init; } = target;
 		/// <summary>获取选定的协议组合。</summary>
-		[JsonRequired]
 		public string Protocol { get; init; } = protocol;
 		/// <summary>获取上游连接地址。</summary>
 		public Connection Connection { get; init; } = connection;
@@ -767,9 +783,11 @@ internal sealed class BindingDocument
 	/// <summary>表示本包端点或显式远程目标。</summary>
 	public sealed class RouteTarget
 	{
-		/// <summary>获取目标类别：binding 或 remote。</summary>
+		/// <summary>获取目标类别：binding、remote 或 static。</summary>
 		[JsonRequired]
 		public string Kind { get; init; }
+		/// <summary>获取静态文件的绝对根目录。</summary>
+		public string Root { get; init; }
 		/// <summary>获取本包绑定身份。</summary>
 		public string Binding { get; init; }
 		/// <summary>获取绑定内的端点身份。</summary>
