@@ -325,6 +325,8 @@ All options below belong to the component-list forms; with a `.container` input 
 | `--refresh[:boolean]` | `false` | Rebuild the shared application runtime environments needed by this build and resolve their operating-system bases again. |
 | `--title:<text>`, `--description:<text>` | empty | Descriptive manifest metadata. |
 
+A bare `--refresh` enables refresh. The command line takes precedence over the source `.env`, the system environment and the default. You can use a template such as `--refresh:${rebuild}`. Accepted values are `true/false`, `1/0`, `yes/no`, `on/off`, `enable/disable` and `enabled/disabled`. Empty or invalid values fail before planning or building writes any output.
+
 With a `.container` input, `plan` does not refresh, and `--refresh` never changes infrastructure image tags, bootstrap packages or preview caches.
 
 ### Paths and output names

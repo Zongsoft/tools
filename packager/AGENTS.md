@@ -8,7 +8,8 @@
 
 ## 职责与契约
 
-- PackCommand 解析源目录，VersionFile 优先用 [Zongsoft.Core](https://github.com/Zongsoft/framework/tree/main/Zongsoft.Core) ApplicationManifest 读取直属 .edition，仅缺失时以 ApplicationIdentifier 读取 .version；清单按显式 Edition、Current、唯一 Edition 或顶层版本选择。成功后清单输入成组回写 .edition 和 .version，缺失的 .version 创建；标识输入只更新 .version；两者均无则成组创建两者，不覆盖并发创建的文件。保存清单时将选中 Edition 设为 Current，标识保存最终身份。最终身份确定后建立本次命令独立的 PackageOptions 选项对象，并传给包、脚本和文本来源，不保留进程级变量状态。tar 归档与脚本成组发布，deb/rpm 单文件发布；成功制包后才保存源版本文件，单文件原子保存，双文件失败回滚，保存失败保留包并报错。
+- PackCommand 解析源目录，VersionFile 优先用 [Zongsoft.Core](https://github.com/Zongsoft/framework/tree/main/Zongsoft.Core) ApplicationManifest 读取直属 .edition，仅缺失时以 ApplicationIdentifier 读取 .version；清单按显式 Edition、Current、唯一 Edition 或顶层版本选择。启用回写并制包成功后，清单输入成组回写 .edition 和 .version，缺失的 .version 创建；标识输入只更新 .version；两者均无则成组创建两者，不覆盖并发创建的文件。保存清单时将选中 Edition 设为 Current，标识保存最终身份。最终身份确定后建立本次命令独立的 PackageOptions 选项对象，并传给包、脚本和文本来源，不保留进程级变量状态。tar 归档与脚本成组发布，deb/rpm 单文件发布；成功制包后才保存源版本文件，单文件原子保存，双文件失败回滚，保存失败保留包并报错。
+- `--writeback` 默认关闭，单独指定时开启。`--writeback:false` 仅跳过源版本文件保存，身份读取与校验、包内 `.version`、输出目录规则和 `--overwrite` 行为保持不变。非法开关值应在生成产物前报错。
 - 源直属 .edition 及安装根 .edition 目标不进入载荷。包内 .version 通过 ApplicationIdentifier.Save(Stream) 写入内存，强制替换同目标旧条目；验证解析后的身份，不约束末尾有无换行。所有编码器经 Entry.OpenRead 读取。
 - Package 是跨格式模型，Generator 编码容器；ApplicationHost 一次解析宿主及服务来源，Scriptor.Systemd 负责服务与生命周期组合。自动生成的服务文件直接以内存条目入包，先验证文件名和存在的宿主候选目录。tar/deb/rpm 保持路径、排除、权限和阶段意图一致，各自遵循格式规范。
 - Web/Definition 通过 [Zongsoft.Core](https://github.com/Zongsoft/framework/tree/main/Zongsoft.Core) Profile 的 Directives = { ProfileDirectiveOptions.Import(ProfileDirectiveBehavior.Strict) } 和读取回调收集声明，先处理覆盖再求值。Configurator.Nginx 生成安装根 .web/nginx/<PackageName>.conf；普通载荷是否包含 Profile 仍由 arguments/exclude 决定，生成目标冲突失败。Delivered 在生命周期之前完成弃用清理与 Tar 重定位，DESTDIR 只交付；HOSTER_WEB_ACTIVATION 控制新链接与 Nginx 操作，弃用和普通卸载仍清理本包文件/匹配链接。Web 步骤独立于自定义主钩子和 daemon 开关。

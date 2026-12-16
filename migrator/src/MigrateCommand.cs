@@ -37,7 +37,7 @@ namespace Zongsoft.Tools.Migrator;
 [CommandOption("edition", typeof(string))]
 [CommandOption("architecture", typeof(string), "X64")]
 [CommandOption("output", typeof(string))]
-[CommandOption("overwrite", typeof(string), "False")]
+[CommandOption("overwrite", typeof(string), DefaultValue = false)]
 [CommandOption("title", typeof(string))]
 [CommandOption("summary", typeof(string))]
 [CommandOption("description", typeof(string))]
@@ -84,9 +84,7 @@ public sealed partial class MigrateCommand : CommandBase<CommandContext>
 		var prefix = name + (string.IsNullOrWhiteSpace(edition) ? "" : "-" + edition) + "(migrate)@" + version + "_" + runtime;
 		var archive = prefix + ".tar.gz";
 		var launcher = prefix + (platform == "win" ? ".cmd" : ".sh");
-		var cmdlet = new CommandLine.Cmdlet(context.Command.Name);
-		cmdlet.Options.Add(new(CommandLine.CmdletOptionKind.Fully, "overwrite", options["overwrite"]));
-		var overwrite = new CommandContext(context.Executor, cmdlet, context.Command, null).Options.Switch("overwrite");
+		var overwrite = context.Options.Switch("overwrite", evaluator.GetOption);
 		Generator.CheckMigrationOutputs(output, archive, launcher, overwrite);
 
 		var plan = new MigrationLoader(options.Evaluator).Load(context.Arguments, Environment.CurrentDirectory, migrationName, version.ToString(), runtime);

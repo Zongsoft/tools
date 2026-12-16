@@ -38,7 +38,7 @@ internal class Program
 		{
 			Utility.WriteOutput(Console.Out, Utility.FormatHelp("dotnet-migrate", "<input.migration> ... --name:<name> --platform:linux|windows [options]",
 				"[--version:<version-or-path>] [--edition:<edition>]",
-				"[--architecture:x64|arm64] [--output:<directory>] [--overwrite:true|false]",
+				"[--architecture:x64|arm64] [--output:<directory>] [--overwrite[:true|false]]",
 				"[--title:<text>] [--summary:<text>] [--description:<text>]",
 				"[--<variable>:<value>]"));
 			return 0;

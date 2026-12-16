@@ -169,6 +169,33 @@ public sealed class PlanningTest : IDisposable
 		Assert.False(make.Root.ContainsKey("mode"));
 	}
 
+	[Theory]
+	[InlineData(null, true)]
+	[InlineData("--refresh:disabled", false)]
+	[InlineData("--refresh=${rebuild}", false)]
+	[InlineData("--refresh", true)]
+	public void RefreshUsesTheSourceProfileAndCommandPrecedence(string option, bool expected)
+	{
+		File.WriteAllText(Path.Combine(_root, ".env"), "refresh=on\nrebuild=off\n");
+		string[] arguments = ["redis", "--source:" + _root, "--name:example", "--version:1.0", "--distribution:debian"];
+		var context = CreateContext(option == null ? arguments : [.. arguments, option]);
+		var manifest = ManifestFactory.Create(context, planning: true);
+
+		Assert.Equal(expected, context.Options.Switch("refresh", manifest.Evaluator.GetOption));
+		Assert.False(manifest.Root.ContainsKey("refresh"));
+	}
+
+	[Fact]
+	public async Task InvalidRefreshFailsBeforeWritingThePlanAsync()
+	{
+		File.WriteAllText(Path.Combine(_root, ".env"), "rebuild=typo\n");
+		var context = CreateContext("redis", "--source:" + _root, "--name:example", "--version:1.0", "--distribution:debian", "--refresh:${rebuild}");
+		var exception = await Assert.ThrowsAsync<CommandOptionValueException>(async () => await ((ICommand)new PlanCommand()).ExecuteAsync(context, TestContext.Current.CancellationToken));
+
+		Assert.Equal("refresh", exception.OptionName);
+		Assert.Empty(Directory.GetFiles(_root, "*.container"));
+	}
+
 	[Fact]
 	public void RefreshIsAnExecutionOptionAndIsNeverWrittenToTheManifest()
 	{

@@ -129,6 +129,8 @@ Podman 的 manifest inspect 若把已知 OCI/Docker 单镜像投影为 manifests
 
 文件缓存根为 Windows `%LOCALAPPDATA%/Zongsoft/containerizer`；Linux 使用绝对 `XDG_CACHE_HOME`，否则 `~/.cache`，再追加 `Zongsoft/containerizer`。公共运行环境位于 `runtime/<engine>/<profile>/`。
 
+制作命令确定源目录后，通过 `context.Options.Switch("refresh", manifest.Evaluator.GetOption)` 展开并校验刷新开关。`plan` 只校验开关，不刷新缓存。开关不写入清单。
+
 公共运行环境用单项锁协调。同一次制作同一环境最多 refresh 一次；refresh 也重新解析所需系统底图。新一代归档完整生成并校验后，原子替换 `environment.json` 指针；失败保留旧代。读取者持锁复制所选代，再清理过期归档。没有按时间自动过期的策略；缓存不包含应用配置、业务数据或数据库初始化结果。
 
 手动清理前停止使用该缓存的制作/预演，只删除明确识别的缓存项。不要在活动进程持锁时删除 locks 目录，不要用全局镜像/卷 prune 代替定向清理；交付历史和现场升迁状态不属于这些可再生缓存。

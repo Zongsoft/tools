@@ -7,6 +7,7 @@
 		<PackAsTool>true</PackAsTool>
 		<ToolCommandName>dotnet-pack</ToolCommandName>
 		<PackageDescription>The Zongsoft Packaging .NET Tool.</PackageDescription>
+		<PackageReleaseNotes>默认不再回写源目录的 .edition 和 .version。需要保留原有回写行为的脚本请显式传入 --writeback=true。 Source .edition and .version files are no longer updated by default. Pass --writeback=true to keep updating them after successful packaging.</PackageReleaseNotes>
 		<Product>Zongsoft Packaging Tool</Product>
 		<Description>Zongsoft Application Packaging Tool.</Description>
 		<PackageProjectUrl>https://github.com/Zongsoft/tools/tree/main/packager</PackageProjectUrl>

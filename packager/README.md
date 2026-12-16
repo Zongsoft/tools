@@ -46,7 +46,7 @@ Package formats are written directly in .NET without calling external `tar`, `dp
 - **Generated services:** creates a systemd service when no .service file is supplied; the application configuration controls its listeners.
 - **Complete lifecycle:** generates install and uninstall scripts for every format, with custom hooks and pre/post snippets.
 - **Flexible payload selection:** explicit files, recursive directories, path-segment globbing (including `**`), exclusion patterns, target aliases, and root-level entries such as `/etc/nginx/conf.d/zongsoft.web.conf`.
-- **Application versioning:** reads and updates the source directory's `.edition` manifest (falling back to `.version`), including multiple _**E**ditions_.
+- **Application versioning:** reads the source `.edition` manifest or `.version` identifier and supports multiple Editions. Use `--writeback` to save the selected version in the source directory after successful packaging.
 - **Web hosting configuration:** generates Nginx site configuration from `web.profile` and activates it at install time.
 - **Migration integration:** includes artifacts produced by the independent [migrator tool](../migrator/README.md) and runs them at install time.
 - **Variables:** `${name}` references, with values from environment variables and `.env` files.
@@ -66,7 +66,7 @@ A single packaging run performs these steps in order:
 4. **Collect package entries:** select payload files from positional arguments and `--exclude`.
 5. **Generate supporting content:** systemd service, lifecycle scripts, Nginx configuration, migration artifacts.
 6. **Encode and write:** produce `.tar.gz` (with its `.sh` companion), `.deb`, or `.rpm`.
-7. **Save the version:** save source version files only after packaging succeeds; when `.edition` exists, write back both `.edition` and `.version`.
+7. **Save the version** in the source directory after successful packaging if `--writeback` is enabled.
 
 ### Key terms
 
@@ -193,6 +193,8 @@ dotnet-pack deb ^
 | `bin/${compilation}/${framework}:~` | The `~` directory alias places the build output directly at the installation root. |
 
 > 💡 **Tip:** Replace `deb` with `tar` or `rpm` to build the other formats. When building the same format again, use another output directory or add `--overwrite`.
+>
+> The hosting script adds `--overwrite=true` to replace existing packages and `--writeback=true` to update the source version files. Both options default to `false` when running `dotnet-pack` directly.
 
 When source is daemon, the root script generates `zongsoft.daemon.service` and pass `Environment` and `DOTNET_ENVIRONMENT`. When source is terminal, it passes the same variables with `--daemon:disabled`; this does not set process variables for an interactive terminal. All three hosts can include existing migration artifacts without creating them. First run `migrate.cmd` from the hosting root, then enter `zongsoft` at the root script's migration prompt. See the [hosting README](https://github.com/Zongsoft/hosting/blob/main/README.md#installation-and-migration-packages) for complete script parameters; this README defines the tool's behavior.
 
@@ -265,6 +267,7 @@ Ordinary file packaging needs neither `--framework` nor `--compilation`; these o
 | Option | Default | Description |
 | --- | --- | --- |
 | `--source:<path>` | current directory | Source directory to package. |
+| `--writeback[:boolean]` | `false` | Save the source `.edition` and `.version` files after successful packaging. |
 | `--output:<path>` | source directory | Package output directory. Always treated as a directory, with or without a trailing separator; file names are not supported. Relative paths resolve from `--source`. |
 | `--exclude:<patterns>` | empty | File patterns skipped while loading entries; separate multiple patterns with commas or semicolons. |
 | `--overwrite[:boolean]` | `false` | Overwrite existing artifacts; a tar archive and its installer are committed as a group. |
@@ -352,7 +355,7 @@ RPM Provides and Conflicts entries support `name`, `name = version`, `name >= ve
 
 ### Option value conventions
 
-- **Booleans:** `--overwrite` is equivalent to `--overwrite:true`. Explicit values can be `true/false`, `1/0`, `yes/no`, `on/off`, `enable/disable`, or `enabled/disabled`.
+- **Booleans:** `--overwrite` and `--writeback` are true when supplied without a value. Explicit values can be `true/false`, `1/0`, `yes/no`, `on/off`, `enable/disable`, or `enabled/disabled`.
 - **Enumerations:** follow the [conversion rules](https://github.com/Zongsoft/framework/blob/main/Zongsoft.Core/src/Common/Convert.cs) of [Zongsoft.Core](https://github.com/Zongsoft/framework/tree/main/Zongsoft.Core) without checking whether the member is defined; supply valid values.
 - **Output conflicts:** checked before packaging and again before commit; existing artifacts remain if generation fails.
 
@@ -499,6 +502,19 @@ The source directory's direct `.edition` is never payload, even when explicitly 
 
 ### Saving the source manifest or version identifier
 
+By default, Packager leaves the source `.edition` and `.version` files untouched. This lets several CI jobs share the same build output. The following command reads `./dist` and writes the archive and installer to its sibling `./packages`. The packaged `.version` records version `2.0.0`.
+
+```sh
+dotnet-pack tar --source:./dist --output:../packages \
+  --platform:linux --name:example --version:2.0.0 --daemon:none
+```
+
+The option applies to `tar`, `deb`, and `rpm`. With writeback disabled, Packager still reads source version files, validates the application identity, and selects the Edition. The separate `--overwrite` option controls replacement of existing packages and installers.
+
+The output directory can still be the source directory or a subdirectory. Relative output paths start at `--source`. For a read-only source mount, choose writable locations outside the mount for both `--output` and the system temporary directory. On Windows, use `/` in paths to avoid template escape sequences.
+
+To keep automatic updates in existing scripts, pass `--writeback=true`. A bare `--writeback` also enables updates. Packager validates both `--overwrite` and `--writeback` after variable expansion. Empty or invalid Boolean values fail before output creation. When writeback is enabled, the following rules apply after packaging succeeds.
+
 | Files found before packaging | Save after success |
 | --- | --- |
 | `.edition`, with or without `.version` | Rewrite both `.edition` and `.version`; create `.version` if missing. |
@@ -507,7 +523,7 @@ The source directory's direct `.edition` is never payload, even when explicitly 
 
 Only the selected manifest Edition's version changes, and the final named Edition becomes Current. Other Editions retain their names, versions and order; comments and blank lines follow [Zongsoft.Core](https://github.com/Zongsoft/framework/tree/main/Zongsoft.Core)'s preservation rules. Manifests use UTF-8 without BOM and CRLF; identifiers use [Zongsoft.Core](https://github.com/Zongsoft/framework/tree/main/Zongsoft.Core)'s serialization. A trailing LF or CRLF is optional and does not affect identifier parsing.
 
-Source files are saved only after all package artifacts succeed. Single-file saves are atomic; creating or updating both files uses grouped publication with rollback. When neither file existed, concurrently created files are not overwritten. Parse, validation, or packaging failures leave source files unchanged. If saving fails, the command reports the source paths and the already generated package, retains the package, and returns an error.
+With writeback enabled, Packager waits until all package artifacts are published before saving the source files. Single-file saves are atomic; creating or updating both files uses grouped publication with rollback. When neither file existed, concurrently created files are not overwritten. Parse, validation, or packaging failures leave source files unchanged. If saving fails, the command reports the source paths and the already generated package, retains the package, and returns an error.
 
 ## Package entries
 
@@ -848,10 +864,10 @@ All variables, including `framework`, use the first successful lookup: null, emp
 ### Expansion rules
 
 - Variables expand lazily and recursively: unused invalid references do not block packaging, while referenced unknown, cyclic, or over-64-level references fail.
-- Option text is kept until used. After `source` is located, explicit `name`, `edition`, and `version` expand before validating the source `.edition` manifest or `.version` identifier and converting the version; `platform`, `architecture`, and `overwrite` also expand before conversion.
+- Option text is kept until used. After `source` is located, explicit `name`, `edition`, and `version` expand before validating the source `.edition` manifest or `.version` identifier and converting the version; `platform`, `architecture`, `overwrite`, and `writeback` also expand before conversion.
 - `name`, `edition`, and `version` come only from the source `.edition` manifest or `.version` identifier and explicit identity options; same-named environment or `.env` variables never replace the identity, although explicit options may reference `.env` variables. Identity values available only from the source `.edition` manifest or `.version` identifier cannot locate that source directory.
 - The final identity and resolved `source` and `output` override same-named values in the collection.
-- `--migration` requires explicit activation; `--overwrite` can come from the environment or `.env` and be overridden on the command line.
+- `--migration` requires explicit activation. Both `--overwrite` and `--writeback` accept values from `.env` or the environment, with command-line values taking priority.
 
 Pass a literal `${APP_VERSION}` for the packager to expand (use single quotes in Bash to prevent shell expansion), or let the shell expand values directly:
 

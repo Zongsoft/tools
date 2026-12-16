@@ -79,6 +79,12 @@ public partial class Deployer
 	#endregion
 
 	#region 内部属性
+	/// <summary>需要在构建部署计划前校验的布尔开关。</summary>
+	internal static IReadOnlySet<string> Switches { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+	{
+		EXPANSION_OPTION, IGNOREDEPLOYMENTFILE_OPTION, "offline", "prerelease", "dry-run", "explain", "locked", "prune",
+	};
+
 	internal DeploymentSession Session { get; private set; }
 	internal Overwrite Overwrite { get; private set; }
 	#endregion
@@ -121,6 +127,9 @@ public partial class Deployer
 			this.Overwrite = GetOverwrite(this.Evaluator);
 
 			ValidateVerbosity(this.Evaluator);
+
+			foreach(var name in Switches)
+				Flag(this.Evaluator, name);
 
 			this.Session.Validate(root);
 
@@ -326,21 +335,10 @@ public partial class Deployer
 
 	internal static bool Flag(TemplateEvaluator evaluator, string key)
 	{
-		if(!evaluator.TryGetOption(key, out var value))
-			return false;
+		var value = evaluator.GetOption(key);
 
-		if(string.IsNullOrEmpty(value))
-			return true;
-
-		// 部署器使用变量字典，按 Core Switch 的判断顺序处理展开后的值。
-		if(Zongsoft.Common.Convert.TryConvertValue<bool>(value, out var result))
-			return result;
-
-		return string.Equals(value, "1", StringComparison.OrdinalIgnoreCase) ||
-			string.Equals(value, "on", StringComparison.OrdinalIgnoreCase) ||
-			string.Equals(value, "yes", StringComparison.OrdinalIgnoreCase) ||
-			string.Equals(value, "enable", StringComparison.OrdinalIgnoreCase) ||
-			string.Equals(value, "enabled", StringComparison.OrdinalIgnoreCase);
+		return Zongsoft.Common.Convert.TryConvertValue<bool>(value?.Trim(), out var enabled) ?
+			enabled : throw new CommandOptionValueException(key, value);
 	}
 
 	internal static Overwrite GetOverwrite(TemplateEvaluator evaluator)

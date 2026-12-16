@@ -35,6 +35,51 @@ public sealed class ProgramEntryTest
 	}
 
 	[Theory]
+	[InlineData("dry-run")]
+	[InlineData("offline")]
+	[InlineData("explain")]
+	[InlineData("locked")]
+	[InlineData("prune")]
+	[InlineData("prerelease")]
+	[InlineData("expansion")]
+	[InlineData("ignoreDeploymentFile")]
+	public async Task Main_InvalidSwitchFailsBeforePlanningOrWritingAsync(string name)
+	{
+		using var fixture = new DeploymentFixture();
+		fixture.Write("source/file.txt", "replacement");
+		fixture.Write("source/.env", "flag=typo\n");
+		var retained = fixture.Write("target/retained.txt", "original");
+		var source = Path.GetDirectoryName(fixture.Manifest("file.txt\ndelete:retained.txt")).Replace('\\', '/');
+
+		var code = await RunAsync(["--source:" + source, "--output:../target", "--report:../report.json", "--" + name + "=${flag}"]);
+
+		Assert.Equal(1, code);
+		var plan = DeploymentPlan.Load(Path.Combine(fixture.Root, "report.json"));
+		Assert.False(plan.Succeeded);
+		Assert.Empty(plan.Operations);
+		Assert.False(File.Exists(Path.Combine(fixture.OutputDirectory, "file.txt")));
+		Assert.Equal("original", File.ReadAllText(retained));
+	}
+
+	[Fact]
+	public async Task Main_BareAndResolvedSwitchesOverrideProfileAsync()
+	{
+		using var fixture = new DeploymentFixture();
+		fixture.Write("source/file.txt", "content");
+		fixture.Write("source/.env", "dry_run=false\npreview=ON\n");
+		var source = Path.GetDirectoryName(fixture.Manifest("file.txt")).Replace('\\', '/');
+		var output = Path.Combine(fixture.OutputDirectory, "file.txt");
+		string[] arguments = ["--source:" + source, "--output:../target", "--offline"];
+
+		Assert.Equal(0, await RunAsync([.. arguments, "--dry-run"]));
+		Assert.False(File.Exists(output));
+		Assert.Equal(0, await RunAsync([.. arguments, "--dry-run=${preview}"]));
+		Assert.False(File.Exists(output));
+		Assert.Equal(0, await RunAsync([.. arguments, "--dry-run:off"]));
+		Assert.Equal("content", File.ReadAllText(output));
+	}
+
+	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]
 	public async Task Main_MissingRequiredInputsFailBeforeAnyWriteOrDeleteAsync(bool dryRun)

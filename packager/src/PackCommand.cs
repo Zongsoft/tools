@@ -43,7 +43,8 @@ namespace Zongsoft.Tools.Packager;
 [CommandOption(EXCLUDE_OPTION, typeof(string))]
 [CommandOption(MIGRATION_OPTION, typeof(string))]
 [CommandOption(WEB_OPTION, typeof(string))]
-[CommandOption(OVERWRITE_OPTION, typeof(string), "False")]
+[CommandOption(OVERWRITE_OPTION, typeof(string), DefaultValue = false)]
+[CommandOption(WRITEBACK_OPTION, typeof(string), DefaultValue = false)]
 [CommandOption(HOMEPAGE_OPTION, typeof(string), DEFAULT_HOMEPAGE)]
 [CommandOption(TITLE_OPTION, typeof(string))]
 [CommandOption(LICENSE_OPTION, typeof(string))]
@@ -109,6 +110,7 @@ public abstract partial class PackCommand<TPackage> : CommandBase<CommandContext
 	protected const string PREUNINSTALLED_OPTION = PackageOptions.ScriptOptions.PREUNINSTALLED;
 	protected const string POSTUNINSTALLED_OPTION = PackageOptions.ScriptOptions.POSTUNINSTALLED;
 
+	private const string WRITEBACK_OPTION = "writeback";
 	private const string DEFAULT_COMPILATION = "Release";
 	private const string DEFAULT_MAINTAINER = "Zongsoft";
 	private const string DEFAULT_HOMEPAGE = "https://github.com/Zongsoft";
@@ -158,9 +160,8 @@ public abstract partial class PackCommand<TPackage> : CommandBase<CommandContext
 		evaluator.SetVariable(SOURCE_OPTION, Path.GetFullPath(source).Replace('\\', '/'));
 
 		var options = new PackageOptions(evaluator);
-		var cmdlet = new CommandLine.Cmdlet(context.Command.Name);
-		cmdlet.Options.Add(new(CommandLine.CmdletOptionKind.Fully, OVERWRITE_OPTION, options[OVERWRITE_OPTION]));
-		var overwrite = new CommandContext(context.Executor, cmdlet, context.Command, null).Options.Switch(OVERWRITE_OPTION);
+		var overwrite = context.Options.Switch(OVERWRITE_OPTION, evaluator.GetOption);
+		var writeback = context.Options.Switch(WRITEBACK_OPTION, evaluator.GetOption);
 		var output = options.Output ?? source;
 
 		options[SOURCE_OPTION] = source = Path.GetFullPath(source).Replace('\\', '/');
@@ -171,7 +172,7 @@ public abstract partial class PackCommand<TPackage> : CommandBase<CommandContext
 		if(package == null)
 			return ValueTask.FromResult<object>(null);
 
-		//确保输出目录存在
+		//加载外部升迁产物
 		var migration = context.Options.GetValue<string>(MIGRATION_OPTION, null);
 		if(!string.IsNullOrWhiteSpace(migration))
 			package.Migration = Migration.Load(package, migration);
@@ -205,7 +206,8 @@ public abstract partial class PackCommand<TPackage> : CommandBase<CommandContext
 			throw new IOException(string.Format(Properties.Resources.PackageFileAlreadyExists_Message, exception.FilePath), exception);
 		}
 
-		versionFile.Save(Path.Combine(output, package.FileName));
+		if(writeback)
+			versionFile.Save(Path.Combine(output, package.FileName));
 
 		//输出安装包制作成功
 		Terminal.WriteLine(Utility.FormatOutput(Properties.Resources.PackageGeneratedSuccessfully_Message, CommandOutletColor.DarkGreen, Path.Combine(output, package.FileName)));

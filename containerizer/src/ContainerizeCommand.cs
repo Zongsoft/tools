@@ -39,16 +39,17 @@ namespace Zongsoft.Tools.Containerizer;
 [CommandOption("migration", typeof(string))]
 [CommandOption("title", typeof(string))]
 [CommandOption("description", typeof(string))]
-[CommandOption("refresh", typeof(bool), false)]
+[CommandOption("refresh", typeof(string), DefaultValue = false)]
 public partial class ContainerizeCommand : CommandBase<CommandContext>
 {
 	#region 重写方法
 	protected override async ValueTask<object> OnExecuteAsync(CommandContext context, CancellationToken cancellation)
 	{
 		var manifest = this.CreateManifest(context);
+		var refresh = context.Options.Switch("refresh", manifest.Evaluator.GetOption);
 		context.Output.WriteLine(Utility.FormatOutput("{0}@{1} ({2})", manifest["name"], manifest["version"], manifest["architecture"]));
 		context.Output.WriteLine(Utility.FormatOutput("  distribution={0}  engine={1}  bootstrap={2}  imaging={3}", manifest["distribution"], manifest["engine"], manifest["bootstrap"], manifest["imaging"]));
-		var builder = new ContainerBundleBuilder(new ProcessRunner(), refresh: context.Options.Switch("refresh"), output: context.Output.WriteLine, error: content => Utility.WriteOutput(context.Error, content));
+		var builder = new ContainerBundleBuilder(new ProcessRunner(), refresh: refresh, output: context.Output.WriteLine, error: content => Utility.WriteOutput(context.Error, content));
 		var path = await this.BuildAsync(builder, manifest, cancellation);
 
 		context.Output.WriteLine(CommandOutletStyles.Bold, CommandOutletColor.Green, path);

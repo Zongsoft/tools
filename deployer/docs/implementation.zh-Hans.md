@@ -11,7 +11,7 @@
 | 文件/类型 | 职责 |
 | --- | --- |
 | `Deployer.Command.cs` | 组合变量，定位目标应用配置。 |
-| `tools/.shared` 链接源码 | `Utility.cs` 与本项目的 `partial Utility` 合并编译，组合 Core 变量来源并提供命令辅助方法；`ArtifactPublisher` 统一管理暂存与发布，部署复制和报告写入使用其单文件原子替换。选项中的布尔值沿用 Core `Switch` 语义，枚举使用 Core 转换。 |
+| `tools/.shared` 链接源码 | `Utility.cs` 与本项目的 `partial Utility` 合并编译，组合 Core 变量来源并提供命令辅助方法；`ArtifactPublisher` 统一管理暂存与发布，部署复制和报告写入使用其单文件原子替换。单独指定的开关直接启用。计划开始前，八个布尔选项先展开再通过 `Zongsoft.Common.Convert.TryConvertValue<bool>` 严格校验。枚举使用 Core 转换。 |
 | `Deployer.cs` | 管理一次调用、遍历清单、收集请求及预检查错误。 |
 | `DeploymentSession.cs` | 持有本次计数、活动清单栈、包请求、选中版本和展开暂存列表。 |
 | `DeploymentPlan.cs`、`DeploymentPlan.Operation.cs`、`DeploymentPlan.Package.cs` | 保存计划、操作来源、包版本与哈希；操作及包选择嵌套于 DeploymentPlan，使用对应的分部文件。 |

@@ -46,7 +46,7 @@
 - **自动生成服务**：未提供 .service 文件时生成 systemd 服务；监听地址由应用运行配置管理。
 - **完整的生命周期**：为所有格式生成安装和卸载脚本，支持自定义钩子及前置/后置脚本片段。
 - **灵活的载荷选择**：支持显式文件、递归目录、路径段通配（含 `**`）、排除模式、目标别名，以及 `/etc/nginx/conf.d/zongsoft.web.conf` 这类根路径条目。
-- **应用版本管理**：读取并回写源目录的 `.edition` 清单（回退 `.version`），支持多个 发行版 _(**E**dition)_。
+- **应用版本管理**：读取源目录的 `.edition` 清单或 `.version` 标识，支持多个发行版。使用 `--writeback` 可在制包成功后回写所选版本。
 - **Web 托管配置**：从 `web.profile` 生成 Nginx 站点配置，并在安装时激活。
 - **升迁集成**：收录独立 [migrator 工具](../migrator/README.zh-Hans.md)制作的升迁产物，安装时自动执行。
 - **变量**：支持 `${name}` 模板引用语法，可从环境变量和 `.env` 文件取值。
@@ -66,7 +66,7 @@
 4. **收集打包项**：按位置参数和 `--exclude` 确定载荷文件。
 5. **生成附属内容**：systemd 服务、生命周期脚本、Nginx 配置、升迁产物。
 6. **编码并写出**：生成 `.tar.gz`（含配套 `.sh`）、`.deb` 或 `.rpm`。
-7. **回写版本**：制包成功后才保存源版本文件；存在 `.edition` 时同时回写 `.edition` 和 `.version`。
+7. 若启用 `--writeback`，制包成功后将所选版本**回写到源目录**。
 
 ### 核心术语
 
@@ -193,6 +193,8 @@ dotnet-pack deb ^
 | `bin/${compilation}/${framework}:~` | 目录别名 `~` 把编译输出的内容直接放到安装根目录。 |
 
 > 💡 提示：把 `deb` 换成 `tar` 或 `rpm` 即可生成其他格式。重复生成同一格式时，请更换输出目录或添加 `--overwrite`。
+>
+> hosting 脚本会额外传入 `--overwrite=true` 覆盖同名产物，并传入 `--writeback=true` 回写源版本文件。直接运行 `dotnet-pack` 时，两项默认值均为 `false`。
 
 根脚本选择 daemon 时生成 `zongsoft.daemon.service`，传入 `Environment` 和 `DOTNET_ENVIRONMENT`；选择 terminal 时传入相同变量但使用 `--daemon:disabled`，不会为交互式终端设置进程环境。根打包脚本支持三个宿主，均可选择收录已有升迁产物，不会自动制作它们；先在 hosting 根目录运行 `migrate.cmd`，再在根脚本的升迁提示中填写 `zongsoft`。完整脚本参数见 [hosting README](https://github.com/Zongsoft/hosting/blob/main/README.zh-Hans.md#安装包与升迁包)，工具行为以本 README 为准。
 
@@ -265,6 +267,7 @@ dotnet-pack rpm <选项...> [打包项...]
 | 选项 | 默认值 | 说明 |
 | --- | --- | --- |
 | `--source:<path>` | 当前目录 | 待打包的源目录。 |
+| `--writeback[:布尔值]` | `false` | 制包成功后是否保存源目录的 `.edition` 和 `.version`。 |
 | `--output:<path>` | 源目录 | 安装包输出目录。无论是否以分隔符结尾都视为目录，不能指定文件名；相对路径基于 `--source`。 |
 | `--exclude:<patterns>` | 空 | 加载打包项时跳过的文件模式，多个模式用逗号或分号分隔。 |
 | `--overwrite[:布尔值]` | `false` | 覆盖已存在的产物；tar 归档和安装脚本作为一组提交。 |
@@ -352,7 +355,7 @@ RPM 的 Provides、Conflicts 条目支持 `name`、`name = version`、`name >= v
 
 ### 选项值约定
 
-- **布尔值**：`--overwrite` 等同于 `--overwrite:true`。可显式指定 `true/false`、`1/0`、`yes/no`、`on/off`、`enable/disable` 或 `enabled/disabled`。
+- **布尔值**：`--overwrite` 和 `--writeback` 省略开关值时均表示 `true`。可显式指定 `true/false`、`1/0`、`yes/no`、`on/off`、`enable/disable` 或 `enabled/disabled`。
 - **枚举值**：沿用 [Zongsoft.Core](https://github.com/Zongsoft/framework/tree/main/Zongsoft.Core) 的[转换规则](https://github.com/Zongsoft/framework/blob/main/Zongsoft.Core/src/Common/Convert.cs)，不额外检查枚举成员是否已定义，请提供有效枚举项。
 - **输出冲突**：在制包前和提交前各检查一次；生成失败时旧产物保留。
 
@@ -499,6 +502,19 @@ Zongsoft.Hosting.Web=Enterprise
 
 ### 源目录的清单文件或版本标识文件回写
 
+Packager 默认不创建或改写源目录的 `.edition` 和 `.version`，方便多个 CI 任务共享同一份构建产物。下面的命令从 `./dist` 制包，将归档和安装脚本写入同级的 `./packages`。包内的 `.version` 记录版本 `2.0.0`。
+
+```sh
+dotnet-pack tar --source:./dist --output:../packages \
+  --platform:linux --name:example --version:2.0.0 --daemon:none
+```
+
+`tar`、`deb` 和 `rpm` 都支持此选项。关闭回写后仍会读取源版本文件、校验应用身份并选择发行版。`--overwrite` 单独控制是否覆盖已有安装包和脚本。
+
+输出目录仍可设为源目录或其子目录，相对路径以 `--source` 为基准。若源目录以只读方式挂载，请将 `--output` 和系统临时目录设在源目录之外的可写位置。Windows 路径建议使用 `/`，避免模板求值时将反斜杠识别为转义符。
+
+如需保留原有的自动回写行为，请在脚本中显式传入 `--writeback=true`。单独指定 `--writeback` 也会开启回写。`--overwrite` 和 `--writeback` 在变量展开后校验，空字符串或无效布尔值会在生成产物前报错。开启回写后，制包成功时按下表保存。
+
 | 制包前的文件状态 | 成功后的保存行为 |
 | --- | --- |
 | 存在 `.edition`，无论是否有 `.version` | `.edition` 和 `.version` 都被改写；缺失的 `.version` 会创建。 |
@@ -507,7 +523,7 @@ Zongsoft.Hosting.Web=Enterprise
 
 清单只更新所选 Edition 的版本号，并将最终具名 Edition 设为 Current；其他 Edition 的名称、版本和顺序保留，注释及空行遵循 [Zongsoft.Core](https://github.com/Zongsoft/framework/tree/main/Zongsoft.Core) 保存规则。清单使用 UTF-8 无 BOM、CRLF；标识采用 [Zongsoft.Core](https://github.com/Zongsoft/framework/tree/main/Zongsoft.Core) 序列化。末尾可以有或没有 LF、CRLF 换行，不影响标识解析。
 
-所有产物成功后才保存源文件。单文件原子保存，双文件创建或回写成组提交并在失败时回滚；两者均无时不覆盖并发创建的文件。解析、校验或制包失败不更新源文件；保存失败保留已生成包，报告源文件路径和包路径，命令返回错误。
+启用回写时，Packager 在所有产物生成成功后才保存源文件。单文件原子保存，双文件创建或回写成组提交并在失败时回滚；两者均无时不覆盖并发创建的文件。解析、校验或制包失败不更新源文件；保存失败保留已生成包，报告源文件路径和包路径，命令返回错误。
 
 ## 打包项
 
@@ -848,10 +864,10 @@ ${namespace:name}
 ### 展开规则
 
 - 变量按使用时递归展开：未使用的无效引用不阻止制包；用到的未知、循环或超过 64 层的引用会报错。
-- 命令先保留原始选项文本。定位 `source` 后，显式提供的 `name`、`edition`、`version` 先展开，再用于源目录的 `.edition` 清单文件或 `.version` 版本标识文件校验及版本转换；`platform`、`architecture` 和 `overwrite` 也先展开再转换。
+- 命令先保留原始选项文本。定位 `source` 后，显式提供的 `name`、`edition`、`version` 先展开，再用于源目录的 `.edition` 清单文件或 `.version` 版本标识文件校验及版本转换；`platform`、`architecture`、`overwrite` 和 `writeback` 也先展开再转换。
 - `name`、`edition`、`version` 只由源目录的 `.edition` 清单文件或 `.version` 版本标识文件和显式身份选项决定，同名的环境变量或 `.env` 变量不能替代身份；但显式选项可以引用 `.env` 中的变量。尚未从源目录的 `.edition` 清单文件或 `.version` 版本标识文件获得的身份值不能用于定位该源目录。
 - 最终身份以及解析后的 `source`、`output` 会覆盖变量集合中的同名值。
-- `--migration` 必须显式启用；`--overwrite` 可由环境变量或 `.env` 提供，再由命令行覆盖。
+- `--migration` 必须显式启用。`--overwrite` 和 `--writeback` 均可从 `.env` 或环境变量读取，命令行优先。
 
 可以传入字面量 `${APP_VERSION}` 由打包器展开（在 Bash 中须加单引号，避免 Shell 抢先解释），也可以直接让 Shell 展开：
 

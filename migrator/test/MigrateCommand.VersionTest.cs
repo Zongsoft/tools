@@ -422,6 +422,28 @@ public sealed partial class MigrateCommandTest
 		finally { Environment.SetEnvironmentVariable("zongsoft_version_path", previous); }
 	}
 
+	[Theory]
+	[InlineData("--overwrite=typo")]
+	[InlineData("--overwrite:${save}")]
+	[InlineData(null)]
+	public async Task Execute_InvalidOverwriteFailsBeforePublicationAsync(string option)
+	{
+		using var directory = new MigrationTestDirectory();
+		PrepareMigration(directory, "/data/hosting.db");
+		directory.Write(".env", "overwrite=typo\nsave=typo\n");
+		var arguments = Arguments("zongsoft.daemon", "Linux", "X64");
+
+		if(option != null)
+			arguments.Add(option);
+
+		arguments.Add("db.migration");
+
+		var result = await RunAsync(directory, arguments);
+		Assert.NotEqual(0, result.Code);
+		Assert.Equal("overwrite", Assert.IsType<CommandOptionValueException>(result.Error).OptionName);
+		Assert.False(Directory.Exists(Path.Combine(directory.Path, "out")));
+	}
+
 	[Fact]
 	public async Task Execute_VariableTypedOptions_ExpandBeforeConversionAndOverwriteAsync()
 	{

@@ -26,7 +26,7 @@ MySQL provider 默认 `Secured=false`、`AllowPublicKeyRetrieval=true`，`Prepar
 
 来源选择与产物 Edition 分离：显式非空 Edition 选择清单项并保留拼写；否则从 Current、唯一 Edition 或顶层版本取得版本号，不据此填入产物 Edition。多个 Edition 且无 Current 时要求选择。标识文件提供版本号，显式 Edition 可覆盖或补充其 Edition。未显式指定时产物 Edition 为 null，数字版本和具名 Current 均如此。最终版本必须非零。源文件（含 Current）从不保存。
 
-进程入口使用 `tools/.shared/Utility.cs` 逐项保留参数边界，并转义反斜杠，保留空值与含空格的 Windows 路径。可能含变量的命令选项先作为字符串进入命令；版本来源解析后回填版本号和 Edition，并为本次命令建立独立 `MigrationOptions` 选项对象，按需递归展开其他值并在类型转换之前完成。布尔开关交由 [Zongsoft.Core](https://github.com/Zongsoft/framework/tree/main/Zongsoft.Core) `Switch` 判定。枚举使用 [Zongsoft.Core](https://github.com/Zongsoft/framework/tree/main/Zongsoft.Core) 转换，不额外检查成员定义。`--name` 独立于版本文件，输入和输出路径始终以当前目录为基准；全过程不保存版本文件。计划协议和原生执行器不参与源版本查找，只接收最终身份。命令测试覆盖版本号、文件、目录及默认来源、Edition 选择、变量展开，以及失败时源文件和已有输出保持不变。
+进程入口使用 `tools/.shared/Utility.cs` 逐项保留参数边界，并转义反斜杠，保留空值与含空格的 Windows 路径。可能含变量的命令选项先作为字符串进入命令；版本来源解析后回填版本号和 Edition，并为本次命令建立独立 `MigrationOptions` 选项对象，按需递归展开其他值并在类型转换之前完成。检查同名产物前，通过 [Zongsoft.Core](https://github.com/Zongsoft/framework/tree/main/Zongsoft.Core) 的 `context.Options.Switch("overwrite", evaluator.GetOption)` 取值并严格校验。枚举使用 [Zongsoft.Core](https://github.com/Zongsoft/framework/tree/main/Zongsoft.Core) 转换，不额外检查成员定义。`--name` 独立于版本文件，输入和输出路径始终以当前目录为基准；全过程不保存版本文件。计划协议和原生执行器不参与源版本查找，只接收最终身份。命令测试覆盖版本号、文件、目录及默认来源、Edition 选择、变量展开，以及失败时源文件和已有输出保持不变。
 
 .shared 通过 Compile Link 分别编译到生成端与 executor，不生成共享 DLL。MigrationPlan 采用 partial 和嵌套 Step/Script/Bucket/Database 及 Database.User、源码生成 JSON；Source/Content 仅在生成端扩展，参数及计划校验由共享代码负责。源码生成 JSON 的字段和指纹规则见[制作阶段的高级说明](#plan-fields-and-fingerprint)。
 

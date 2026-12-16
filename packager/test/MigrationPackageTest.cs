@@ -84,7 +84,7 @@ public sealed partial class MigrationPackageTest
 			Environment.SetEnvironmentVariable("zongsoft_pack_overwrite", "true");
 			Terminal.Default = DispatchProxy.Create<ITerminal, RecordingTerminal>();
 
-			var arguments = new[] { "tar", "--source:${zongsoft_pack_source}", "--name:${zongsoft_pack_name}", "--version:${zongsoft_pack_version}", "--platform:${zongsoft_pack_platform}", "--architecture:${zongsoft_pack_architecture}", "--overwrite:${zongsoft_pack_overwrite}", "--framework:net10.0", "--daemon:disabled", "--output:out", "application.txt" };
+			var arguments = new[] { "tar", "--source:${zongsoft_pack_source}", "--name:${zongsoft_pack_name}", "--version:${zongsoft_pack_version}", "--platform:${zongsoft_pack_platform}", "--architecture:${zongsoft_pack_architecture}", "--overwrite:${zongsoft_pack_overwrite}", "--writeback", "--framework:net10.0", "--daemon:disabled", "--output:out", "application.txt" };
 			var command = new TarCommand();
 			var context = new CommandContext(new CommandExecutor(), CommandLine.Parse(CommandLine.Get(arguments))[0], command, null);
 			var path = Assert.IsType<string>(await ((ICommand)command).ExecuteAsync(context, TestContext.Current.CancellationToken));

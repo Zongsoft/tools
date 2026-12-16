@@ -38,7 +38,7 @@ internal class Program
 				"[--source:<directory>] [--output:<directory>]",
 				"[--name:<name>] [--edition:<edition>] [--version:<version>]",
 				"[--compilation:Release|Debug] [--framework:<framework>] [--architecture:x64|arm64]",
-				"[--exclude:<patterns>] [--overwrite:true|false]",
+				"[--exclude:<patterns>] [--overwrite[:true|false]] [--writeback[:true|false]]",
 				"[--daemon:<name>] [--install-path:<directory>]",
 				"[--web:nginx] [--migration:<name-or-path>]",
 				"[--title:<text>] [--summary:<text>] [--description:<text>]",

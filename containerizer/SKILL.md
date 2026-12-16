@@ -11,6 +11,8 @@ README 面向使用者；implementation 解释当前契约和实现；本文件�
 
 ## 修改入口
 
+制作端的 `--refresh` 通过 `Options.Switch` 委托读取最终源目录的变量，核对命令行优先、裸开关、非法值及 `plan` 不写入开关、不刷新缓存。
+
 | 需求 | 主要源码 |
 | --- | --- |
 | CLI、source、版本、输入选择 | src/ManifestFactory.cs、ContainerizeCommand*、ContainerManifest.cs |

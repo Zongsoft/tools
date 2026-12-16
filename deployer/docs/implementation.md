@@ -11,7 +11,7 @@ This document describes responsibilities, execution order, and maintenance const
 | File/type | Responsibility |
 | --- | --- |
 | `Deployer.Command.cs` | Combine variables and locate the destination application's configuration. |
-| Linked `tools/.shared` source | `Utility.cs` compiles into this project's `partial Utility`; it composes Core variable sources and provides command helpers. `ArtifactPublisher` manages staging and publication; deployment copies and reports use its atomic single-file replacement. Boolean option values follow Core `Switch` semantics; enums use Core conversion. |
+| Linked `tools/.shared` source | `Utility.cs` compiles into this project's `partial Utility`; it composes Core variable sources and provides command helpers. `ArtifactPublisher` manages staging and publication; deployment copies and reports use its atomic single-file replacement. Before planning, Deployer validates all eight Boolean options after expansion with `Zongsoft.Common.Convert.TryConvertValue<bool>`. Bare switches enable the option. Enums use Core conversion. |
 | `Deployer.cs` | Coordinate one invocation, traverse manifests, and collect requests and preflight failures. |
 | `DeploymentSession.cs` | Own counters, active manifest paths, package requests, selected versions, and expansion buffers. |
 | `DeploymentPlan.cs`, `DeploymentPlan.Operation.cs`, `DeploymentPlan.Package.cs` | Store the plan, operation origins, selected packages, and hashes with Operation and Package nested in DeploymentPlan and maintained in their partial files. |

@@ -129,6 +129,8 @@ The maker exports infrastructure images by ID without attaching release-specific
 
 The file cache root is %LOCALAPPDATA%/Zongsoft/containerizer on Windows. Linux uses absolute `XDG_CACHE_HOME`, otherwise ~/.cache, then appends Zongsoft/containerizer. Runtime environments live under `runtime/<engine>/<profile>/`.
 
+The build command resolves `--refresh` with `context.Options.Switch("refresh", manifest.Evaluator.GetOption)` after selecting the source directory. The plan command validates the value without refreshing the cache. The switch stays out of the manifest.
+
 Each shared runtime entry has a lock. One invocation refreshes each required environment at most once and resolves its OS base again. A new archive is fully produced and checked before atomically replacing the `environment.json` pointer; failure preserves the previous generation. Readers copy the selected generation while holding the lock before obsolete archives are removed. There is no time-based expiry. Runtime caches contain no application configuration, business data or database initialization results.
 
 Before manual cleanup, stop builds/previews using the cache and delete only identified entries. Do not remove the locks directory while processes hold locks, or replace targeted cleanup with global image/volume prune. Bundle history and target migration state are not disposable caches.

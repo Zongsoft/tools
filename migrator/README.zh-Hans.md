@@ -120,7 +120,7 @@ dotnet-migrate --name:zongsoft --version:web/default --platform:linux --scheme:d
 dotnet-migrate --name:zongsoft --platform:linux --scheme:default --output:../../.migration '../../.deploy/${scheme}/migration/${version}/*.migration'
 ```
 
-版本路径支持变量；数字形式优先作为版本号，文件名为 `1.0.0` 时可用 `./1.0.0` 明确指定文件。命令选项先保留原始文本，版本来源确定后，`architecture`、`overwrite` 等值按需递归展开，再转换为对应类型；裸 `--overwrite` 仍表示 true。布尔值还支持 `true/false`、`1/0`、`yes/no`、`on/off`、`enable/disable`、`enabled/disabled`。枚举选项沿用 [Zongsoft.Core](https://github.com/Zongsoft/framework/tree/main/Zongsoft.Core) 的转换规则，不额外检查枚举成员是否已定义；调用方应提供有效枚举项。配置和命令选项名忽略大小写，系统环境按平台规则查询（Windows 忽略大小写，Unix/Linux 区分大小写）；命名空间以 `:` 分隔；配置条目名及命令选项名中的点号、连字符以 `_` 引用。用到的值遇缺失、循环或超过 64 层（含根模板）时会报错。最终版本和 Edition 用于 `${version}`/`${edition}`、计划身份及产物名称。升迁输入和输出的相对路径始终基于当前目录，不随版本文件目录改变。
+版本路径支持变量；数字形式优先作为版本号，文件名为 `1.0.0` 时可用 `./1.0.0` 明确指定文件。命令选项先保留原始文本，版本来源确定后，`architecture`、`overwrite` 等值按需递归展开，再转换为对应类型；单独指定 `--overwrite` 即允许覆盖。展开后为空字符串或无效布尔值时，在写入归档和启动器前报错。布尔值还支持 `true/false`、`1/0`、`yes/no`、`on/off`、`enable/disable`、`enabled/disabled`。枚举选项沿用 [Zongsoft.Core](https://github.com/Zongsoft/framework/tree/main/Zongsoft.Core) 的转换规则，不额外检查枚举成员是否已定义；调用方应提供有效枚举项。配置和命令选项名忽略大小写，系统环境按平台规则查询（Windows 忽略大小写，Unix/Linux 区分大小写）；命名空间以 `:` 分隔；配置条目名及命令选项名中的点号、连字符以 `_` 引用。用到的值遇缺失、循环或超过 64 层（含根模板）时会报错。最终版本和 Edition 用于 `${version}`/`${edition}`、计划身份及产物名称。升迁输入和输出的相对路径始终基于当前目录，不随版本文件目录改变。
 
 ### 升迁输入与执行顺序
 

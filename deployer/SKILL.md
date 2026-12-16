@@ -53,7 +53,7 @@ description: 修改或审查 Zongsoft tools/deployer 的 .deploy 描述语法、
 
 部署会话持有计划和活动清单栈；包缓存以变量上下文隔离，每次会话重置。目标写入须位于 output 内，拒绝链接路径；本地读取源可以位于根外。嵌套 .deploy 和 #@import 均检测循环。
 
-dry-run/offline/explain/report、lockFile/locked、previous/prune 的行为见双语 README。只在用户指定 prune 且有前次成功报告时清理未修改的自有文件；Duplicate 是无操作记录，Copy→Delete 的最后有效操作会撤销所有权。dry-run 不写目标，但显式报告可写，在线解析可写缓存。日志、错误原因和报告保留原文，不执行脱敏替换；主命令的 explain/detail 输出操作及其来源。
+布尔开关由 `Deployer.Switches` 集中列出，先展开再用 `Zongsoft.Common.Convert.TryConvertValue<bool>` 校验。覆盖裸开关、模板取值、非法值阻止写入与删除，`overwrite` 仍为枚举。dry-run/offline/explain/report、lockFile/locked、previous/prune 的行为见双语 README。只在用户指定 prune 且有前次成功报告时清理未修改的自有文件；Duplicate 是无操作记录，Copy→Delete 的最后有效操作会撤销所有权。dry-run 不写目标，但显式报告可写，在线解析可写缓存。日志、错误原因和报告保留原文，不执行脱敏替换；主命令的 explain/detail 输出操作及其来源。
 
 真实宿主验证需要用户明确指定样例与操作范围；部署、Cake 构建和打包分别验证，记录实际执行范围与结果。
 

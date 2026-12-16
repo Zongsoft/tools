@@ -325,6 +325,8 @@ dotnet containerize run  <archive.tar.gz> [--engine:auto|docker|podman]
 | `--refresh[:布尔值]` | `false` | 重建本次需要的应用公共运行环境，并重新解析其系统底图。 |
 | `--title:<文本>`、`--description:<文本>` | 空 | 清单中的描述信息。 |
 
+单独指定 `--refresh` 即开启刷新。开关按命令行、源目录 `.env`、系统环境、默认值的顺序取值，支持 `--refresh:${rebuild}` 等模板写法。有效值包括 `true/false`、`1/0`、`yes/no`、`on/off`、`enable/disable` 和 `enabled/disabled`。空字符串或无效值会在写入计划或制作产物前报错。
+
 输入为 `.container` 时，`plan` 不执行刷新，且 `--refresh` 也不会改变基础服务镜像 tag、bootstrap 包或预演缓存。
 
 ### 路径与输出命名

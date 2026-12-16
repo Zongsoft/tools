@@ -30,7 +30,7 @@ partial class ContainerizeCommand
 		WriteSyntax("dotnet containerize", " <components...> [options]");
 		WriteSyntax("dotnet containerize run", $" <archive.tar.gz> [--engine:{ContainerEngine.OPTIONS}]");
 		WriteSyntax("dotnet containerize plan", " <components... | file.container> [options]");
-		WriteSyntax("dotnet containerize [make]", $" <file.container> [--version:<version>] [--source:<directory>] [--output:<directory>] [--engine:{ContainerEngine.OPTIONS}] [--refresh]");
+		WriteSyntax("dotnet containerize [make]", $" <file.container> [--version:<version>] [--source:<directory>] [--output:<directory>] [--engine:{ContainerEngine.OPTIONS}] [--refresh[:true|false]]");
 
 		Terminal.WriteLine();
 		Terminal.WriteLine(CommandOutletStyles.Bold, "Component-list options:");
@@ -49,7 +49,7 @@ partial class ContainerizeCommand
 			"[--bootstrap:offline|online]",
 			"[--migration:<directory>]",
 			"[--title:<text>] [--description:<text>]",
-			"[--refresh]",
+			"[--refresh[:true|false]]",
 		];
 
 		foreach(var option in options)

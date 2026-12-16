@@ -72,7 +72,7 @@ flowchart TD
     A["Program.Main(args)"] --> B["Terminal executor dispatches tar/deb/rpm"]
     B --> C["Resolve source and load manifest or identifier"]
     C --> D["Select and validate identity, then create invocation variables"]
-    D --> E["Normalize source/output paths"]
+    D --> E["Normalize source/output paths and validate writeback"]
     E --> F["Create Package.Tar/Deb/Rpm"]
     F --> M["Locate and validate optional migration artifacts"]
     M --> G["Resolve application host"]
@@ -83,8 +83,10 @@ flowchart TD
     L --> V["Replace installation root .version with memory entry"]
     V --> I["Call package.Pack(output, overwrite)"]
     I --> J["Generator stages and commits package output"]
-    J --> S["Save both source files if .edition exists; otherwise save .version or create both"]
-    S --> OK["Report success"]
+    J --> R{"Writeback enabled?"}
+    R -->|No| OK["Report success"]
+    R -->|Yes| S["Save source version files"]
+    S --> OK
 ```
 
 `PackCommand<TPackage>` 做通用工作，子类只负责创建具体 `Package`：
@@ -108,7 +110,9 @@ protected override Package.Deb CreatePackage(CommandContext context, PackageOpti
 
 载入的清单在内存中原位替换选中 Edition，再将 Current 设为该项，保留其他条目、顺序和 [Zongsoft.Core](https://github.com/Zongsoft/framework/tree/main/Zongsoft.Core) 的注释及空行布局。制包前准备待保存内容；`Save(TextWriter)` 使用 UTF-8 无 BOM、CRLF 写入器。标识字节采用 `ApplicationIdentifier.Save(Stream)`；读取使用 `ApplicationIdentifier.Load`，末尾有无 LF、CRLF 换行均可，验证只检查解析后的身份，不限制末尾换行。
 
-所有包产物提交成功后才保存源文件：已有清单通过 `ArtifactPublisher` 成组回写 `.edition` 和 `.version`，覆盖已有标识或创建缺失标识，标识记录最终选定的名称、Edition 和版本；仅有标识时只原子更新 `.version`；两者均无时要求显式有效名称和版本，成组暂存及提交两文件，不覆盖并发创建的文件。双文件保存失败回滚。源保存失败保留包并报告受影响路径；解析、校验及制包失败不保存源文件。
+`PackCommand` 在确定应用身份后、生成产物前解析 `--writeback`，默认值为 `false`。关闭回写时，仅跳过发布后的 `VersionFile.Save`。包内 `.version` 的生成、输出路径解析、临时文件位置和 `--overwrite` 的行为均保持不变。
+
+启用回写时，所有包产物提交成功后才保存源文件。已有清单通过 `ArtifactPublisher` 成组回写 `.edition` 和 `.version`，覆盖已有标识或创建缺失标识，标识记录最终选定的名称、Edition 和版本；仅有标识时只原子更新 `.version`；两者均无时要求显式有效名称和版本，成组暂存及提交两文件，不覆盖并发创建的文件。双文件保存失败回滚。源保存失败保留包并报告受影响路径；解析、校验及制包失败不保存源文件。
 
 `EntryCollection.Load` 排除源直属 `.edition`（含显式别名），指向安装根 `.edition` 的文件项也排除；其他子目录文件沿用普通选择规则。`SetVersion` 写入唯一的安装根 `.version` 内存项，权限 `0644`，替换同目标普通及根别名项，不受排除规则影响。全部编码器及 RPM 摘要通过 `Entry.OpenRead()` 读取；子目录中的 `.version` 保持普通载荷行为。
 
@@ -136,6 +140,7 @@ Debug 引用本地 [Zongsoft.Core](https://github.com/Zongsoft/framework/tree/ma
 | `--framework` | `framework` 变量或空 | 可选 .NET 目标框架，用于查找 `bin/<compilation>/<framework>` 中的宿主；省略选项时按变量来源查找；显式空值终止回退。 |
 | `--compilation` | `Release` | 可选 .NET 构建配置，用于上述宿主目录查找，也可作为变量引用。 |
 | `--architecture` | `x64` | 目标架构。 |
+| `--writeback` | `false` | 是否在制包成功后保存源版本文件。 |
 | `--overwrite` | `false` | 是否覆盖已存在的输出文件。 |
 | `--install-path` | 由包名推导 | 安装目录。 |
 | `--title` | 空 | 人类可读标题。 |
@@ -182,9 +187,9 @@ systemd 与生命周期脚本选项：
 
 `PackCommand` 为每次调用建立独立的 `PackageOptions` 选项对象，并传给包、脚本和文本来源；不保留进程级变量状态。访问值时递归展开引用，未使用的未知引用不会阻止制包。未知变量、循环引用及超过 64 层的展开失败，诊断指出变量名。展开不读取文件。
 
-[Zongsoft.Core](https://github.com/Zongsoft/framework/tree/main/Zongsoft.Core) 命令描述符将可能含变量的选项保留为字符串；`source` 先由完整原始变量集展开。显式 `name`、`edition`、`version` 随后展开，`version` 再转为 `System.Version`，用于从源目录的 `.edition` 清单文件或 `.version` 版本标识文件选择版本。确定最终身份后，`platform`、`architecture` 与 `overwrite` 在使用时展开并转换。裸 `--overwrite` 仍为 true，未指定时为 false。
+[Zongsoft.Core](https://github.com/Zongsoft/framework/tree/main/Zongsoft.Core) 命令描述符将可能含变量的选项保留为字符串；`source` 先由完整原始变量集展开。显式 `name`、`edition`、`version` 随后展开，`version` 再转为 `System.Version`，用于从源目录的 `.edition` 清单文件或 `.version` 版本标识文件选择版本。确定最终身份后，`platform`、`architecture`、`overwrite` 与 `writeback` 在使用时展开并转换。单独指定 `--overwrite` 或 `--writeback` 即启用对应选项。两个开关都通过 `context.Options.Switch(name, evaluator.GetOption)` 取值并严格校验，值无效时在生成产物前失败。
 
-身份仍由源目录的 `.edition` 清单文件或 `.version` 版本标识文件与显式 name/edition/version 选项共同确定，不从同名环境变量或 `.env` 变量隐式替代身份；显式选项可引用 `.env` 中的其他变量。最终身份及已解析的 source/output 覆盖变量集合。`--migration` 仍须显式启用，`--overwrite` 可从环境变量或 `.env` 提供并由命令行覆盖。
+身份仍由源目录的 `.edition` 清单文件或 `.version` 版本标识文件与显式 name/edition/version 选项共同确定，不从同名环境变量或 `.env` 变量隐式替代身份；显式选项可引用 `.env` 中的其他变量。最终身份及已解析的 source/output 覆盖变量集合。`--migration` 仍须显式启用。`--overwrite` 和 `--writeback` 均可从 `.env` 或环境变量读取，命令行优先。
 
 ### 变量语法
 

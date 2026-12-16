@@ -356,7 +356,7 @@ The two entry points are equivalent and have no subcommands. With no positional 
 | `--previous:<file>` | None | Read the previous report to identify no-longer-selected files. |
 | `--prune[:boolean]` | `false` | With `previous`, remove unchanged stale files; preserve modified files. |
 
-Boolean options accept a bare switch, `true/false`, `1/0`, `yes/no`, `on/off`, or `enable(d)/disable(d)`, case-insensitively; other values are false under Core's `Switch` convention. `${name}` support Core identifiers, namespaces, and member/index access. Values expand lazily and recursively; missing, cyclic, or over-64-level references fail when used, before type conversion. Enum options follow Core conversion rules without an additional check that the enum member is defined; callers must supply a valid member. Unselected deployment branches are not expanded.
+Boolean options accept a bare switch, `true/false`, `1/0`, `yes/no`, `on/off`, or `enable(d)/disable(d)`, ignoring case and surrounding whitespace. Empty or unrecognized values fail before deployment planning, including invalid `--dry-run` values. `${name}` support Core identifiers, namespaces, and member/index access. Values expand lazily and recursively; missing, cyclic, or over-64-level references fail when used, before type conversion. Enum options follow Core conversion rules without an additional check that the enum member is defined; callers must supply a valid member. Unselected deployment branches are not expanded.
 
 `NuGet_Server` and `NuGet_Packages` may be supplied as command options, environment variables or `.env` entries. `Framework`, `Platform`, `Architecture`, and `edition` are ordinary variables used by resolvers and manifests. Example:
 

@@ -72,7 +72,7 @@ flowchart TD
     A["Program.Main(args)"] --> B["Terminal executor dispatches tar/deb/rpm"]
     B --> C["Resolve source and load manifest or identifier"]
     C --> D["Select and validate identity, then create invocation variables"]
-    D --> E["Normalize source/output paths"]
+    D --> E["Normalize source/output paths and validate writeback"]
     E --> F["Create Package.Tar/Deb/Rpm"]
     F --> M["Locate and validate optional migration artifacts"]
     M --> G["Resolve application host"]
@@ -83,8 +83,10 @@ flowchart TD
     L --> V["Replace installation root .version with memory entry"]
     V --> I["Call package.Pack(output, overwrite)"]
     I --> J["Generator stages and commits package output"]
-    J --> S["Save both source files if .edition exists; otherwise save .version or create both"]
-    S --> OK["Report success"]
+    J --> R{"Writeback enabled?"}
+    R -->|No| OK["Report success"]
+    R -->|Yes| S["Save source version files"]
+    S --> OK
 ```
 
 `PackCommand<TPackage>` performs common work; subclasses create the concrete `Package`:
@@ -108,7 +110,9 @@ Manifest selection is explicit nonblank Edition, then Current, then the sole Edi
 
 The loaded manifest is updated in memory: replace the selected Edition in place, then set Current to it. Other entries, order and [Zongsoft.Core](https://github.com/Zongsoft/framework/tree/main/Zongsoft.Core)'s comment/blank-line layout survive. The save content is prepared before packaging; `Save(TextWriter)` receives a UTF-8-without-BOM writer with CRLF. Identifier bytes come from `ApplicationIdentifier.Save(Stream)`. Reading uses `ApplicationIdentifier.Load`, which accepts identifiers with or without a trailing LF or CRLF; validation checks the parsed identity rather than trailing newline bytes.
 
-After all package output commits, manifest input writes both `.edition` and `.version` through `ArtifactPublisher` as a group, replacing any existing identifier or creating it if missing. The identifier records the final selected name, Edition and version. Identifier-only input atomically updates only `.version`. With neither input, valid explicit name/version are required and both files are staged and committed together without overwriting concurrently created files. Failures restore the pair. Source save failure retains the package and reports the affected paths; parse, validation and package failures never save source files.
+`PackCommand` resolves `--writeback` after selecting the application identity and before generating output. The option defaults to `false`. When disabled, it skips only `VersionFile.Save` after publication. The packaged `.version`, output path resolution, temporary file handling, and `--overwrite` behavior stay the same.
+
+With writeback enabled, once all package artifacts have been published, manifest input writes both `.edition` and `.version` through `ArtifactPublisher` as a group, replacing any existing identifier or creating it if missing. The identifier records the final selected name, Edition and version. Identifier-only input atomically updates only `.version`. With neither input, valid explicit name/version are required and both files are staged and committed together without overwriting concurrently created files. Failures restore the pair. Source save failure retains the package and reports the affected paths; parse, validation and package failures never save source files.
 
 `EntryCollection.Load` excludes the direct source `.edition`, including explicit aliases. File entries targeting the installation-root `.edition` are omitted too; other subdirectory files retain ordinary selection rules. `SetVersion` writes a unique installation-root `.version` memory entry in mode `0644`, replaces same-target ordinary and rooted entries, and bypasses exclusions. All encoders and RPM digests use `Entry.OpenRead()`; nested `.version` files remain ordinary payload.
 
@@ -136,6 +140,7 @@ Common optional settings:
 | `--framework` | `framework` variable or empty | Optional .NET target framework used to locate the host under `bin/<compilation>/<framework>`; omitted command options defer to lower-priority providers; explicit empty values stop fallback. |
 | `--compilation` | `Release` | Optional .NET build configuration used for that host lookup and available as a variable. |
 | `--architecture` | `x64` | Target architecture. |
+| `--writeback` | `false` | Save source version files after successful publication. |
 | `--overwrite` | `false` | Replace existing output files. |
 | `--install-path` | Derived from package identity | Installation directory. |
 | `--title` | Empty | Human-readable title. |
@@ -181,9 +186,9 @@ All variables, including `framework`, use the first successful lookup: null, emp
 
 `PackCommand` creates an invocation-local `PackageOptions` object and passes it to packages, scripts, and text sources. It keeps no process-wide variable state. References expand recursively when accessed; unused unknown references do not prevent packaging. Unknown variables, cycles, and expansion deeper than 64 levels fail with a diagnostic naming the variable. Expansion itself does not read files.
 
-[Zongsoft.Core](https://github.com/Zongsoft/framework/tree/main/Zongsoft.Core) command descriptors retain options that may contain variables as strings. `source` expands first using the complete raw variable set. Explicit `name`, `edition`, and `version` then expand; `version` is converted to `System.Version` to select the version from the source `.edition` manifest or `.version` identifier. After identity is finalized, `platform`, `architecture`, and `overwrite` expand and convert when used. Bare `--overwrite` remains true; omission defaults to false.
+[Zongsoft.Core](https://github.com/Zongsoft/framework/tree/main/Zongsoft.Core) command descriptors retain options that may contain variables as strings. `source` expands first using the complete raw variable set. Explicit `name`, `edition`, and `version` then expand; `version` is converted to `System.Version` to select the version from the source `.edition` manifest or `.version` identifier. After identity is finalized, `platform`, `architecture`, `overwrite`, and `writeback` expand before conversion. A bare `--overwrite` or `--writeback` enables the corresponding option. Both switches use `context.Options.Switch(name, evaluator.GetOption)`. Invalid values fail before output creation.
 
-Identity still comes from the source `.edition` manifest or `.version` identifier and explicit name/edition/version options; same-named environment or `.env` variables do not implicitly replace identity. Explicit options may reference other `.env` variables. Final identity and resolved source/output overwrite the variable collection. `--migration` requires explicit activation; `--overwrite` can come from the environment or `.env` and be overridden on the command line.
+Identity still comes from the source `.edition` manifest or `.version` identifier and explicit name/edition/version options; same-named environment or `.env` variables do not implicitly replace identity. Explicit options may reference other `.env` variables. Final identity and resolved source/output overwrite the variable collection. `--migration` requires explicit activation. Both `--overwrite` and `--writeback` accept values from `.env` or the environment, with command-line values taking priority.
 
 ### Variable syntax
 
