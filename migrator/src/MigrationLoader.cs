@@ -272,20 +272,7 @@ public sealed partial class MigrationLoader(TemplateEvaluator evaluator, Action<
 				if(entries == null)
 					continue;
 
-				var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-				foreach(var entry in entries)
-				{
-					try
-					{
-						result.Add(entry.Name, _evaluator.Evaluate(entry.Value));
-					}
-					catch
-					{
-						throw new InvalidDataException(string.Format(Properties.Resources.MigrationParameterUnresolved_Message,
-							entry.Name, entry.Profile.FilePath, entry.LineNumber + 1));
-					}
-				}
+				var result = this.ReadParameters(entries);
 
 				try
 				{

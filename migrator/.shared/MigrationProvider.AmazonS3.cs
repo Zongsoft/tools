@@ -28,15 +28,16 @@ partial class MigrationProvider
 	private sealed class AmazonS3() : MigrationProvider("amazon.s3")
 	{
 		#region 公共方法
-		public override void Validate(IReadOnlyDictionary<string, string> parameters, string runtime = "linux-x64")
+		public override void Validate(IReadOnlyDictionary<string, string> parameters, string runtime = "linux-x64", bool resolved = false)
 		{
-			base.Validate(parameters, ["Server", "Region", "AccessKey", "SecretKey", "Timeout"]);
+			base.Validate(parameters, ["Server", "Region", "AccessKey", "SecretKey", "Timeout"], resolved);
 			this.Require(parameters, "Server");
 			this.Require(parameters, "Region");
 			this.Require(parameters, "AccessKey");
 			this.Require(parameters, "SecretKey");
 
-			if(!Uri.TryCreate(parameters.Get("Server"), UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http") || !string.IsNullOrEmpty(uri.UserInfo))
+			var server = parameters.Get("Server");
+			if(!server.IsDeferred(resolved) && (!Uri.TryCreate(server, UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http") || !string.IsNullOrEmpty(uri.UserInfo)))
 				throw new InvalidDataException(MigrationResources.S3ServerInvalid_Message);
 		}
 		#endregion

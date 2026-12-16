@@ -21,7 +21,6 @@ using System;
 using System.IO;
 using System.Text;
 using System.Collections.Generic;
-using System.Text.RegularExpressions;
 
 namespace Zongsoft.Tools.Migrator.Migration;
 
@@ -56,7 +55,7 @@ partial class MigrationLoader
 		#region 私有方法
 		private static MigrationPlan.Bucket ParseBucket(string name, string options)
 		{
-			if(!Regex.IsMatch(name, @"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$") || name.Contains("..") || System.Net.IPAddress.TryParse(name, out _))
+			if(!name.IsDeferred() && !MigrationPlan.Bucket.IsValidName(name))
 				throw new InvalidDataException(string.Format(Properties.Resources.MigrationBucketNameInvalid_Message, name));
 
 			var bucket = new MigrationPlan.Bucket { Name = name };
@@ -76,24 +75,27 @@ partial class MigrationLoader
 					continue;
 				}
 
-				var option = key.ToLowerInvariant();
+				var option = value == null && key.IsDeferred() ? "access" : key.ToLowerInvariant();
 				if(!keys.Add(option is "public" or "private" ? "access" : option))
 					throw new InvalidDataException(string.Format(Properties.Resources.MigrationBucketOptionsInvalid_Message, name));
 
 				switch(option)
 				{
+					case "access" when value == null && key.IsDeferred():
+						bucket.Access = key;
+						break;
 					case "public" when value == null:
 					case "private" when value == null:
 						bucket.Public = option == "public";
 						break;
 					case "encryption" when !string.IsNullOrWhiteSpace(value):
-						(bucket.Encryption ??= new()).Mode = value.ToLowerInvariant();
+						(bucket.Encryption ??= new()).Mode = value.IsDeferred() ? value : value.ToLowerInvariant();
 						break;
 					case "encryption.key" when !string.IsNullOrWhiteSpace(value):
 						(bucket.Encryption ??= new()).Key = value;
 						break;
 					case "versioning" when !string.IsNullOrWhiteSpace(value):
-						bucket.Versioning = value.ToLowerInvariant();
+						bucket.Versioning = value.IsDeferred() ? value : value.ToLowerInvariant();
 						break;
 					default:
 						throw new InvalidDataException(string.Format(Properties.Resources.MigrationBucketOptionsInvalid_Message, name));

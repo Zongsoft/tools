@@ -11,12 +11,12 @@ dotnet-migrate creates a portable migration archive and launcher. The package ph
 ## Basic concepts
 
 - **Migration input**: a .migration INI file listing SQL files or Amazon S3 buckets under provider sections. Section and entry order define task order.
-- **Connection configuration**: .ini files supply administrator credentials, database creation settings, application accounts and Amazon S3 credentials. Values expand when the package is created.
+- **Connection configuration** — `.ini` files supply administrator credentials, database settings, users and Amazon S3 parameters. `${...}` expands during packaging and `@{...}` during `apply` on the target.
 - **Package and launcher**: a matching .tar.gz archive and .sh or .cmd script. The archive carries the resolved plan and migration data; the launcher starts the bundled executor. Keep both files together.
 - **Database target**: provider Database selects a default; a named migration section can select another. Empty database sections still request initialization.
 - **Plan fingerprint**: a SHA-256 digest calculated from the final migration plan. It identifies the exact plan included in a package; it is not a checksum of the target database and says nothing about its current data or schema.
 - **Target state directory**: the executor's local bookkeeping directory, not a live view of database or bucket health. It keeps progress files and defaults to `.migration/<migration-name>[-edition]/` beside the launcher. You may pass another directory to the launcher; reuse the same directory across package versions so completion can be tracked consistently.
-- **`ready` file**: a completion marker inside the state directory. `apply` removes the old marker before starting and writes the current package's fingerprint only after every initialization, SQL task and grant succeeds. A failed or interrupted run therefore cannot leave an old marker looking current.
+- **`ready` file**: a completion marker inside the state directory. `apply` removes the old marker after validating runtime parameters and taking the state lock. It writes the current package's fingerprint only after every initialization, SQL task and grant succeeds.
 - **`status` command and `status.json` file**: `status` displays the saved result of the latest run, including its phase, step and failure reason; before the first run it reports that no migration has run. It exits 0 only when the current package also matches the successful `ready` marker; otherwise it exits 1. `status.json` is a run report, while `ready` is the success marker.
 - **`check` command**: compares the current package's fingerprint with the `ready` marker and exits 0 for a match or 1 if the marker is missing or different. It checks local package/state files only; it does not connect to databases or Amazon S3, validate credentials, or preview SQL.
 - **Existing resources**: database settings and user passwords are preserved. New grants and role memberships are additive.
@@ -209,7 +209,7 @@ Existing buckets are skipped without changing their policies or other settings. 
 
 ### Database .ini configuration
 
-Configuration has provider, database and user levels. Parameter/provider names and enum values are case-insensitive; database names, usernames and passwords retain their spelling. Values support variable expansion. Unknown, misplaced and unsupported parameters fail during package creation.
+Configuration has provider, database and user levels. Parameter/provider names and enum values are case-insensitive; database names, usernames and passwords retain their spelling. All parameter values support both stages of expansion. Unknown, misplaced and unsupported parameters fail during package creation.
 
 Configuration has three levels: provider, database, user.
 
@@ -261,7 +261,37 @@ Only referenced databases and all their declared users enter the plan and finger
 
 Parameters follow the declaration-source search: same-name `.ini`, then provider-named `.ini`, up through parent directories. Only explicit imports merge configuration. Database configuration requires a provider section unless the file is provider-named and has root entries; no filling from other candidates or expansion of unrelated providers.
 
-Parameter/provider names and enum values are case insensitive. Database names, usernames and passwords retain spelling. Values support variable expansion. Unknown, misplaced or unsupported parameters fail. Spaces separate section levels; use variables or Path for file paths containing spaces.
+Parameter/provider names and enum values are case insensitive. Database names, usernames and passwords retain spelling. Unknown, misplaced or unsupported parameters fail. Spaces separate section levels; use variables or Path for file paths containing spaces.
+
+### Evaluate parameters on the target
+
+Use the same archive in multiple environments. During packaging, `${...}` reads command options, the build directory's `.env` or the build process environment. The plan retains `@{...}` for execution. With `cluster=orders` at build time and `SITE=west` on the target, the packaged server is `orders-@{SITE}.example.invalid` and resolves to `orders-west.example.invalid` during execution.
+
+```ini
+[mysql]
+Server=${cluster}-@{SITE}.example.invalid
+Port=@{DB_PORT}
+Database=orders
+UserName=@{DB_ADMIN}
+Password=@{DB_PASSWORD}
+CommandTimeout=@{SQL_SECONDS}s
+
+[mysql orders]
+Name=@{DB_NAME}
+Charset=@{DB_CHARSET}
+
+[mysql orders app]
+Name=@{APP_USER}
+Password=@{APP_PASSWORD}
+Permission=@{APP_PERMISSION}
+Roles=@{APP_ROLES}
+```
+
+- Each `apply` reads `@{NAME}` from the executor's process environment. It loads no `.env` file. Environment values are literal, including backslashes, dollar signs and embedded templates. Variable names are case-insensitive on Windows and case-sensitive on Linux.
+- Database connections, creation settings, user permissions and roles, database file paths, Amazon S3 settings and bucket options all support deferred values. Examples include `Path=@{DATA_DIR}/orders.db`, `SecretKey=@{S3_SECRET}` and the `.migration` entry `orders-@{SITE}=@{ACCESS},versioning:@{VERSIONING},tag.env:@{SITE}`. Use `private` or `public` for `ACCESS`. The executor splits expanded role and privilege lists at commas or `|`.
+- INI section names identify configuration during packaging and cannot contain braces. Database and user sections can specify the actual name with `Name`, which defaults to the section name. Without a database section, use `Database=@{DB_NAME}` directly. Packaging determines providers, parameter names, imports, SQL file selection and archive metadata. SQL text is literal. Use `/` for literal path separators in mixed templates.
+- Missing variables, invalid templates or invalid resolved parameters cause `apply` to exit with code 1. Evaluation failures identify the plan field. The executor checks parameters before connecting to services, creating database files, taking the state lock or changing existing state.
+- The fingerprint covers the templates and excludes runtime values. Run `apply` again when the environment changes and keep separate state directories for different targets. Neither `status` nor `check` requires runtime variables. Both can still report an earlier success.
 
 ### Provider section [provider]
 
@@ -271,7 +301,7 @@ Parameter/provider names and enum values are case insensitive. Database names, u
 | `Server` | Network databases | Required server address |
 | `Port` | Network databases | Table below; 1–65535 |
 | `UserName` | Network databases | Built-in administrator below, overridable |
-| `Password` | Network databases | Explicitly required, may be empty; current administrator password |
+| `Password` | Network databases | Current administrator password. An explicit empty value is allowed. |
 | `Bootstrap` | Network databases | Initialization connection database below; must already exist |
 | `Timeout` | Network databases | `30s`, connection timeout |
 | `CommandTimeout` | All | `300s`, per-command timeout |
@@ -290,14 +320,15 @@ MySQL maps `Secured=false` to `SslMode=Disabled` and `Secured=true` to `SslMode=
 
 Timeouts accept positive integer seconds and s/m suffixes, up to one day. SQLite and DuckDB provider sections accept only Database and CommandTimeout.
 
-Top-level Password authenticates an existing administrator; user-section Password creates an application account. The service must already be initialized. The migrator neither installs services nor sets/resets administrator passwords or tries built-in passwords.
+The provider password authenticates an existing administrator. The user password is used when creating an application account. The service must already be initialized. The migrator neither installs services nor sets/resets administrator passwords or tries built-in passwords.
 
-> 🚨 **Warning:** The provider-level `Password` must be the current password of an already initialized built-in administrator (such as MySQL `root`). Migrator does not create that administrator or guess/reset its password.
+> 🚨 **Warning:** The provider-level `Password` must supply the current password of an already initialized built-in administrator (such as MySQL `root`). Migrator does not create that administrator or guess/reset its password.
 
 ### Database section [provider database]
 
 | Parameter | Provider | Default and meaning |
 | --- | --- | --- |
+| `Name` | All | Actual database name. Defaults to the section name. File databases still use `Path` for the file location. |
 | `CommandTimeout` | All | Inherits provider; overridable |
 | `Charset` | mysql | `utf8mb4` |
 | `Collation` | mysql | `utf8mb4_0900_ai_ci` |
@@ -336,7 +367,8 @@ Charset=UTF-16le
 
 ### User section [provider database username]
 
-- **`Password`:** Required and nonempty; used only when creating the account.
+- **`Name`** specifies the account name and defaults to the username in the section header.
+- **`Password`** supplies the required nonempty initial password when the account is created.
 - **`Permission`:** `readwrite` by default; accepts `none`, `readonly`, `readwrite` or `admin`.
 - **`Privileges`:** Optional unified operation capabilities, combined with the Permission preset.
 - **`Roles`:** Optional existing native roles to join.
@@ -359,9 +391,9 @@ Privileges=CreateTable,CreateIndex,AlterTable
 
 Capabilities request the privileges needed for the operation; they do not promise exclusive isolation between operations. Providers may combine coarser native permissions within the specified database, including all its business schemas. No Schemas parameter is required. Existing permissions are not revoked. Ordinary SQL routines are in scope; external code, cross-database dependencies and instance administration privileges are not added automatically.
 
-A server account reused across referenced databases must have the same initial password. Conflicts fail before connecting without exposing passwords. MySQL identity includes Host. Existing passwords remain unchanged. Each apply adds privileges and role memberships; readonly never revokes previous grants, roles or PUBLIC rights. none skips the built-in permission set.
+A server account reused across referenced databases must have the same initial password after evaluation. Conflicts fail before connecting without exposing passwords. MySQL identity includes Host. Existing passwords remain unchanged. Each apply adds privileges and role memberships; readonly never revokes previous grants, roles or PUBLIC rights. none skips the built-in permission set.
 
-> 🚨 **Warning:** A user-section `Password` is used only when that account is created. Changing it does not rotate an existing account's password; rotate existing credentials through your database's normal account-management process.
+> 🚨 **Warning:** The user password is used only when that account is created. Changing it does not rotate an existing account's password; rotate existing credentials through your database's normal account-management process.
 
 - **`none`:** No built-in permissions; explicit `Privileges` and `Roles` still apply.
 - **`readonly`:** `Select` and sequence value generation.
@@ -418,7 +450,7 @@ Both files use `<name>[-<edition>](migrate)@<version>_<RID>`, with .tar.gz and .
 
 The archive root contains `migration.json`, `id`, `migrate.sh` (Windows: `migrate.cmd`), the native executor and its dependencies. Prepared SQL is stored under `.artifacts/<provider>/`. There is no enclosing `.migration/` directory. The launcher extracts these files directly into a unique temporary directory and removes that directory when execution ends. The persistent state directory is separate from this archive layout. Both outputs are staged before publication; replacing existing files requires --overwrite, and failed publication restores previous outputs.
 
-> 🚨 **Warning:** The archive contains expanded database and Amazon S3 credentials from `.ini`. Restrict who can inspect, store or download the package.
+> 🚨 Fixed values and `${...}` results are included in the archive. Use `@{...}` for credentials supplied on the target and restrict access to the archive and execution environment.
 
 <a id="execution-phase"></a>
 
@@ -443,7 +475,7 @@ sh "zongsoft(migrate)@1.0.0_linux-x64.sh" check ./migration-state
 
 Apply/status extract into a unique temporary directory, invoke the native executor, clean up and return its exit code. Exit codes are 0 for success, 1 for failure and 2 for invalid actions or arguments.
 
-- **`apply` (default):** Validates the plan and SQL checksums, initializes databases and users, executes SQL/Amazon S3 tasks in order, then adds database grants.
+- **`apply` (default):** Validates the plan, resolves and validates runtime parameters, verifies SQL checksums, initializes databases and users, executes SQL/Amazon S3 tasks in order, then adds database grants.
 - **`status`:** Prints the saved run report from `status.json`; exit code 0 means this package matches the successful `ready` marker, and 1 means it does not.
 - **`check`:** Compares the package's SHA-256 plan fingerprint with `ready`; it exits 0 for a match or 1 with an incomplete notice otherwise. It does not show run details, extract the archive or start the executor.
 
@@ -456,8 +488,7 @@ Validate the complete plan and all SQL checksums first. Ensure all referenced da
 
 Multi-command initialization writes `database-<target digest>.pending`, containing only a settings digest, never credentials. Retry completes unfinished new-database settings; a settings mismatch fails explicitly instead of applying a different pending configuration. SQLite persists empty-database encoding before clearing pending.
 
-The state lock and ready behavior remain: failure invalidates ready, every apply reruns all SQL, and no automatic rollback or database/user deletion occurs. Logs/status omit credentials, password-bearing SQL and server error text.
-The executor validates the full plan and packaged SQL before contacting services. It initializes referenced databases, creates missing users and database mappings, runs tasks in order, and adds requested permissions and roles. Empty database sections also request initialization. Each apply takes a state lock; success writes ready and failure invalidates it.
+After validating all runtime parameters, the executor takes the state lock and invalidates the previous `ready` marker. It writes a new marker only when the entire run succeeds.
 
 Multi-command creation of a new database records a settings digest in a pending file, never credentials. Retries finish incomplete creation; a different digest fails. Existing settings and passwords are preserved. The executor does not automatically roll back or delete databases, users, buckets or SQL changes.
 
@@ -475,7 +506,7 @@ SQL checksums only verify that packaged files match the current plan before any 
 ## Best practices
 
 1. **Prepare the change.** Keep each release’s `.migration` inputs and SQL together. Use numbered SQL filenames where wildcard expansion determines order, and make every change safe to rerun from the first file after a partial failure.
-2. **Configure access.** In the selected `.ini`, set the administrator connection, explicitly declare every nondefault database, and define a separate least-privilege application user for each database. Use environment expansion for secrets, keep `.ini` out of source control, and remember that the generated archive contains resolved credentials.
+2. **Configure access.** In the selected `.ini`, set the administrator connection, explicitly declare every nondefault database, and define a separate least-privilege application user for each database. Use `Password=@{DB_PASSWORD}` to supply a password at execution time. Keep `.ini` files containing credentials out of source control.
 3. **Create and protect the package.** Generate the archive and matching launcher into a restricted directory. Keep the pair together and distribute both as sensitive release artifacts. Review the archive’s file list and plan without printing or publishing password-bearing settings.
 4. **Validate in staging.** Use a stable state directory for staging, separate from production. Run `apply`, inspect `status`, and verify the resulting service behavior. After a successful apply, `check` can confirm that this package matches the ready record. If an apply fails, repair the partial state and SQL before retrying; all SQL runs again.
 5. **Promote to production.** Take a recoverable backup, confirm the restore procedure, and place the package on the target. Run `apply` with the production state directory, then confirm completion with `status` or `check`. `check` only reports whether this exact package has a successful ready record; it does not test connectivity or preview SQL. Keep that production state directory across package versions.

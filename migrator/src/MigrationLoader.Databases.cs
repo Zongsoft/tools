@@ -142,6 +142,9 @@ partial class MigrationLoader
 					};
 
 					parameters.Remove("Database");
+
+					if(database.Options.Remove("Name", out var databaseName))
+						database.Name = databaseName;
 					if(configuration == null && provider.Name is "sqlite" or "duckdb")
 						database.Options.Add("Path", target);
 
@@ -155,14 +158,14 @@ partial class MigrationLoader
 							var values = this.ReadParameters(child.Entries);
 							foreach(var key in values.Keys)
 							{
-								if(!new[] { "Password", "Permission", "Privileges", "Roles", "Host" }.Contains(key, StringComparer.OrdinalIgnoreCase))
+								if(!new[] { "Name", "Password", "Permission", "Privileges", "Roles", "Host" }.Contains(key, StringComparer.OrdinalIgnoreCase))
 									throw new InvalidDataException(string.Format(MigrationResources.ParameterUnknown_Message, key, provider.Name));
 							}
 
 							database.Users.Add(new()
 							{
-								Name = _evaluator.Evaluate(child.Name),
-								Password = values.Get("Password"),
+								Name = values.GetValueOrDefault("Name") ?? _evaluator.Evaluate(child.Name),
+								Password = values.GetValueOrDefault("Password"),
 								Permission = values.Get("Permission", "readwrite"),
 								Privileges = Split(values.Get("Privileges")),
 								Roles = Split(values.Get("Roles")),
@@ -206,7 +209,7 @@ partial class MigrationLoader
 		return result;
 	}
 
-	private static string[] Split(string value) => value == null ? [] : value.Split([',', '|'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+	private static string[] Split(string value) => value.IsDeferred() ? [value] : MigrationUtility.Split(value);
 	private static IEnumerable<(string Name, string Path, string Entry)> GetDeclarations(Profile profile, IReadOnlyDictionary<(Profile Profile, int Line), Profile> imports)
 	{
 		// 根据实际导入结果恢复声明顺序，避免再次解释指令参数。

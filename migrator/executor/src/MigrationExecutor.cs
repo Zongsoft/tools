@@ -30,14 +30,7 @@ public sealed class MigrationExecutor(Func<string, Migrator> resolve = null)
 	#region 公共方法
 	public async Task ApplyAsync(MigrationPlan plan, MigrationContext context, CancellationToken cancellation = default)
 	{
-		Directory.CreateDirectory(context.StateDirectory);
-		if(!OperatingSystem.IsWindows())
-			File.SetUnixFileMode(context.StateDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
-
-		using var exclusive = new FileStream(Path.Combine(context.StateDirectory, "migration.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
 		var ready = Path.Combine(context.StateDirectory, "ready");
-		File.Delete(ready);
-
 		var current = "validation";
 		var phase = "validation";
 		int? target = null;
@@ -46,15 +39,31 @@ public sealed class MigrationExecutor(Func<string, Migrator> resolve = null)
 		try
 		{
 			plan.Validate();
-			context.Databases = plan.Databases;
-			var databases = new Migrator.Database[plan.Databases.Count];
+		}
+		catch(Exception ex)
+		{
+			using var validationLock = AcquireLock();
+			File.Delete(ready);
+			throw await FailureAsync(ex);
+		}
 
-			for(var index = 0; index < plan.Databases.Count; index++)
-				databases[index] = _resolve(plan.Databases[index].Provider) as Migrator.Database ?? throw new InvalidDataException(MigrationResources.PlanInvalid_Message);
+		// 在获取状态锁前展开并验证整个计划，指纹始终来自原始模板。
+		var execution = plan.ResolveParameters();
+		var targets = execution.Databases;
+		using var exclusive = AcquireLock();
+		File.Delete(ready);
 
-			for(var index = 0; index < plan.Steps.Count; index++)
+		try
+		{
+			context.Databases = targets;
+			var databases = new Migrator.Database[targets.Count];
+
+			for(var index = 0; index < targets.Count; index++)
+				databases[index] = _resolve(targets[index].Provider) as Migrator.Database ?? throw new InvalidDataException(MigrationResources.PlanInvalid_Message);
+
+			for(var index = 0; index < execution.Steps.Count; index++)
 			{
-				var step = plan.Steps[index];
+				var step = execution.Steps[index];
 				context.StepNumber = index + 1;
 				current = context.StepNumber.ToString(System.Globalization.CultureInfo.InvariantCulture);
 				target = step.DatabaseIndex;
@@ -66,25 +75,25 @@ public sealed class MigrationExecutor(Func<string, Migrator> resolve = null)
 			context.StepNumber = 0;
 			phase = "databases";
 
-			for(var index = 0; index < plan.Databases.Count; index++)
+			for(var index = 0; index < targets.Count; index++)
 			{
 				current = index.ToString(System.Globalization.CultureInfo.InvariantCulture);
 				target = index;
-				await databases[index].InitializeAsync(plan.Databases[index], context, cancellation);
+				await databases[index].InitializeAsync(targets[index], context, cancellation);
 			}
 
 			phase = "users";
-			for(var index = 0; index < plan.Databases.Count; index++)
+			for(var index = 0; index < targets.Count; index++)
 			{
 				current = index.ToString(System.Globalization.CultureInfo.InvariantCulture);
 				target = index;
-				await databases[index].CreateUsersAsync(plan.Databases[index], context, cancellation);
+				await databases[index].CreateUsersAsync(targets[index], context, cancellation);
 			}
 
 			phase = "steps";
-			for(var index = 0; index < plan.Steps.Count; index++)
+			for(var index = 0; index < execution.Steps.Count; index++)
 			{
-				var step = plan.Steps[index];
+				var step = execution.Steps[index];
 				context.StepNumber = index + 1;
 				current = context.StepNumber.ToString(System.Globalization.CultureInfo.InvariantCulture);
 				target = step.DatabaseIndex;
@@ -96,11 +105,11 @@ public sealed class MigrationExecutor(Func<string, Migrator> resolve = null)
 			context.StepNumber = 0;
 			phase = "permissions";
 
-			for(var index = 0; index < plan.Databases.Count; index++)
+			for(var index = 0; index < targets.Count; index++)
 			{
 				current = index.ToString(System.Globalization.CultureInfo.InvariantCulture);
 				target = index;
-				await databases[index].GrantAsync(plan.Databases[index], context, cancellation);
+				await databases[index].GrantAsync(targets[index], context, cancellation);
 			}
 
 			phase = "complete";
@@ -116,9 +125,29 @@ public sealed class MigrationExecutor(Func<string, Migrator> resolve = null)
 		}
 		catch(Exception ex)
 		{
-			// Driver error messages can contain SQL, connection strings or credentials.
-			await WriteStatusAsync("failed", ex is MigrationPrivilegeException ? ex.Message : ex.GetType().Name);
-			throw new MigrationException(string.Format(Properties.Resources.MigrationFailed_Message, current, ex is MigrationPrivilegeException ? ex.Message : ex.GetType().Name));
+			throw await FailureAsync(ex);
+		}
+		finally
+		{
+			context.Databases = plan.Databases;
+		}
+
+		FileStream AcquireLock()
+		{
+			Directory.CreateDirectory(context.StateDirectory);
+			if(!OperatingSystem.IsWindows())
+				File.SetUnixFileMode(context.StateDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+
+			return new FileStream(Path.Combine(context.StateDirectory, "migration.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+		}
+
+		async Task<MigrationException> FailureAsync(Exception exception)
+		{
+			// 驱动异常可能包含 SQL、连接字符串或密码。
+			var error = exception is MigrationPrivilegeException privilege ?
+				$"{privilege.Provider}/{privilege.Privilege} ({privilege.Reason})" : exception.GetType().Name;
+			await WriteStatusAsync("failed", error);
+			return new MigrationException(string.Format(Properties.Resources.MigrationFailed_Message, current, error));
 		}
 
 		async Task WriteStatusAsync(string status, string error)

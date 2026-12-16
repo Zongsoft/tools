@@ -26,6 +26,12 @@ namespace Zongsoft.Tools.Migrator.Migration;
 
 public static class MigrationUtility
 {
+	#region 内部方法
+	internal static bool IsDeferred(this string value, bool resolved = false) => !resolved && value?.Contains("@{", StringComparison.Ordinal) == true;
+
+	internal static string[] Split(string value) => value == null ? [] : value.Split([',', '|'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+	#endregion
+
 	#region 公共方法
 	public static string Get(this IReadOnlyDictionary<string, string> parameters, string key, string fallback = null) => parameters.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value) ? value : fallback;
 	public static int Seconds(this IReadOnlyDictionary<string, string> parameters, string key, int fallback)

@@ -58,6 +58,103 @@ public sealed class MigrationDatabaseTest
 		Assert.Equal("utf8mb4", database.Options["Charset"]);
 	}
 
+	[Theory]
+	[InlineData("mysql")]
+	[InlineData("postgres")]
+	[InlineData("mssql")]
+	[InlineData("tdengine")]
+	public void Load_RuntimeParameters_KeepTemplatesAndCaseInFingerprint(string provider)
+	{
+		using var directory = new MigrationTestDirectory();
+		var plan = Load(directory, $"[{provider}]\n", $$"""
+			[{{provider}}]
+			Server=db-@{DbHost}
+			Database=hosting
+			Password=@{Admin}
+			UserName=@{AdminName}
+			Port=@{Port}
+			Timeout=@{Seconds}s
+			Secured=@{Secured}
+			[{{provider}} hosting]
+			Name=@{DbName}
+			CommandTimeout=@{CommandTimeout}
+			[{{provider}} hosting account]
+			Name=@{User}
+			Password=@{Password}
+			Permission=@{Permission}
+			Privileges=@{Privileges}
+			""");
+
+		var database = Assert.Single(plan.Databases);
+		Assert.Equal("db-@{DbHost}", database.Settings["Server"]);
+		Assert.Equal("@{DbName}", database.Name);
+		Assert.Equal("@{Admin}", database.Settings["Password"]);
+		Assert.Equal("@{Port}", database.Settings["Port"]);
+		Assert.Equal("@{CommandTimeout}", database.Options["CommandTimeout"]);
+		var user = Assert.Single(database.Users);
+		Assert.Equal("@{User}", user.Name);
+		Assert.Equal("@{Permission}", user.Permission);
+		Assert.Equal("@{Privileges}", Assert.Single(user.Privileges));
+		Assert.Equal("@{Password}", user.Password);
+		var fingerprint = plan.Fingerprint();
+		Assert.Equal(fingerprint, MigrationPlan.Load(directory.Write("migration.json", plan.Serialize())).Fingerprint());
+		user.Password = "@{AnotherPassword}";
+		Assert.NotEqual(fingerprint, plan.Fingerprint());
+	}
+
+	[Fact]
+	public void Load_RuntimeParameters_PreserveCaseInServerAndUserIdentities()
+	{
+		using var directory = new MigrationTestDirectory();
+		var plan = Load(directory, "[mysql]\n", """
+			[mysql]
+			Server=@{Host}
+			Database=@{Db}
+			Password=@{Admin}
+			""");
+
+		var database = Assert.Single(plan.Databases);
+		Assert.Equal("@{Db}", database.Name);
+		Assert.Contains("@{Host}", database.ServerKey);
+		database.Users.Add(new() { Name = "@{User}", Password = "first" });
+		database.Users.Add(new() { Name = "@{USER}", Password = "second" });
+		plan.Validate();
+	}
+
+	[Fact]
+	public void Load_RuntimeS3Parameters_ExpandOnlyBuildVariables()
+	{
+		using var directory = new MigrationTestDirectory();
+		directory.Write("main.migration", "[amazon.s3]\norders-@{Site}=@{Access},versioning:@{Versioning},encryption:@{Encryption},encryption.key:@{Key},tag.env:@{Tag}\n");
+		directory.Write("main.ini", "[amazon.s3]\nServer=https://${service}.@{Domain}\nRegion=@{Region}\nAccessKey=@{Key}\nSecretKey=@{Secret}\nTimeout=@{Seconds}s\n");
+		var variables = new global::Zongsoft.Common.Variables { ["service"] = "store", ["Secret"] = "build-secret" };
+		var plan = new MigrationLoader(Utility.CreateEvaluator(variables)).Load("main.migration", directory.Path, "test", "1.0.0");
+		var step = Assert.Single(plan.Steps);
+		Assert.Equal("https://store.@{Domain}", step.Settings["Server"]);
+		Assert.Equal("@{Secret}", step.Settings["SecretKey"]);
+		var bucket = Assert.Single(step.Buckets);
+		Assert.Equal("orders-@{Site}", bucket.Name);
+		Assert.Equal("@{Access}", bucket.Access);
+		Assert.Equal("@{Encryption}", bucket.Encryption.Mode);
+		Assert.Equal("@{Key}", bucket.Encryption.Key);
+		Assert.Equal("@{Versioning}", bucket.Versioning);
+		Assert.Equal("@{Tag}", bucket.Tags["env"]);
+		Assert.DoesNotContain("build-secret", plan.Serialize());
+		Assert.Equal(plan.Fingerprint(), MigrationPlan.Load(directory.Write("migration.json", plan.Serialize())).Fingerprint());
+	}
+
+	[Theory]
+	[InlineData("Port=invalid")]
+	[InlineData("Unknown=@{Param}")]
+	[InlineData("TrustServerCertificate=@{Param}")]
+	[InlineData("PasswordRef=env:REMOVED")]
+	[InlineData("[mysql hosting app]\nPasswordRef=env:REMOVED")]
+	public void Load_RuntimeParameters_DoNotBypassStaticChecks(string invalid)
+	{
+		using var directory = new MigrationTestDirectory();
+		Assert.Throws<InvalidDataException>(() => Load(directory, "[mysql]\n", "[mysql]\nDatabase=hosting\nServer=@{Host}\nPassword=@{Password}\n" + invalid));
+	}
+
 	[Fact]
 	public void Load_ProviderNamedIniWithoutProviderSection_UsesRootSettingsAndDatabaseUserSections()
 	{

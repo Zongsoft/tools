@@ -31,27 +31,29 @@ partial class MigrationProvider
 	private sealed class Database(string name, params string[] aliases) : MigrationProvider(name, aliases)
 	{
 		#region 公共方法
-		public override void Validate(IReadOnlyDictionary<string, string> parameters, string runtime = "linux-x64")
+		public override void Validate(IReadOnlyDictionary<string, string> parameters, string runtime = "linux-x64", bool resolved = false)
 		{
 			base.Validate(parameters, this.Name is "sqlite" or "duckdb" ?
 				["Database", "CommandTimeout"] :
-				["Server", "Port", "Database", "UserName", "Password", "Bootstrap", "Timeout", "CommandTimeout", "Secured", "TrustServerCertificate", "AllowPublicKeyRetrieval"]);
+				["Server", "Port", "Database", "UserName", "Password", "Bootstrap", "Timeout", "CommandTimeout", "Secured", "TrustServerCertificate", "AllowPublicKeyRetrieval"], resolved);
 
-			parameters.Seconds("CommandTimeout", 300);
+			if(!parameters.Get("CommandTimeout").IsDeferred(resolved))
+				parameters.Seconds("CommandTimeout", 300);
 
 			if(this.Name is "sqlite" or "duckdb")
 				return;
 
 			this.Require(parameters, "Server");
 
-			if(!parameters.ContainsKey("Password") || parameters["Password"] == null)
+			if(!parameters.TryGetValue("Password", out var password) || password == null || password.Contains('\0'))
 				throw Invalid("Password");
-			if(parameters.TryGetValue("Port", out var port) && (!ushort.TryParse(port, NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number == 0))
+
+			if(parameters.TryGetValue("Port", out var port) && !port.IsDeferred(resolved) && (!ushort.TryParse(port, NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number == 0))
 				throw Invalid("Port");
 
 			foreach(var key in new[] { "Secured", "TrustServerCertificate", "AllowPublicKeyRetrieval" })
 			{
-				if(parameters.TryGetValue(key, out var value) && !bool.TryParse(value, out _))
+				if(parameters.TryGetValue(key, out var value) && !value.IsDeferred(resolved) && !bool.TryParse(value, out _))
 					throw Invalid(key);
 			}
 
@@ -61,7 +63,7 @@ partial class MigrationProvider
 				throw Invalid("AllowPublicKeyRetrieval");
 		}
 
-		public override void Prepare(MigrationPlan.Database database, string runtime = "linux-x64")
+		public override void Prepare(MigrationPlan.Database database, string runtime = "linux-x64", bool resolved = false)
 		{
 			if(database == null || database.Provider != this.Name || !Identifier(database.Name) ||
 				database.Settings == null || database.Options == null || database.Users == null)
@@ -73,7 +75,7 @@ partial class MigrationProvider
 
 			var parameters = database.Settings;
 			var options = database.Options;
-			this.Validate(parameters, runtime);
+			this.Validate(parameters, runtime, resolved);
 			parameters.TryAdd("CommandTimeout", "300s");
 
 			PrepareConnection();
@@ -86,7 +88,8 @@ partial class MigrationProvider
 				{
 					parameters.TryAdd("UserName", this.Name switch { "mssql" => "sa", "postgres" => "postgres", _ => "root" });
 					parameters.TryAdd("Port", this.Name switch { "mssql" => "1433", "postgres" => "5432", "mysql" => "3306", _ => "6041" });
-					parameters["Port"] = ushort.Parse(parameters["Port"], CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture);
+					if(!parameters["Port"].IsDeferred(resolved))
+						parameters["Port"] = ushort.Parse(parameters["Port"], CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture);
 					parameters.TryAdd("Timeout", "30s");
 					parameters.TryAdd("Bootstrap", this.Name switch { "mssql" => "master", "postgres" => "postgres", "mysql" => "mysql", _ => "" });
 
@@ -126,7 +129,8 @@ partial class MigrationProvider
 				}
 
 				options.TryAdd("CommandTimeout", parameters.Get("CommandTimeout"));
-				options.Seconds("CommandTimeout", 300);
+				if(!options["CommandTimeout"].IsDeferred(resolved))
+					options.Seconds("CommandTimeout", 300);
 
 				switch(this.Name)
 				{
@@ -141,17 +145,20 @@ partial class MigrationProvider
 						break;
 					case "sqlite":
 						options.TryAdd("Charset", "UTF-8");
-						options["Charset"] = options["Charset"].ToUpperInvariant() switch
+						if(!options["Charset"].IsDeferred(resolved))
 						{
-							"UTF-8" => "UTF-8",
-							"UTF-16LE" => "UTF-16le",
-							"UTF-16BE" => "UTF-16be",
-							_ => throw Invalid("Charset"),
-						};
+							options["Charset"] = options["Charset"].ToUpperInvariant() switch
+							{
+								"UTF-8" => "UTF-8",
+								"UTF-16LE" => "UTF-16le",
+								"UTF-16BE" => "UTF-16be",
+								_ => throw Invalid("Charset"),
+							};
+						}
 
 						goto case "duckdb";
 					case "duckdb":
-						if(!MigrationRuntime.IsDatabasePath(options.Get("Path"), runtime) || database.Users.Count > 0)
+						if(database.Users.Count > 0 || !options.Get("Path").IsDeferred(resolved) && !MigrationRuntime.IsDatabasePath(options.Get("Path"), runtime))
 							throw Invalid(database.Users.Count > 0 ? "Users" : "Path");
 
 						break;
@@ -169,7 +176,7 @@ partial class MigrationProvider
 
 					foreach(var key in new[] { "Charset", "Collation" })
 					{
-						if(options.TryGetValue(key, out var value) && !Regex.IsMatch(value, @"^[a-zA-Z0-9_]+$"))
+						if(options.TryGetValue(key, out var value) && !value.IsDeferred(resolved) && !Regex.IsMatch(value, @"^[a-zA-Z0-9_]+$"))
 							throw Invalid(key);
 					}
 				}
@@ -180,52 +187,59 @@ partial class MigrationProvider
 					options.TryAdd("Template", "template0");
 					options.TryAdd("ConnectionLimit", "-1");
 
-					if(!int.TryParse(options["ConnectionLimit"], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var limit) || limit != -1 && limit <= 0)
+					if(!options["ConnectionLimit"].IsDeferred(resolved) &&
+						(!int.TryParse(options["ConnectionLimit"], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var limit) || limit != -1 && limit <= 0))
 						throw Invalid("ConnectionLimit");
 				}
 
 				void PrepareTimeSeries()
 				{
 					options.TryAdd("Precision", "ms");
-					options["Precision"] = options["Precision"].ToLowerInvariant();
-
-					if(options["Precision"] is not ("ms" or "us" or "ns"))
-						throw Invalid("Precision");
+					if(!options["Precision"].IsDeferred(resolved))
+					{
+						options["Precision"] = options["Precision"].ToLowerInvariant();
+						if(options["Precision"] is not ("ms" or "us" or "ns"))
+							throw Invalid("Precision");
+					}
 
 					options.TryAdd("Keep", "3650");
-					var keep = Positive(options, "Keep");
-					options.TryAdd("Duration", Math.Min(10, keep).ToString(CultureInfo.InvariantCulture));
+					var keep = options["Keep"].IsDeferred(resolved) ? (int?)null : Positive(options, "Keep");
+					if(keep.HasValue)
+						options.TryAdd("Duration", Math.Min(10, keep.Value).ToString(CultureInfo.InvariantCulture));
 
-					if(Positive(options, "Duration") > keep)
+					if(options.TryGetValue("Duration", out var duration) && !duration.IsDeferred(resolved) && Positive(options, "Duration") > keep)
 						throw Invalid("Duration");
 
 					options.TryAdd("Replica", "1");
-
-					if(options["Replica"] is not ("1" or "3"))
+					if(!options["Replica"].IsDeferred(resolved) && options["Replica"] is not ("1" or "3"))
 						throw Invalid("Replica");
 				}
 			}
 
 			void PrepareUsers()
 			{
-				var users = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+				var users = new HashSet<string>(StringComparer.Ordinal);
 
 				foreach(var user in database.Users)
 				{
-					if(user == null || !Identifier(user.Name) || string.IsNullOrWhiteSpace(user.Password) || user.Password.Contains('\0') ||
-						user.Privileges == null || user.Roles == null || !users.Add(user.Name))
+					if(user == null || !Identifier(user.Name) || user.Privileges == null || user.Roles == null || !users.Add(user.Name.IsDeferred(resolved) ? user.Name : user.Name.ToUpperInvariant()))
 						throw Invalid("Users");
 
-					user.Permission = user.Permission?.ToLowerInvariant();
-					if(user.Permission is not ("none" or "readonly" or "readwrite" or "admin"))
-						throw Invalid("Permission");
+					if(string.IsNullOrWhiteSpace(user.Password) || user.Password.Contains('\0'))
+						throw Invalid("Users.Password");
+
+					if(!user.Permission.IsDeferred(resolved))
+					{
+						user.Permission = user.Permission?.ToLowerInvariant();
+						if(user.Permission is not ("none" or "readonly" or "readwrite" or "admin"))
+							throw Invalid("Permission");
+					}
 
 					if(this.Name == "mysql")
 					{
 						user.Host ??= "%";
 						if(!Identifier(user.Host))
 							throw Invalid("Host");
-
 					}
 					else if(user.Host != null)
 						throw Invalid("Host");
@@ -236,7 +250,8 @@ partial class MigrationProvider
 							throw Invalid("Roles");
 					}
 
-					MigrationPrivileges.Validate(database, user);
+					if(!user.Permission.IsDeferred(resolved) && !user.Privileges.Any(item => item.IsDeferred(resolved)))
+						MigrationPrivileges.Validate(database, user);
 				}
 			}
 		}

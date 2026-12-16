@@ -112,6 +112,9 @@
   <data name="MigrationStarting" xml:space="preserve">
     <value>正在执行 {0}</value>
   </data>
+  <data name="ParameterEvaluationFailed.Message" xml:space="preserve">
+    <value>无法求值升迁参数 {0}（{1}）。</value>
+  </data>
   <data name="MigrationFailed.Message" xml:space="preserve">
     <value>升迁“{0}”失败（{1}）。请查看升迁状态及数据库或存储服务端日志。</value>
   </data>

@@ -59,12 +59,12 @@ public abstract partial class MigrationProvider
 		throw new InvalidDataException(string.Format(MigrationResources.MigratorUnknown_Message, name));
 	}
 
-	public abstract void Validate(IReadOnlyDictionary<string, string> parameters, string runtime = "linux-x64");
-	public virtual void Prepare(MigrationPlan.Database database, string runtime = "linux-x64") => throw new InvalidDataException(MigrationResources.PlanInvalid_Message);
+	public abstract void Validate(IReadOnlyDictionary<string, string> parameters, string runtime = "linux-x64", bool resolved = false);
+	public virtual void Prepare(MigrationPlan.Database database, string runtime = "linux-x64", bool resolved = false) => throw new InvalidDataException(MigrationResources.PlanInvalid_Message);
 	#endregion
 
 	#region 保护方法
-	protected void Validate(IReadOnlyDictionary<string, string> parameters, string[] allowed)
+	protected void Validate(IReadOnlyDictionary<string, string> parameters, string[] allowed, bool resolved)
 	{
 		ArgumentNullException.ThrowIfNull(parameters);
 		foreach(var key in parameters.Keys)
@@ -73,7 +73,8 @@ public abstract partial class MigrationProvider
 				throw new InvalidDataException(string.Format(MigrationResources.ParameterUnknown_Message, key, this.Name));
 		}
 
-		parameters.Seconds("Timeout", 30);
+		if(!parameters.Get("Timeout").IsDeferred(resolved))
+			parameters.Seconds("Timeout", 30);
 	}
 
 	protected void Require(IReadOnlyDictionary<string, string> parameters, string key)

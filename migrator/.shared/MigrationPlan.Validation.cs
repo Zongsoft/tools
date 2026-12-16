@@ -26,7 +26,9 @@ namespace Zongsoft.Tools.Migrator.Migration;
 partial class MigrationPlan
 {
 	#region 公共方法
-	public void Validate()
+	public void Validate() => this.Validate(false);
+
+	internal void Validate(bool resolved)
 	{
 		if(string.IsNullOrWhiteSpace(this.Name) || this.Steps == null || this.Steps.Count == 0 || this.Databases == null)
 			throw new InvalidDataException(MigrationResources.PlanInvalid_Message);
@@ -46,14 +48,18 @@ partial class MigrationPlan
 				if(database == null)
 					throw new InvalidDataException(MigrationResources.PlanInvalid_Message);
 
-				MigrationProvider.Get(database.Provider).Prepare(database, this.Runtime);
+				MigrationProvider.Get(database.Provider).Prepare(database, this.Runtime, resolved);
 
 				if(!targets.Add(database.TargetKey))
 					throw new InvalidDataException(MigrationResources.PlanInvalid_Message);
 
 				foreach(var user in database.Users)
 				{
-					var key = database.ServerKey + "\0" + user.Name + "\0" + user.Host?.ToLowerInvariant();
+					if(user.Password.IsDeferred(resolved))
+						continue;
+
+					var host = user.Host.IsDeferred(resolved) ? user.Host : user.Host?.ToLowerInvariant();
+					var key = database.ServerKey + "\0" + user.Name + "\0" + host;
 					if(accounts.TryGetValue(key, out var password) && password != user.Password)
 						throw new InvalidDataException(string.Format(MigrationResources.ParameterValueInvalid_Message, "Users.Password"));
 
@@ -80,7 +86,7 @@ partial class MigrationPlan
 				{
 					if(step.DatabaseIndex != null)
 						throw new InvalidDataException(MigrationResources.PlanInvalid_Message);
-					provider.Validate(step.Settings, this.Runtime);
+					provider.Validate(step.Settings, this.Runtime, resolved);
 				}
 				else
 				{
@@ -95,12 +101,13 @@ partial class MigrationPlan
 						throw new InvalidDataException(MigrationResources.PlanInvalid_Message);
 				}
 
+				var names = new HashSet<string>(StringComparer.Ordinal);
 				foreach(var bucket in step.Buckets)
 				{
-					if(bucket == null)
+					if(bucket == null || !names.Add(bucket.Name))
 						throw new InvalidDataException(MigrationResources.PlanInvalid_Message);
 
-					bucket.Validate();
+					bucket.Validate(resolved);
 				}
 			}
 

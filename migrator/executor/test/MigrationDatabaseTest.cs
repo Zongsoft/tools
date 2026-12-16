@@ -167,6 +167,167 @@ public sealed class MigrationDatabaseTest
 		Assert.False(MigrationExecutor.IsReady(plan, context.StateDirectory));
 	}
 	[Theory]
+	[InlineData("missing", "Users[0].Password")]
+	[InlineData("syntax", "Settings.Password")]
+	[InlineData("invalid", "Port")]
+	[InlineData("nested", "Port")]
+	public async Task Apply_RuntimeParameterFailure_LeavesExistingStateAndAllTargetsUntouchedAsync(string reason, string parameter)
+	{
+		using var directory = new MigrationTestDirectory();
+		var variable = "MIGRATOR_TEST_" + Guid.NewGuid().ToString("N");
+		var database = new MigrationPlan.Database
+		{
+			Provider = "mysql",
+			Name = "hosting",
+			Settings = new()
+			{
+				["Server"] = "localhost",
+				["Password"] = reason == "syntax" ? "private-@{missing" : "@{" + variable + "}",
+				["Port"] = reason is "invalid" or "nested" ? "@{" + variable + "}" : "3306",
+			},
+			Users = [new() { Name = "app", Password = reason == "missing" ? "@{" + variable + "_ABSENT}" : "private-app" }],
+		};
+		var plan = Plan(FileDatabase(directory, "sqlite", "first"), database);
+		var logs = new List<string>();
+		var context = new MigrationContext(directory.Path, Path.Combine(directory.Path, "state"), logs.Add);
+		var ready = directory.Write("state/ready", "previous");
+		var status = directory.Write("state/status.json", "{}");
+		var resolutions = 0;
+		var executor = new MigrationExecutor(_ =>
+		{
+			resolutions++;
+			return new RecordingDatabase([]);
+		});
+
+		try
+		{
+			Environment.SetEnvironmentVariable(variable, reason == "nested" ? "@{port}" : "private-value");
+			var error = await Assert.ThrowsAsync<MigrationException>(() => executor.ApplyAsync(plan, context, TestContext.Current.CancellationToken));
+			Assert.Contains(parameter, error.Message);
+			Assert.DoesNotContain("private-", error.ToString());
+		}
+		finally
+		{
+			Environment.SetEnvironmentVariable(variable, null);
+		}
+
+		Assert.Empty(logs);
+		Assert.Equal(0, resolutions);
+		Assert.Equal("previous", File.ReadAllText(ready));
+		Assert.Equal("{}", File.ReadAllText(status));
+		Assert.Equal(2, Directory.GetFiles(context.StateDirectory).Length);
+		Assert.False(File.Exists(plan.Databases[0].Options["Path"]));
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task Apply_RuntimeParameters_RejectConflictingTargetsOrPasswordsBeforeExecutionAsync(bool account)
+	{
+		using var directory = new MigrationTestDirectory();
+		var variable = "TEST_" + Guid.NewGuid().ToString("N");
+		var template = "@{" + variable + "}";
+		var plan = Plan(Database("first", "initial"), account ? Database("second", template) : Database(template, "initial"));
+		plan.Validate();
+
+		var context = new MigrationContext(directory.Path, Path.Combine(directory.Path, "state"));
+		var calls = new List<string>();
+		var executor = new MigrationExecutor(_ => new RecordingDatabase(calls));
+
+		try
+		{
+			Environment.SetEnvironmentVariable(variable, account ? "private-value" : "first");
+			var error = await Assert.ThrowsAsync<MigrationException>(() => executor.ApplyAsync(plan, context, TestContext.Current.CancellationToken));
+			Assert.DoesNotContain("private-value", error.ToString());
+		}
+		finally
+		{
+			Environment.SetEnvironmentVariable(variable, null);
+		}
+
+		Assert.Empty(calls);
+		Assert.False(Directory.Exists(context.StateDirectory));
+
+		static MigrationPlan.Database Database(string name, string password) => new()
+		{
+			Provider = "mysql",
+			Name = name,
+			Settings = new() { ["Server"] = "localhost", ["Password"] = "admin" },
+			Users = [new() { Name = "app", Password = password }],
+		};
+	}
+
+	[Fact]
+	public async Task Apply_RuntimeParameters_NormalizeTypedOptionsAndListsAfterEvaluationAsync()
+	{
+		using var directory = new MigrationTestDirectory();
+		var variable = "TEST_" + Guid.NewGuid().ToString("N");
+		var database = new MigrationPlan.Database
+		{
+			Provider = "mysql",
+			Name = "db-@{" + variable + "}",
+			Settings = new()
+			{
+				["Server"] = "host-@{" + variable + "}",
+				["Password"] = "pass",
+				["Secured"] = "@{" + variable + "_TLS}",
+				["Port"] = "@{" + variable + "}",
+			},
+			Options = new() { ["Charset"] = "@{" + variable + "_CHARSET}" },
+			Users = [new()
+			{
+				Name = "user-@{" + variable + "}",
+				Password = "password",
+				Host = "node-@{" + variable + "}",
+				Permission = "@{" + variable + "_PERMISSION}",
+				Privileges = ["@{" + variable + "_PRIVILEGES}"],
+				Roles = ["@{" + variable + "_ROLES}"],
+			}],
+		};
+		var plan = Plan(database);
+		plan.Validate();
+		var json = plan.Serialize();
+		var driver = new RecordingDatabase([]);
+		var context = new MigrationContext(directory.Path, Path.Combine(directory.Path, "state"));
+		var values = new Dictionary<string, string>
+		{
+			[""] = "03306",
+			["_TLS"] = "true",
+			["_CHARSET"] = "utf8mb4",
+			["_PERMISSION"] = "ReadOnly",
+			["_PRIVILEGES"] = "insert|DELETE",
+			["_ROLES"] = "one,two",
+		};
+
+		try
+		{
+			foreach(var pair in values)
+				Environment.SetEnvironmentVariable(variable + pair.Key, pair.Value);
+
+			await new MigrationExecutor(_ => driver).ApplyAsync(plan, context, TestContext.Current.CancellationToken);
+		}
+		finally
+		{
+			foreach(var key in values.Keys)
+				Environment.SetEnvironmentVariable(variable + key, null);
+		}
+
+		Assert.Equal("db-03306", driver.Target.Name);
+		Assert.Equal("host-03306", driver.Target.Settings["Server"]);
+		Assert.Equal("3306", driver.Target.Settings["Port"]);
+		Assert.Equal("true", driver.Target.Settings["Secured"]);
+		Assert.Equal("utf8mb4_0900_ai_ci", driver.Target.Options["Collation"]);
+		var user = Assert.Single(driver.Target.Users);
+		Assert.Equal("user-03306", user.Name);
+		Assert.Equal("node-03306", user.Host);
+		Assert.Equal("readonly", user.Permission);
+		Assert.Equal(["Select", "Insert", "Delete"], user.Privileges);
+		Assert.Equal(["one", "two"], user.Roles);
+		Assert.Equal(json, plan.Serialize());
+		Assert.True(MigrationExecutor.IsReady(plan, context.StateDirectory));
+	}
+
+	[Theory]
 	[InlineData("sqlite", null)]
 	[InlineData("sqlite", -1)]
 	[InlineData("sqlite", 1)]
@@ -256,12 +417,14 @@ public sealed class MigrationDatabaseTest
 
 	private sealed class RecordingDatabase(List<string> calls) : Migrator.Database
 	{
+		public MigrationPlan.Database Target { get; private set; }
 		public bool FailGrant { get; set; }
 		public string FailPhase { get; set; }
 		public int FailStep { get; set; }
 
 		public override Task InitializeAsync(MigrationPlan.Database database, MigrationContext context, CancellationToken cancellation = default)
 		{
+			this.Target = database;
 			calls.Add("initialize:" + database.Name);
 			if(this.FailPhase == "databases")
 				throw new InvalidOperationException("initialization failed");

@@ -25,6 +25,8 @@ description: 修改独立升迁输入、SQL 批次、原生执行、产物命名
 
 核对两端名称契约：外部产物为 `<name>[-<edition>](migrate)@<version>_<RID>`，name 原样使用；计划名称及默认状态目录保留既有升迁后缀规范化规则。Edition 可省略，版本与 RID 明确。脚本和归档必须同前缀，check 不解压，状态跨版本保留，外部调用可覆盖 state。已有输入无效不能按缺失跳过。
 
+制作时使用默认 `Sigil` 的 `TemplateEvaluator` 展开 `${...}`，执行器只在 `apply` 的计划副本上使用 `Sigil = '@'` 和 `Variables.Environments()`，关闭递归。修改参数时同时核对模板保留、依赖值的默认设置和最终严格校验，不能让运行时结果再次进入模板解析。使用临时目录、SQLite 和模拟服务对同一归档更换环境，验证参数缺失、类型错误、目标冲突均在状态锁之前失败，归档、指纹、日志和状态不含运行时凭据，`status`、`check` 无需变量。调试引用相邻 framework 的 Core 程序集。Release 通过根 `Directory.Packages.props` 引用提供 `TemplateEvaluatorOptions.Sigil` 的 Core 包。尚未发布时，可将本地构建的包作为临时 NuGet 源，使用隔离的包缓存验证。
+
 先运行针对性测试，再运行 test、executor/test 全回归、全 TFM 严格构建及 IDE0049 verify。真实执行使用隔离 SQLite/DuckDB 或测试服务，不能使用真实连接参数。资源经 ResXFileCodeGenerator 生成，不为本地化写测试。
 
 Native AOT 显式发布 Linux x64/arm64 与 Windows x64 到 `executor/src/bin/<配置>/net11.0/<RID>/publish/`；生成端从发布目录链接文件，构建和独立发布布局为 .migrator/<RID>/；NuGet 包在 tools/.migrator/<RID>/ 共用一份，生成端在本地 .migrator/ 不存在时定位该共享目录。检查 ELF/PE、原生库、资源、权限和第三方警告，日志与符号保留在 RID 下的独立目录。Pod 使用相对 YAML 路径，继承根中央包和公共构建属性；Linux 发布禁用只读规范配置的同步。DNS 或挂载修改需重建专用 Pod；保留缓存，不修改其他容器。普通 dotnet build/test 不启动环境。文档集中维护命令用法、输入协议和实现机制；临时验证文件在结束后清理。

@@ -4,6 +4,8 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Diagnostics;
+using System.Formats.Tar;
+using System.IO.Compression;
 using System.Threading.Tasks;
 using System.Collections.Generic;
 using System.Security.Cryptography;
@@ -262,6 +264,50 @@ public sealed class MigrationPlanTest
 		Assert.False(File.Exists(Path.Combine(state, "ready")));
 		using var status = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(state, "status.json")));
 		Assert.Equal("failed", status.RootElement.GetProperty("status").GetString());
+	}
+
+	[Fact]
+	public async Task MainPlan_ArchiveKeepsRuntimeTemplates_MissingVariableStopsBeforeAnyWriteAsync()
+	{
+		using var directory = new MigrationTestDirectory();
+		var variable = "MIGRATOR_TEST_" + Guid.NewGuid().ToString("N");
+		var database = Path.Combine(directory.Path, "first.db");
+		directory.Write("db.migration", "[sqlite]\n[mysql]\n");
+		directory.Write("db.ini", $$"""
+			[sqlite]
+			Database={{database.Replace('\\', '/')}}
+			[mysql]
+			Database=hosting
+			Server=localhost
+			Password=@{{{variable}}}
+			[mysql hosting app]
+			Password=@{APP_PASSWORD}
+			""");
+		var variables = new global::Zongsoft.Common.Variables { [variable] = "build-secret" };
+		var loader = new MigrationLoader(Utility.CreateEvaluator(variables));
+		var plan = loader.Load("db.migration", directory.Path, "test", "1.0.0", MigrationTestDirectory.CurrentRuntime);
+		using var bundle = MigrationBundle.Build(plan, null, directory.CreateRuntime());
+		var launcher = OperatingSystem.IsWindows() ? "test.cmd" : "test.sh";
+		Generator.Migrate(bundle, directory.Path, "test.tar.gz", launcher, "test", OperatingSystem.IsWindows(), false);
+		var extracted = Directory.CreateDirectory(Path.Combine(directory.Path, "extracted")).FullName;
+
+		using(var stream = new GZipStream(File.OpenRead(Path.Combine(directory.Path, "test.tar.gz")), CompressionMode.Decompress))
+			TarFile.ExtractToDirectory(stream, extracted, false);
+
+		foreach(var path in Directory.GetFiles(extracted, "*", SearchOption.AllDirectories).Append(Path.Combine(directory.Path, launcher)))
+			Assert.DoesNotContain("-secret", File.ReadAllText(path));
+
+		var file = Path.Combine(extracted, "migration.json");
+		Assert.Equal(plan.Fingerprint(), MigrationPlan.Load(file).Fingerprint());
+		var state = Path.Combine(directory.Path, "state");
+		var error = await RunAsync("apply", file, state, 1);
+		Assert.Contains("Databases[1].Settings.Password", error);
+		Assert.False(Directory.Exists(state));
+		Assert.False(File.Exists(database));
+
+		directory.Write("state/ready", plan.Fingerprint());
+		await RunAsync("check", file, state, 0);
+		await RunAsync("status", file, state, 0);
 	}
 
 	[Fact]

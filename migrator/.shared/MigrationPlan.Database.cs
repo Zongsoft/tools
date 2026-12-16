@@ -37,7 +37,7 @@ partial class MigrationPlan
 
 		[JsonIgnore]
 		public string ServerKey => this.Provider + "\0" + (this.Provider is "sqlite" or "duckdb" ? "" :
-			this.Settings.Get("Server", "").Trim().ToLowerInvariant() + "\0" + this.Settings.Get("Port", ""));
+			this.ServerName + "\0" + this.Settings.Get("Port", ""));
 
 		[JsonIgnore]
 		public string TargetKey => this.ServerKey + "\0" + (this.Provider is "sqlite" or "duckdb" ? this.FileKey : this.Name);
@@ -45,6 +45,14 @@ partial class MigrationPlan
 
 		#region  私有属性
 		internal bool WindowsPath { get; set; }
+		private string ServerName
+		{
+			get
+			{
+				var server = this.Settings.Get("Server", "").Trim();
+				return server.IsDeferred() ? server : server.ToLowerInvariant();
+			}
+		}
 		private string FileKey => this.WindowsPath ? this.Options.Get("Path")?.Replace('\\', '/').ToUpperInvariant() : this.Options.Get("Path");
 		#endregion
 

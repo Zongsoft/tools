@@ -133,6 +133,15 @@ namespace Zongsoft.Tools.Migrator.Migration.Properties {
         }
 
         /// <summary>
+        ///   查找类似 Cannot evaluate migration parameter {0} ({1}). 的本地化字符串。
+        /// </summary>
+        internal static string ParameterEvaluationFailed_Message {
+            get {
+                return ResourceManager.GetString("ParameterEvaluationFailed.Message", resourceCulture);
+            }
+        }
+
+        /// <summary>
         ///   查找类似 Migration runner failed ({0}). Check package files, runtime dependencies and parameter configuration. 的本地化字符串。
         /// </summary>
         internal static string RunnerFailed {

@@ -50,7 +50,7 @@ partial class Migrator
 
 				if(exists && !File.Exists(journal))
 				{
-					context.Log(string.Format(Properties.Resources.BucketExists, context.StepNumber, bucket.Name));
+					context.Log(string.Format(Properties.Resources.BucketExists, context.StepNumber, bucket.DisplayName ?? bucket.Name));
 					continue;
 				}
 
@@ -85,7 +85,7 @@ partial class Migrator
 				}
 
 				File.Delete(journal);
-				context.Log(string.Format(Properties.Resources.BucketCreated, context.StepNumber, bucket.Name));
+				context.Log(string.Format(Properties.Resources.BucketCreated, context.StepNumber, bucket.DisplayName ?? bucket.Name));
 			}
 		}
 		#endregion

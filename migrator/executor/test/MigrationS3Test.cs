@@ -16,6 +16,75 @@ namespace Zongsoft.Tools.Migrator.Migration.Tests;
 public sealed class MigrationS3Test
 {
 	#region 测试方法
+	[Fact]
+	public async Task Apply_RuntimeS3Parameters_ResolveWithoutChangingThePlanAsync()
+	{
+		using var directory = new MigrationTestDirectory();
+		var variable = "MIGRATOR_" + Guid.NewGuid().ToString("N");
+		var prefix = "@{" + variable;
+		var step = TaskFor(false);
+		step.Settings["Server"] = "https://" + prefix + "}.example.invalid";
+		step.Settings["AccessKey"] = prefix + "}";
+		step.Settings["SecretKey"] = prefix + "_SECRET}";
+		step.Settings["Timeout"] = prefix + "_TIME}s";
+		var bucket = step.Buckets[0];
+		bucket.Name = "orders-" + prefix + "}";
+		bucket.Access = prefix + "_ACCESS}";
+		bucket.Encryption = new() { Mode = prefix + "_MODE}", Key = prefix + "_SECRET}" };
+		bucket.Tags = new() { [prefix + "}"] = prefix + "_TAG}" };
+		bucket.Versioning = prefix + "_VERSION}";
+		var plan = new MigrationPlan { Name = "test", Runtime = "win-x64", Steps = [step] };
+		plan.Validate();
+		var json = plan.Serialize();
+		var logs = new List<string>();
+		var context = new MigrationContext(directory.Path, Path.Combine(directory.Path, "state"), logs.Add);
+		var client = new RecordingS3Client { Exists = true };
+		MigrationPlan.Step target = null;
+		var executor = new MigrationExecutor(_ => new Migrator.AmazonS3(resolved =>
+		{
+			target = resolved;
+			return client;
+		}));
+		var values = new Dictionary<string, string>
+		{
+			[""] = "west",
+			["_SECRET"] = "private-value",
+			["_TIME"] = "45",
+			["_ACCESS"] = "Public",
+			["_MODE"] = "SSE-KMS",
+			["_VERSION"] = "Enabled",
+			["_TAG"] = "a,b|private",
+		};
+
+		try
+		{
+			foreach(var entry in values)
+				Environment.SetEnvironmentVariable(variable + entry.Key, entry.Value);
+
+			await executor.ApplyAsync(plan, context, TestContext.Current.CancellationToken);
+		}
+		finally
+		{
+			foreach(var key in values.Keys)
+				Environment.SetEnvironmentVariable(variable + key, null);
+		}
+
+		Assert.Equal("https://west.example.invalid", target.Settings["Server"]);
+		Assert.Equal("45s", target.Settings["Timeout"]);
+		Assert.Equal("private-value", target.Settings["SecretKey"]);
+		var resolved = Assert.Single(target.Buckets);
+		Assert.True(resolved.Public);
+		Assert.Equal("enabled", resolved.Versioning);
+		Assert.Equal("sse-kms", resolved.Encryption.Mode);
+		Assert.Equal("private-value", resolved.Encryption.Key);
+		Assert.Equal("a,b|private", resolved.Tags["west"]);
+		Assert.Equal("HEAD orders-west", Assert.Single(client.Calls));
+		Assert.Equal(json, plan.Serialize());
+		Assert.True(MigrationExecutor.IsReady(plan, context.StateDirectory));
+		Assert.DoesNotContain("private-value", string.Join("\n", logs));
+		Assert.DoesNotContain("orders-west", string.Join("\n", logs));
+	}
+
 	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]

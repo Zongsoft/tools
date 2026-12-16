@@ -41,6 +41,60 @@ public sealed class MigrationTDengineTest
 	}
 
 	[Fact]
+	public async Task Apply_RuntimeParameters_ReadNewValuesEachRunWithoutChangingPlanOrRecordingSecretsAsync()
+	{
+		using var directory = new MigrationTestDirectory();
+		await using var server = new LoopbackServer(request => Reply(request, result: Sql(request).Contains("information_schema", StringComparison.Ordinal), rows: 0));
+		var step = Step(directory, server, "SELECT 1");
+		var variable = "MIGRATOR_TEST_" + Guid.NewGuid().ToString("N");
+		server.Database.Settings["Password"] = "@{" + variable + "}";
+		server.Database.Users.Add(new() { Name = "app", Password = "@{" + variable + "_APP}", Permission = "none" });
+		var plan = new MigrationPlan
+		{
+			Name = "test",
+			Version = "1.0.0",
+			Runtime = OperatingSystem.IsWindows() ? "win-x64" : "linux-x64",
+			Databases = [server.Database],
+			Steps = [step],
+		};
+		plan.Validate();
+		var json = plan.Serialize();
+		var logs = new List<string>();
+		var context = new MigrationContext(directory.Path, Path.Combine(directory.Path, "state"), logs.Add);
+		var executor = new MigrationExecutor();
+
+		try
+		{
+			foreach(var round in new[] { "first", "second" })
+			{
+				var admin = "admin-secret-" + round + ";=@{Another}\\value";
+				var app = " app-secret-" + round + " ";
+				Environment.SetEnvironmentVariable(variable, admin);
+				Environment.SetEnvironmentVariable(variable + "_APP", app);
+				var start = server.Requests.Count;
+
+				await executor.ApplyAsync(plan, context, TestContext.Current.CancellationToken);
+
+				var requests = server.Requests.Skip(start).ToArray();
+				var connections = requests.Where(request => Action(request) == "conn").ToArray();
+				Assert.Equal(4, connections.Length);
+				Assert.All(connections, request => Assert.Equal(admin, request.GetProperty("args").GetProperty("password").GetString()));
+				Assert.Contains(requests, request => Sql(request) == $"CREATE USER `app` PASS '{app}'");
+				Assert.Equal(json, plan.Serialize());
+				Assert.Same(server.Database, context.GetDatabase(0));
+				Assert.True(MigrationExecutor.IsReady(plan, context.StateDirectory));
+				Assert.DoesNotContain("-secret-", string.Join("\n", logs));
+				Assert.All(Directory.GetFiles(context.StateDirectory), path => Assert.DoesNotContain("-secret-", File.ReadAllText(path)));
+			}
+		}
+		finally
+		{
+			Environment.SetEnvironmentVariable(variable, null);
+			Environment.SetEnvironmentVariable(variable + "_APP", null);
+		}
+	}
+
+	[Fact]
 	public async Task WebSocket_QueryFailure_StopsLaterSqlClearsReadyAndDoesNotExposeServerSecretAsync()
 	{
 		using var directory = new MigrationTestDirectory();

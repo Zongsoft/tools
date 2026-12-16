@@ -112,6 +112,9 @@
   <data name="MigrationStarting" xml:space="preserve">
     <value>Starting {0}</value>
   </data>
+  <data name="ParameterEvaluationFailed.Message" xml:space="preserve">
+    <value>Cannot evaluate migration parameter {0} ({1}).</value>
+  </data>
   <data name="MigrationFailed.Message" xml:space="preserve">
     <value>Migration '{0}' failed ({1}). See migration status; check the provider/server logs for details.</value>
   </data>

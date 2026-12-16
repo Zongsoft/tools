@@ -14,7 +14,7 @@ MySQL provider 默认 `Secured=false`、`AllowPublicKeyRetrieval=true`，`Prepar
 
 命令选项集合 context.Options 只注册一次，放在配置及系统环境之前。Core VariablesExtension.TryGetValue 按每一级命名空间查询全部来源，普通查询均传入 false；全局也全部未找到后，才以全局命名空间传入 true 查询已声明的默认值。因此全局优先级为显式选项、工作目录的 .env（含显式导入）、系统环境、命令默认值。HasDefaultValue 区别未声明与显式 null，缺省不合成类型零值。工具直接读取、递归模板和指令参数评估共享 Fallback 设置；计算出的覆盖值放在最前面的 Variables 中。
 
-模板直接通过 Core `TemplateEvaluator.Evaluate` / `TryEvaluate` 求值，启用 `Recursive`，默认上限为 64（根模板和递归字符串均计层）。所有输入遵循 Core 转义；`\${name}` 输出字面引用，`\\` 输出字面反斜杠。路径优先使用相对路径，绝对路径使用 `/`，例如 `../.shared/${product}.env` 或 `D:/deploy/${scheme}`。未知变量、循环和深度超限按 Core 错误契约处理。
+制作端模板直接通过 Core `TemplateEvaluator.Evaluate` / `TryEvaluate` 求值，启用 `Recursive`，默认上限为 64（根模板和递归字符串均计层）。所有输入遵循 Core 转义；`\${name}` 输出字面引用，`\\` 输出字面反斜杠。路径优先使用相对路径，绝对路径使用 `/`，例如 `../.shared/${product}.env` 或 `D:/deploy/${scheme}`。未知变量、循环和深度超限按 Core 错误契约处理。
 
 `.env` 的指令参数通过 `Directives.Processing` 求值，查找顺序为显式选项、当前文件已读内容（含已完成导入）、环境/默认值。不读取后文，不隐式查找导入父文件的局部变量。制作清单的回调先查本次命令的实际值，再查当前 Profile，全部未命中后才查描述符默认值。每条 import 使用完整参数导入一个文件，原始声明和条目值不被模板结果改写。Profile 只负责读取和导入，模板评估由工具显式发起。
 
@@ -34,7 +34,7 @@ executor 使用显式工厂选择六种数据库或 Amazon S3，实现连接、�
 
 外部脚本与归档使用同一前缀 `<name>[-<edition>](migrate)@<version>_<RID>`，name 原样使用，无 Edition 时省略对应部分，仅扩展名不同。计划名称及默认状态目录保留既有升迁后缀规范化规则，以复用持久状态。脚本写入确切归档名、无版本状态名及计划指纹；第二参数可覆盖状态目录。check 只比较 ready；apply/status 创建临时目录，直接解压归档到该目录，调用根目录的 `migrate.sh` 或 `migrate.cmd` 入口传入动作和持久状态目录，返回执行器退出码并清理临时目录。packager 的安装脚本与 systemd drop-in 均调用这个外部入口，不理解 SQL 或计划字段。
 
-两个产物通过 `tools/.shared/ArtifactPublisher.cs` 先写入输出目录下的私有暂存目录，再备份/替换目标；异常恢复原输出。该类也供其他工具的单文件写入和复制使用，单文件直接原子替换。生成端还链接共享的变量和 `Utility.cs`，后者与本项目的 `partial Utility` 合并编译；不生成共享 DLL，也不改变执行器协议。归档根目录直接放置 `migration.json`、`id`、内部入口、原生执行器及依赖；SQL 路径为 `.artifacts/<provider>/<序号>.sql`，相对于解压根目录。执行器以计划所在目录为根，只允许读取其 `.artifacts/` 子树中的脚本。路径参与计划指纹，生成端、启动脚本与执行器必须采用同一布局。归档中的 migration.json 权限为 0600，其他数据 0644，入口 0755。Unix 下外部归档 0600，脚本 0755。归档含展开后的凭据，不应上传到公共源。
+两个产物通过 `tools/.shared/ArtifactPublisher.cs` 先写入输出目录下的私有暂存目录，再备份/替换目标；异常恢复原输出。该类也供其他工具的单文件写入和复制使用，单文件直接原子替换。生成端还链接共享的变量和 `Utility.cs`，后者与本项目的 `partial Utility` 合并编译；不生成共享 DLL，也不改变执行器协议。归档根目录直接放置 `migration.json`、`id`、内部入口、原生执行器及依赖；SQL 路径为 `.artifacts/<provider>/<序号>.sql`，相对于解压根目录。执行器以计划所在目录为根，只允许读取其 `.artifacts/` 子树中的脚本。路径参与计划指纹，生成端、启动脚本与执行器必须采用同一布局。归档中的 migration.json 权限为 0600，其他数据 0644，入口 0755。Unix 下外部归档 0600，脚本 0755。归档仍可能含普通 `Password` 或 Amazon S3 凭据，应限制访问。
 
 Linux 运行需要 glibc >=2.34、libgcc、libstdc++、zlib、ICU、OpenSSL、CA 证书，部分认证需要 Kerberos/GSSAPI；Shell 需要 sh、tar/gzip、核心工具和 cmp。Windows 需要系统 PowerShell、tar.exe 和发行目录内的原生 DLL。目标机无需 .NET。AOT 不启用 invariant globalization，保留中英文资源；原生产物位于 `executor/src/bin/<配置>/net11.0/<RID>/publish/`，同级 logs/ 和 symbols/ 分别保存日志/架构检查及符号。普通构建和独立发布通过文件链接收录到程序目录的 .migrator/<RID>/；NuGet 制包仅在 tools/.migrator/<RID>/ 保存一份，并移除包内各框架的重复副本。MigrationBundle 先检查程序目录的 .migrator/，该目录不存在时定位 tools/<TFM>/any/ 上两级的共享目录。不向源码目录写入原生产物。第三方 AOT 警告保留并审查，不屏蔽。
 
@@ -71,7 +71,15 @@ MigrationPrivileges 将 20 项统一能力规范化，并在指纹之前将 Perm
 
 ## 数据库计划的用户模型
 
-数据库用户由 `MigrationPlan.Database.User` 表达，并保存在 `Database.Users`。例如数据库项声明 `Name=orders`，其 Users 包含 `Name=reader`、`Permission=readonly`，则 reader 的权限随 orders 数据库执行；Host、Privileges、Roles 与 Password 也属于这个用户声明，不是整个升迁计划的全局账号。共享模型、权限校验和执行器使用同一嵌套类型，JSON 仍为 `databases[].users[]`，不改变指纹输入或执行顺序。
+数据库用户由 `MigrationPlan.Database.User` 表达，并保存在 `Database.Users`。例如数据库项声明 `Name=orders`，其 Users 包含 `Name=reader`、`Permission=readonly`，则 reader 的权限随 orders 数据库执行；Host、Privileges、Roles 与初始密码也属于这个用户声明。共享模型、权限校验和执行器使用同一嵌套类型。
+
+### 两阶段求值与执行状态
+
+`MigrationLoader` 通过默认指示符 `$` 的 `TemplateEvaluator` 读取参数。段名用于定位配置，数据库和用户段的可选 `Name` 映射到计划中的实际名称。计划中的字符串保留 `@{...}` 的大小写和位置。制作和加载计划时校验结构、参数名、静态值和引用关系，延后依赖运行时值的转换、派生默认值和校验。例如 TDengine 的 `Keep` 含运行时变量时，未指定的 `Duration` 要等确定保留天数后才能计算。
+
+每次 `apply` 都通过计划的源生成 JSON 契约创建执行副本。`MigrationPlan.ResolveParameters` 在副本中对含 `@{` 的参数调用 `TemplateEvaluator`，设置 `Sigil = '@'`，只注册 `Variables.Environments()`，关闭递归。已在制作时完成的普通字符串不再解码。环境值中的模板和反斜杠保留原文。角色与权限列表在求值后拆分，桶选项在制作时分词，标签值中的逗号不会产生新选项。
+
+执行副本按照实际值重新检查端口、路径、目标唯一性、跨库账号密码一致性、权限和桶参数。求值失败只报告计划字段和错误码。全部参数通过校验后才获取状态锁，随后校验所有 SQL，再按原顺序初始化及执行。驱动只接收副本，退出时恢复原数据库列表。序列化、指纹及 `ready` 始终使用原始计划。`status` 和 `check` 不读取目标环境变量。
 
 <a id="plan-fields-and-fingerprint"></a>
 
@@ -94,11 +102,11 @@ Steps 以数组位置标识，不保存独立 Id：数组位置决定执行顺�
 | `Steps[].DatabaseIndex` | 整数? | Databases 数组索引（从零开始）；SQL 步骤必填并校验范围及 provider，Amazon S3 省略。 |
 | `Databases` | 数组 | 仅包含被引用并去重的数据库初始化描述。 |
 | `Databases[].Provider` / `Name` | 字符串 | 规范 provider 名与实际目标库名；初始化描述通过数组位置引用。 |
-| `Databases[].Settings` | 字符串键值对象 | 已展开并填充默认值的管理员连接设置。 |
+| `Databases[].Settings` | 字符串键值对象 | 填充默认值的管理员连接设置，网络数据库的 `Password` 可含运行时模板。 |
 | `Databases[].Options` | 字符串键值对象 | 有效建库设置和命令超时。 |
 | `Databases[].Users` | 数组 | 此引用数据库下声明的全部用户。 |
-| `Databases[].Users[].Name` / `Password` / `Permission` | 字符串 | 账号名、初始密码、规范权限配置。 |
-| `Databases[].Users[].Privileges` / `Roles` | 字符串数组 | 规范化、去重并包含 Permission 预设的有效统一能力，以及已有角色名。 |
+| `Databases[].Users[].Name` / `Password` / `Permission` | 字符串 | 账号名、初始密码、权限配置，可含运行时模板。 |
+| `Databases[].Users[].Privileges` / `Roles` | 字符串数组 | 权限与角色列表。含模板的列表以未拆分的字符串保存，求值后合并 Permission 预设并规范化。 |
 | `Databases[].Users[].Host` | 字符串? | MySQL 账号主机，默认 `%`；其他 provider 省略。 |
 | `Steps[].Scripts` | 数组 | 数据库任务的有序批次列表；Amazon S3 任务为 `[]`。 |
 | `Steps[].Scripts[].Path` | 字符串 | 相对于升迁归档解压根目录的批次路径，例如 `.artifacts/mysql/1.sql`。同类任务共享目录和连续编号。 |
@@ -106,6 +114,7 @@ Steps 以数组位置标识，不保存独立 Id：数组位置决定执行顺�
 | `Steps[].Buckets` | 数组 | Amazon S3 任务的桶描述列表；数据库任务为 `[]`。 |
 | `Steps[].Buckets[].Name` | 字符串 | Bucket 名称，例如 hosting 的 `attachments`。 |
 | `Steps[].Buckets[].Public` | 布尔值 | `true` 表示配置公共读取策略；`false` 表示私有桶。 |
+| `Steps[].Buckets[].Access` | 字符串，可省略 | 仅在访问模式为模板时保存，执行时转换为 `Public`。 |
 | `Steps[].Buckets[].Encryption` | 对象，可省略 | 默认加密配置，包含 `Mode` 和可选 `Key`。 |
 | `Steps[].Buckets[].Encryption.Mode` | 字符串 | `sse-s3` 或 `sse-kms`。 |
 | `Steps[].Buckets[].Encryption.Key` | 字符串，可省略 | SSE-KMS 使用的已有密钥标识；仅适用于 `sse-kms`。 |
