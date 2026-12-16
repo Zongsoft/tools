@@ -133,7 +133,7 @@ public partial class Deployer
 			}
 
 			foreach(var file in files.Distinct(DeploymentPath.Comparer))
-				await this.PlanManifestAsync(this.GetPath(this.Normalize(file)), root, cancellation);
+				await this.PlanManifestAsync(this.GetPath(this.Normalize(file)), root, false, cancellation);
 
 			if(counter.Failures == 0)
 			{
@@ -214,7 +214,7 @@ public partial class Deployer
 	#endregion
 
 	#region 清单解析
-	internal async Task PlanManifestAsync(string path, string outputDirectory, CancellationToken cancellation)
+	internal async Task PlanManifestAsync(string path, string outputDirectory, bool required, CancellationToken cancellation)
 	{
 		cancellation.ThrowIfCancellationRequested();
 		path = Path.GetFullPath(path);
@@ -233,6 +233,9 @@ public partial class Deployer
 		{
 			if(DeploymentPath.IsMissing(path))
 			{
+				if(required)
+					throw new FileNotFoundException(string.Format(Properties.Resources.Review_RequiredInput, path));
+
 				this.Session.Counter.Skip();
 				var warning = string.Format(Properties.Resources.Review_MissingFile, path);
 				this.Plan.Diagnostics.Add(warning);
@@ -292,7 +295,7 @@ public partial class Deployer
 			catch(Exception exception)
 			{
 				context.Counter.Fail();
-				this.Error(Utility.FormatOutput(Properties.Resources.Review_Failure, CommandOutletColor.DarkRed, $"{entry.Profile.FilePath}:{entry.LineNumber}", Environment.NewLine + exception.Message));
+				this.Error(Utility.FormatOutput(Properties.Resources.Review_Failure, CommandOutletColor.DarkRed, $"{entry.Profile.FilePath}:{entry.LineNumber + 1}", Environment.NewLine + exception.Message));
 			}
 		}
 	}

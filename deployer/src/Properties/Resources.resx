@@ -138,6 +138,9 @@
   <data name="Review.InvalidOption" xml:space="preserve">
     <value>Invalid option {0}: {1}</value>
   </data>
+  <data name="Review.InvalidResolver" xml:space="preserve">
+    <value>Invalid resolver syntax: {0}</value>
+  </data>
   <data name="Review.LinkedPath" xml:space="preserve">
     <value>Linked path is not allowed: {0}</value>
   </data>
@@ -159,6 +162,9 @@
   <data name="Review.Planned" xml:space="preserve">
     <value>{0}: {1} -&gt; {2}</value>
   </data>
+  <data name="Review.RequiredInput" xml:space="preserve">
+    <value>No file matches the required input: {0}</value>
+  </data>
   <data name="Review.Summary" xml:space="preserve">
     <value>Written {0}, skipped {1}, deleted {2}, failed {3}.</value>
   </data>
@@ -167,6 +173,9 @@
   </data>
   <data name="Review.UnknownResolver" xml:space="preserve">
     <value>Unknown resolver: {0}</value>
+  </data>
+  <data name="Review.UnsupportedOption" xml:space="preserve">
+    <value>Resolver '{0}' does not support option '{1}'.</value>
   </data>
   <data name="RuntimeGraphMissing.Message" xml:space="preserve">
     <value>The embedded runtime graph is missing: {0}.</value>

@@ -71,6 +71,7 @@ public static class DeploymentResolverManager
 		public Task ResolveAsync(DeploymentContext context, DeploymentEntry deployment, CancellationToken cancellation)
 		{
 			cancellation.ThrowIfCancellationRequested();
+			deployment.ValidateOptions();
 
 			if(!string.IsNullOrEmpty(deployment.Output.Name))
 				throw new FormatException(string.Format(Properties.Resources.Review_InvalidOption, "delete", "output"));
@@ -88,16 +89,20 @@ public static class DeploymentResolverManager
 		#endregion
 	}
 
-	/// <summary>使用本地文件和目录作为部署源的默认解析器。</summary>
+	/// <summary>使用本地文件和目录作为部署源，支持默认可选路径和显式必需路径。</summary>
 	public class DefaultResolver : DeploymentResolverBase
 	{
+		#region 常量定义
+		internal const string REQUIRED = "required";
+		#endregion
+
 		#region 单例字段
 		/// <summary>获取默认路径解析器实例。</summary>
 		public static readonly DefaultResolver Instance = new();
 		#endregion
 
 		#region 私有构造
-		private DefaultResolver() : base(string.Empty) { }
+		private DefaultResolver() : base(string.Empty, REQUIRED) { }
 		#endregion
 	}
 }

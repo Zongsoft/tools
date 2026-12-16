@@ -133,6 +133,15 @@ namespace Zongsoft.Tools.Deployer.Properties {
         }
 
         /// <summary>
+        ///   查找类似 Invalid resolver syntax: {0} 的本地化字符串。
+        /// </summary>
+        internal static string Review_InvalidResolver {
+            get {
+                return ResourceManager.GetString("Review.InvalidResolver", resourceCulture);
+            }
+        }
+
+        /// <summary>
         ///   查找类似 Linked path is not allowed: {0} 的本地化字符串。
         /// </summary>
         internal static string Review_LinkedPath {
@@ -196,6 +205,15 @@ namespace Zongsoft.Tools.Deployer.Properties {
         }
 
         /// <summary>
+        ///   查找类似 No file matches the required input: {0} 的本地化字符串。
+        /// </summary>
+        internal static string Review_RequiredInput {
+            get {
+                return ResourceManager.GetString("Review.RequiredInput", resourceCulture);
+            }
+        }
+
+        /// <summary>
         ///   查找类似 Written {0}, skipped {1}, deleted {2}, failed {3}. 的本地化字符串。
         /// </summary>
         internal static string Review_Summary {
@@ -219,6 +237,15 @@ namespace Zongsoft.Tools.Deployer.Properties {
         internal static string Review_UnknownResolver {
             get {
                 return ResourceManager.GetString("Review.UnknownResolver", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Resolver &apos;{0}&apos; does not support option &apos;{1}&apos;. 的本地化字符串。
+        /// </summary>
+        internal static string Review_UnsupportedOption {
+            get {
+                return ResourceManager.GetString("Review.UnsupportedOption", resourceCulture);
             }
         }
 

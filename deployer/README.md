@@ -28,12 +28,18 @@ Sections specify structural directory levels. Entry source and output paths supp
 Each entry consists of **KEY** and **VALUE** parts separated by an equal sign _(`=`)_, and the **VALUE** part is optional.
 
 - The **KEY** part consists of _Parser-Name_ and _Parser-Argument_, separated by a colon _(`:`)_;
-	- **_Parser-Name_**: Omit it, leave it empty, or specify `path` to use the default path parser. Other parsers are `template`, `nuget`, and `delete`/`remove`. Parser names are case-insensitive.
+	- Omit **_Parser-Name_**, leave it empty, or specify `path` to use the default path parser. Other parsers are `template`, `nuget`, and `delete`/`remove`.
 	- **_Parser-Argument_**: Parsed by the specified parser, please refer to _**P**arser **A**rgument_ below for details.
 
 - The **VALUE** part consists of _Output_ and _Filtering_.
 	- **_Output_**: Indicates the destination path for deployment. If missing, the destination directory is specified by the **Section**, and the destination file name is the same as the source file.
 	- **_Filtering_**: Indicates the preconditions for parsing, please refer to _**F**iltering_ below for details.
+
+### Resolver options
+
+List options in parentheses after the resolver name using `resolver(option1,option2):argument = output <filter>`. Omit the parentheses when there are no options. Resolver and option names are case-insensitive. Options are flags and take no values.
+
+Currently only `path` accepts an option, `required`. For entries that pass their filters, empty, misspelled or unsupported options fail preflight. For example, both `path(requird):app.option` and `delete(required):app.option` fail.
 
 ### Parser Argument
 
@@ -43,7 +49,7 @@ The default parser is named `path`, and its name can be omitted. It copies the s
 
 The _Parser-Argument_ represents the path of the source file to be deployed, the source file path supports `*`, `?` and `**` wildcards, the `**` means multi-level directory matching.
 
-For an absolute Windows source path containing a drive-letter colon, use the `path:` prefix, for example `path:D:/dir/files.ext` or `path:D:/dir/files.ext`. Otherwise, `D` in `D:/...` is interpreted as a resolver name. Alternatively, use a path relative to the deployment file or expand the absolute path from a variable.
+For an absolute Windows source path, use `path:D:/dir/files.ext` or `path(required):D:/dir/files.ext`. Without the prefix, the resolver treats the drive letter in `D:/...` as its name. Alternatively, use a path relative to the deployment file or expand the absolute path from a variable.
 
 ```ini
 [plugins zongsoft data]
@@ -56,6 +62,21 @@ drivers/mysql/src/Zongsoft.Data.MySql.plugin
 The `path:` prefix selects the default path resolver; the source path starts after its colon. Relative paths can also use this prefix, such as `path:drivers/mysql/src/Zongsoft.Data.MySql.plugin`. This example references existing plugin files in [framework](https://github.com/Zongsoft/framework/tree/main/Zongsoft.Data) and assumes the deployment file is located in `D:/Zongsoft/framework/Zongsoft.Data`. Adjust the checkout path for your environment.
 
 > 💡 **Tip:** You should generally avoid absolute paths in `.deploy` files. Source paths are resolved relative to the directory containing the deployment file, while destination paths are resolved relative to the host directory or the target directory specified by the deployment options. See the deployment files in [framework](https://github.com/Zongsoft/framework), such as [Zongsoft.Data.deploy](https://github.com/Zongsoft/framework/blob/main/Zongsoft.Data/src/Zongsoft.Data.deploy), for examples.
+
+##### Required and optional inputs
+
+Plain paths and `path:` entries are optional by default. Prefix a path with `path(required):` to have CI check it. This manifest requires the configuration file, the child manifest and at least one plugin file. Deployment can proceed without `local.option`.
+
+```ini
+path(required):config/app.json = appsettings.json
+path(required):plugins.deploy
+path(required):plugins/**/*.plugin
+path:local.option
+```
+
+`path(required):` uses the same variables, relative paths, renaming and filters as `path:`. For example, `path(required):debug.json = app.json <edition:Debug>` checks the file only when the filter matches. Entries in a child manifest declare their own requirements. Optional `#@import` behavior is unchanged.
+
+Each required glob or directory must yield at least one deployable file or manifest. For `path(required):plugins/*/main.dll`, a match in any one subdirectory is enough. Empty directories, `.env` and zero-byte `_._` placeholders do not count.
 
 #### Template Parser
 
@@ -288,7 +309,7 @@ The installation command reads the version from the project file; `<version>` in
 dotnet deploy --edition:Debug --framework:net10.0 --platform:win --architecture:x64
 ```
 
-- If the host(target) directory does not have a default deployment file (`.deploy`), you must manually specify the deployment file name (multiple deployment files are supported). The following example assumes `Zongsoft.Data@6.2.0` has been downloaded and extracted into the NuGet package directory:
+- You can specify one or more deployment files in place of the default `.deploy` in the source directory. The following example assumes `Zongsoft.Data@6.2.0` has been downloaded and extracted into the NuGet package directory:
 ```bash
 dotnet deploy --edition:Debug --framework:net10.0 --platform:win --architecture:x64 "${NUGET_PACKAGES}/zongsoft.data/6.2.0/.deploy"
 ```
@@ -303,14 +324,18 @@ dotnet deploy --edition:Debug --framework:net10.0 --platform:win --architecture:
 
 The command supports redirected or piped output. Exit codes are 0 for success, 1 for validation/dependency/I/O failure, and 130 for cancellation. The complete plan is validated before target writes; skipped copies and deletions have separate counts.
 
-Missing ordinary source files (including optional files referenced by package .deploy files) and missing deployment manifests are warnings: each is counted as skipped, and remaining inputs continue. This also applies to the default `.deploy`, explicit manifest arguments, and a directory without `.deploy`, so scripts can pass the same optional inputs across environments. Warnings are printed even with `--verbosity:quiet` and retained in report diagnostics; they do not cause a nonzero exit code. Missing NuGet packages, invalid variables or syntax, broken source links, access errors, and files lost after planning remain failures.
+Command-line entry manifests remain optional, including the default `.deploy`, explicit manifest arguments and the `.deploy` in a directory argument. As with ordinary source files (including optional files referenced by package manifests), a missing file counts as skipped and produces a warning. Processing continues even when an optional glob has no matches. Warnings appear even with `--verbosity:quiet` and remain in report diagnostics. Missing NuGet packages, invalid variables or syntax, broken source links, access errors and files lost after planning remain failures.
+
+Use `path(required):` only inside a manifest. For example, `dotnet deploy app.deploy` warns and skips a missing `app.deploy`. If `app.deploy` exists and contains `path(required):plugins.deploy`, a missing `plugins.deploy` fails preflight.
+
+If a [required input](#required-and-optional-inputs) in a manifest is missing, both preview and deployment exit with `1` before creating the destination or writing or deleting any deployment files across the entire invocation. An explicit report is still written with `Succeeded` set to `false`. The console and JSON `Diagnostics` identify the missing path or pattern. For manifest entries they also include the declaring file and line number. Keep the report outside the deployment destination.
 
 ```text
 dotnet deploy [--option:value ...] [manifest-or-directory ...]
 dotnet-deploy [--option:value ...] [manifest-or-directory ...]
 ```
 
-The two entry points are equivalent and have no subcommands. With no positional arguments, the tool reads `.deploy` in source. Multiple manifests are processed in order; a directory selects its immediate `.deploy`. Relative .deploy arguments use source, sources inside a manifest use that manifest's directory, and destinations use `output`. `--key=value` also works; quote values with spaces according to the shell. Any other `--name:value` becomes a user variable for manifests and configuration. The table lists only options interpreted by the tool. Manifest `path`, `template`, `nuget`, and `delete`/`remove` entries are resolvers, not subcommands.
+The two entry points are equivalent and have no subcommands. With no positional arguments, the tool reads `.deploy` in source. Multiple manifests are processed in order; a directory selects its immediate `.deploy`. Relative .deploy arguments use source, sources inside a manifest use that manifest's directory, and destinations use `output`. `--key=value` also works; quote values with spaces according to the shell. Any other `--name:value` becomes a user variable for manifests and configuration. The table lists only options interpreted by the tool. Manifest entries use the `path`, `template`, `nuget` and `delete`/`remove` resolvers.
 
 | Option | Default | Purpose |
 | --- | --- | --- |

@@ -28,12 +28,18 @@
 每个条目由 **键** 和 **值** 两部分组成，以等于号 _(`=`)_ 分隔，其中 **值** 可省略。
 
 - **键** 由 _解析器名_ 和 _解析参数_ 两部分组成，以冒号 _(`:`)_ 分隔；
-	- 解析器名：省略、留空或指定为 `path` 时采用默认的路径解析器，此外还支持 `template`、`nuget` 和 `delete`/`remove` 解析器。解析器名不区分大小写。
+	- 解析器名省略、留空或指定为 `path` 时采用默认的路径解析器。此外还支持 `template`、`nuget` 和 `delete`/`remove`。
 	- 解析参数：由指定的解析器进行解析，详情参考下面的 _解析参数_。
 
 - **值** 由 _目标路径_ 和 _过滤条件_ 两部分组成。
 	- 目标路径：表示部署的目标路径，缺失则表示目标目录由所在 **章节** 指定，且目标文件名与原文件同名。
 	- 过滤条件：表示解析的前置条件，详情参考下面的 _过滤条件_。
+
+### 解析器选项
+
+在解析器名后用圆括号列出选项，格式为 `解析器名(选项1,选项2):解析参数 = 目标路径 <过滤条件>`。无选项时省略括号。解析器名和选项名都忽略大小写，选项只写名称，不能用 `=` 赋值。
+
+目前仅 `path` 支持 `required`。过滤条件满足后，空选项、拼写错误或解析器不支持的选项都会使预检查失败。例如 `path(requird):app.option` 和 `delete(required):app.option` 都会报错。
 
 ### 解析参数
 
@@ -43,7 +49,7 @@
 
 解析参数表示待部署的源文件路径，源文件路径支持 `*`、`?` 以及 `**` 三种通配符，其中 `**` 表示多级目录匹配。
 
-Windows 绝对源路径含有盘符冒号时，使用 `path:` 前缀，例如 `path:D:/dir/files.ext` 或 `path:D:/dir/files.ext`；否则 `D:/...` 中的 `D` 会被当成解析器名。也可使用相对于部署文件的路径，或通过变量展开绝对路径。
+Windows 绝对源路径含有盘符冒号时，写作 `path:D:/dir/files.ext` 或 `path(required):D:/dir/files.ext`。省略前缀会把 `D:/...` 中的 `D` 当成解析器名。也可使用相对于部署文件的路径，或通过变量展开绝对路径。
 
 ```ini
 [plugins zongsoft data]
@@ -56,6 +62,21 @@ drivers/mysql/src/Zongsoft.Data.MySql.plugin
 `path:` 前缀选择默认路径解析器，冒号之后才是源路径。相对路径也可显式指定该前缀，例如 `path:drivers/mysql/src/Zongsoft.Data.MySql.plugin`。此示例引用 [framework](https://github.com/Zongsoft/framework/tree/main/Zongsoft.Data) 中实际存在的插件文件，并假定部署文件位于 `D:/Zongsoft/framework/Zongsoft.Data` 目录；请根据本地仓库位置调整路径。
 
 > 💡 提示：通常不应该在 `.deploy` 文件中指定绝对路径，因为源路径默认基于所在 `.deploy` 文件的路径，而目标路径则基于部署宿主程序或部署参数指定的目标路径的相对位置，参考 [framework](https://github.com/Zongsoft/framework) 中的相关项目的部署文件。
+
+##### 必需输入与可选输入
+
+普通路径和 `path:` 条目默认可选。要让 CI 检查某项输入，请在路径前加 `path(required):`。下面的清单要求配置文件和子清单存在，且至少找到一个插件文件。缺少 `local.option` 时仍可部署。
+
+```ini
+path(required):config/app.json = appsettings.json
+path(required):plugins.deploy
+path(required):plugins/**/*.plugin
+path:local.option
+```
+
+`path(required):` 沿用路径解析器的变量、相对路径、重命名和过滤规则。例如 `path(required):debug.json = app.json <edition:Debug>` 只在过滤条件满足时检查。子清单内的条目分别声明是否必需。`#@import` 的可选导入规则保持不变。
+
+每条必需通配模式或目录至少要匹配一个可部署文件或清单。对于 `path(required):plugins/*/main.dll`，任一子目录有匹配即可。空目录、`.env` 和零字节的 `_._` 占位文件不计入匹配。
 
 #### 模板解析器
 
@@ -283,7 +304,7 @@ dotnet tool uninstall -g Zongsoft.Tools.Deployer
 dotnet deploy --edition:Debug --framework:net10.0 --platform:win --architecture:x64
 ```
 
-- 如果目标(宿主)目录没有默认部署文件(`.deploy`)，则必须手动指定部署文件名(支持多个部署文件)。以下示例假定 `Zongsoft.Data@6.2.0` 已下载并解压到 NuGet 包目录：
+- 可手动指定一个或多个部署文件，替代 source 下的默认 `.deploy`。以下示例假定 `Zongsoft.Data@6.2.0` 已下载并解压到 NuGet 包目录：
 ```bash
 dotnet deploy --edition:Debug --framework:net10.0 --platform:win --architecture:x64 "${NUGET_PACKAGES}/zongsoft.data/6.2.0/.deploy"
 ```
@@ -298,14 +319,18 @@ dotnet deploy --edition:Debug --framework:net10.0 --platform:win --architecture:
 
 命令支持普通终端和重定向/管道执行。成功返回 `0`，解析、依赖或文件操作失败返回 `1`，取消返回 `130`。默认先生成完整计划，预检查失败时不写入目标；正常覆盖跳过和删除有独立统计。
 
-缺失的普通路径源文件（包括包内 `.deploy` 引用的可选文件）和部署清单只产生警告：每项计入跳过，继续处理其余输入。默认 `.deploy`、显式清单参数及没有 `.deploy` 的目录参数均适用，方便不同环境统一传入可选文件。警告在 `--verbosity:quiet` 下也会输出，并保留在报告诊断中，不导致非零退出码。NuGet 包缺失、无效变量或语法、源链接失效、访问错误，以及计划生成后文件丢失仍作为失败处理。
+命令行的入口清单始终可选，包括默认 `.deploy`、显式传入的清单以及目录参数下的 `.deploy`。与普通路径源文件（包括包内清单引用的可选文件）一样，缺失时计入跳过并发出警告，继续处理其余输入。可选通配模式没有匹配时允许继续。警告在 `--verbosity:quiet` 下也会输出，并保留在报告诊断中。NuGet 包缺失、无效变量或语法、源链接失效、访问错误，以及计划生成后文件丢失仍作为失败处理。
+
+`path(required):` 只用于清单内部。例如 `dotnet deploy app.deploy` 在缺少 `app.deploy` 时警告并跳过。如果 `app.deploy` 存在且包含 `path(required):plugins.deploy`，缺少 `plugins.deploy` 就会导致预检查失败。
+
+清单内的[必需输入](#必需输入与可选输入)缺失时，预演和实际部署均返回 `1`，整次调用不创建目标目录、不写入或删除部署文件。显式指定的报告仍会写出，`Succeeded` 为 `false`。控制台和 JSON 的 `Diagnostics` 都列出缺失路径或模式，清单内的条目还标明声明文件和行号。建议将报告放在部署目标之外。
 
 ```text
 dotnet deploy [--选项:值 ...] [部署文件或目录 ...]
 dotnet-deploy [--选项:值 ...] [部署文件或目录 ...]
 ```
 
-两个入口等价，没有子命令。无位置参数时读取 source 直属的 `.deploy`；可按顺序传入多个部署文件，目录参数使用其直属 `.deploy`。相对 `.deploy` 参数基于 source，清单内相对源路径基于所在清单，目标路径基于 `output`。选项亦可写为 `--key=value`，含空格的值应按终端语法加引号。任意其他 `--name:value` 也会成为用户变量，供清单和配置引用；下表仅列出工具自己识别的控制选项。部署文件中的 `path`、`template`、`nuget`、`delete`/`remove` 是解析器，不是子命令。
+两个入口等价，没有子命令。无位置参数时读取 source 直属的 `.deploy`；可按顺序传入多个部署文件，目录参数使用其直属 `.deploy`。相对 `.deploy` 参数基于 source，清单内相对源路径基于所在清单，目标路径基于 `output`。选项亦可写为 `--key=value`，含空格的值应按终端语法加引号。任意其他 `--name:value` 也会成为用户变量，供清单和配置引用；下表仅列出工具自己识别的控制选项。部署文件中的 `path`、`template`、`nuget` 和 `delete`/`remove` 均为解析器。
 
 | 选项 | 默认值 | 用途 |
 | --- | --- | --- |

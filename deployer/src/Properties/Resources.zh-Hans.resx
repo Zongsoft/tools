@@ -138,6 +138,9 @@
   <data name="Review.InvalidOption" xml:space="preserve">
     <value>无效选项 {0}：{1}</value>
   </data>
+  <data name="Review.InvalidResolver" xml:space="preserve">
+    <value>无效的解析器语法：{0}</value>
+  </data>
   <data name="Review.LinkedPath" xml:space="preserve">
     <value>不允许使用链接路径：{0}</value>
   </data>
@@ -159,6 +162,9 @@
   <data name="Review.Planned" xml:space="preserve">
     <value>{0}：{1} → {2}</value>
   </data>
+  <data name="Review.RequiredInput" xml:space="preserve">
+    <value>必需输入未匹配到文件：{0}</value>
+  </data>
   <data name="Review.Summary" xml:space="preserve">
     <value>写入 {0}，跳过 {1}，删除 {2}，失败 {3}。</value>
   </data>
@@ -167,6 +173,9 @@
   </data>
   <data name="Review.UnknownResolver" xml:space="preserve">
     <value>解析器未定义：{0}</value>
+  </data>
+  <data name="Review.UnsupportedOption" xml:space="preserve">
+    <value>解析器“{0}”不支持选项“{1}”。</value>
   </data>
   <data name="RuntimeGraphMissing.Message" xml:space="preserve">
     <value>缺少嵌入的运行时关系图：{0}。</value>

@@ -52,7 +52,15 @@ Core registers implementations globally in Profile.Directives. ProfileReader par
 
 Online parsing/resolution can populate the NuGet cache, so dry-run does not mean zero disk writes. Offline mode requires unpacked local packages with valid nuspec metadata and fails on missing packages.
 
-Missing ordinary source files and manifests are optional inputs. `DeploymentPath.IsMissing` distinguishes file/directory-not-found from access errors and broken links. `PlanManifestAsync` skips absent manifests (including explicit arguments and a directory's default `.deploy`); `PlanSourcesAsync` skips absent ordinary source files, including files referenced by a package manifest. An explicitly selected template file is required; its absence fails planning. Each increments Skipped and writes a localized warning to output and Diagnostics, even in quiet mode. Missing inputs add no copy operations or manifest hashes and do not prevent valid operations from executing. Dry-run uses the same warnings. Package resolution failures, invalid inputs, and source changes after planning remain fatal.
+### Required and optional inputs
+
+After filters pass, `DeploymentEntry.Get` splits the resolver prefix into `Name` and `Options`. It trims comma-separated option names and stores them in a case-insensitive read-only set. The manager looks up the resolver by name. Each `IDeploymentResolver.ResolveAsync` receives options on the entry. File resolvers declare supported options at construction and validate them before file enumeration or package access. The delete resolver validates options before adding an operation. The same default resolver handles both `path:` and `path(required):`.
+
+`DeployManyAsync` passes entry manifests to `PlanManifestAsync` as optional paths. Directory arguments still select the immediate `.deploy`. The `required` option applies only to the current entry. A required child manifest must be readable, and its entries declare their own requirements. Profile import rules stay unchanged.
+
+`PlanSourcesAsync` checks each pattern during a single enumeration. A directory glob followed by a literal filename can cause `GetFiles` to yield nonexistent candidates for several directories. Required entries ignore these candidates and must match at least one file after excluding `.env` and empty `_._` placeholders. A child manifest counts even if it produces no copies. An empty required path fails before enumeration to avoid selecting the declaring directory.
+
+`DeploymentPath.IsMissing` distinguishes ordinary absence from access errors and broken links. A missing optional file or manifest increments `Skipped` and emits a localized warning to output and `Diagnostics`, even in quiet mode. A missing required input increments `Failures`. Manifest entry errors include the declaring file, one-based line number and expanded path or pattern. Preview and deployment use the same failure check, skip execution and preserve the requested failure report. Missing explicit templates, package resolution failures, invalid inputs and source changes after planning remain fatal.
 
 ## Variables, manifests, and paths
 

@@ -38,6 +38,8 @@ public class DeploymentTest
 	[InlineData("", false, true)]
 	[InlineData("", true, true)]
 	[InlineData("path:", true, true)]
+	[InlineData("path(required):", true, false)]
+	[InlineData("PATH(REQUIRED):", true, true)]
 	[InlineData("PATH:", false, true)]
 	public async Task Deploy_PathResolverSyntaxCopiesRelativeAbsoluteAndExpandedSourceAsync(string prefix, bool absoluteSource, bool expandVariable)
 	{
@@ -412,6 +414,139 @@ public class DeploymentTest
 		Assert.Equal(2, plan.Operations.Count);
 		Assert.Contains(Path.GetFullPath(Path.Combine(fixture.Root, "source", missing)), Assert.Single(plan.Diagnostics), StringComparison.Ordinal);
 		Assert.Contains(plan.Diagnostics[0], fixture.Log.ToString(), StringComparison.Ordinal);
+	}
+
+	[Fact]
+	public async Task Deploy_RequiredPathsHonorFiltersAndAllowOptionalInputsInNestedManifestAsync()
+	{
+		using var fixture = new DeploymentFixture();
+		fixture.Variables["files:input"] = "input.txt";
+		fixture.Write("source/input.txt", "data");
+		fixture.Write("source/parts/a/item.txt", "first");
+		fixture.Write("source/parts/b/other.txt", "other");
+		fixture.Manifest("optional.txt\npath:optional.deploy\n*.missing\npath(required):child.txt", "source/sub/child.deploy");
+		fixture.Write("source/sub/child.txt", "nested");
+		var manifest = fixture.Manifest("""
+			PaTh( ReQuIrEd ):${files:input} = renamed.txt <framework:net10.0>
+			path(required):${undefined} <framework:net11.0>
+			path(required):absent.txt = never.txt <framework:net11.0>
+			path(required):parts/?/item.txt
+			[plugins]
+			path(required):sub/child.deploy
+			""");
+		var deployer = fixture.CreateDeployer();
+
+		var result = await deployer.DeployAsync(manifest.Replace('\\', '/'), fixture.OutputDirectory.Replace('\\', '/'), TestContext.Current.CancellationToken);
+
+		Assert.True(deployer.Plan.Succeeded, fixture.Log.ToString());
+		Assert.Equal(0, result.Failures);
+		Assert.Equal(3, result.Successes);
+		Assert.Equal(4, result.Skipped);
+		Assert.Equal(2, deployer.Plan.Manifests.Count);
+		Assert.Equal(2, deployer.Plan.Diagnostics.Count);
+		Assert.Equal("data", File.ReadAllText(Path.Combine(fixture.OutputDirectory, "renamed.txt")));
+		Assert.Equal("first", File.ReadAllText(Path.Combine(fixture.OutputDirectory, "a", "item.txt")));
+		Assert.Equal("nested", File.ReadAllText(Path.Combine(fixture.OutputDirectory, "plugins", "child.txt")));
+	}
+
+	[Theory]
+	[InlineData("missing.txt")]
+	[InlineData("missing.deploy")]
+	[InlineData("missing/**/file.txt")]
+	[InlineData("parts/*/missing.txt")]
+	[InlineData("parts/**/*.plugin")]
+	[InlineData("excluded/*")]
+	[InlineData("empty/")]
+	[InlineData("")]
+	public async Task Deploy_RequiredPathWithoutUsableMatchFailsOnceAsync(string pattern)
+	{
+		using var fixture = new DeploymentFixture();
+		fixture.Write("source/parts/a/valid.txt", "data");
+		fixture.Write("source/parts/b/item.txt", "data");
+		fixture.Write("source/excluded/.env", "value=private");
+		fixture.Write("source/excluded/_._", "");
+		Directory.CreateDirectory(Path.Combine(fixture.Root, "source", "empty"));
+		var child = fixture.Manifest($"path(required):{pattern}", "source/child.deploy");
+		var manifest = fixture.Manifest("parts/a/valid.txt\nchild.deploy");
+		var deployer = fixture.CreateDeployer();
+
+		var result = await deployer.DeployAsync(manifest.Replace('\\', '/'), fixture.OutputDirectory.Replace('\\', '/'), TestContext.Current.CancellationToken);
+
+		Assert.Equal(1, result.Failures);
+		Assert.Equal(0, result.Skipped);
+		Assert.Equal(0, result.Successes);
+		Assert.False(deployer.Plan.Succeeded);
+		var diagnostic = Assert.Single(deployer.Plan.Diagnostics);
+		Assert.StartsWith(child + ":1", diagnostic);
+		Assert.Contains(pattern.Length == 0 ? "required" : pattern, diagnostic.Replace('\\', '/'));
+		Assert.Contains(diagnostic, fixture.Log.ToString());
+		Assert.Empty(Directory.GetFileSystemEntries(fixture.OutputDirectory));
+	}
+
+	[Theory]
+	[InlineData("en", "No file matches the required input: ")]
+	[InlineData("zh-Hans", "必需输入未匹配到文件：")]
+	public async Task Deploy_MissingRequiredChildManifestUsesLocalizedDiagnosticAsync(string culture, string expected)
+	{
+		using var fixture = new DeploymentFixture();
+		fixture.Write("source/valid.txt", "data");
+		fixture.Write("source/sub/unrelated.txt", "data");
+		fixture.Manifest("", "source/empty.deploy");
+		var manifest = fixture.Manifest("path(required):*.txt\npath(required):empty.deploy\npath(required):sub/.deploy");
+		fixture.Variables["source"] = Path.GetDirectoryName(manifest).Replace('\\', '/');
+		var deployer = fixture.CreateDeployer();
+		var original = CultureInfo.CurrentUICulture;
+
+		try
+		{
+			CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
+			var result = await deployer.DeployAsync(".deploy", fixture.OutputDirectory.Replace('\\', '/'), TestContext.Current.CancellationToken);
+
+			Assert.Equal(1, result.Failures);
+			Assert.Equal(0, result.Skipped);
+			Assert.Equal(2, deployer.Plan.Manifests.Count);
+			Assert.Single(deployer.Plan.Operations);
+			Assert.EndsWith(expected + Path.Combine(fixture.Root, "source", "sub", ".deploy"), Assert.Single(deployer.Plan.Diagnostics));
+			Assert.Contains(deployer.Plan.Diagnostics[0], fixture.Log.ToString());
+			Assert.Empty(Directory.GetFileSystemEntries(fixture.OutputDirectory));
+		}
+		finally
+		{
+			CultureInfo.CurrentUICulture = original;
+		}
+	}
+
+	[Theory]
+	[InlineData("path(requird):file.txt", "requird")]
+	[InlineData("path(required,unknown):file.txt", "unknown")]
+	[InlineData("path():file.txt", "path()")]
+	[InlineData("path(required,):file.txt", "path(required,)")]
+	[InlineData("path(required:file.txt", "path(required")]
+	[InlineData("path((required)):file.txt", "path((required))")]
+	[InlineData("path(required=true):file.txt", "path(required")]
+	[InlineData("template(required):*.template", "required")]
+	[InlineData("nuget(required):Missing.Package", "required")]
+	[InlineData("delete(required):retained.txt", "required")]
+	[InlineData("remove(required):retained.txt", "required")]
+	[InlineData("required:file.txt", "required")]
+	public async Task Deploy_InvalidResolverOptionsFailBeforeExecutionAsync(string entry, string expected)
+	{
+		using var fixture = new DeploymentFixture();
+		fixture.Write("source/file.txt", "replacement");
+		var retained = fixture.Write("target/retained.txt", "original");
+		var manifest = fixture.Manifest($"file.txt\n{entry}");
+		var deployer = fixture.CreateDeployer();
+
+		var result = await deployer.DeployAsync(manifest.Replace('\\', '/'), fixture.OutputDirectory.Replace('\\', '/'), TestContext.Current.CancellationToken);
+
+		Assert.Equal(1, result.Failures);
+		Assert.False(deployer.Plan.Succeeded);
+		var message = Assert.Single(deployer.Plan.Diagnostics);
+		Assert.StartsWith(manifest + ":2", message);
+		Assert.Contains(expected, message);
+		Assert.Contains(message, fixture.Log.ToString());
+		Assert.Equal("original", File.ReadAllText(retained));
+		Assert.False(File.Exists(Path.Combine(fixture.OutputDirectory, "file.txt")));
 	}
 
 	[Fact]

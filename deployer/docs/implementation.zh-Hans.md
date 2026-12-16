@@ -52,7 +52,15 @@ Core 通过 Profile.Directives 全局登记指令实现，ProfileReader 解析�
 
 解析和在线求解阶段可能下载到 NuGet 缓存，因此 dry-run 不表示完全不写磁盘。`offline=true` 使用已解压且有有效 nuspec 的本地缓存；缺包失败。
 
-缺失的普通源文件和清单视为可选输入。`DeploymentPath.IsMissing` 区分文件/目录不存在、访问错误与失效链接。`PlanManifestAsync` 跳过缺失清单（包括显式参数及目录直属的默认 `.deploy`）；`PlanSourcesAsync` 跳过缺失的普通源文件，包括包内 `.deploy` 引用的文件；显式选中的模板文件必须存在，否则计划生成失败。每项增加 Skipped，并将本地化警告写入输出和 Diagnostics，quiet 模式也显示。缺失项不登记复制操作或清单哈希，不阻止有效操作执行；dry-run 沿用同样的警告语义。包解析失败、无效输入和计划生成后的源变化仍然失败。
+### 必需输入与可选输入
+
+清单条目先检查过滤条件，再由 `DeploymentEntry.Get` 将解析器前缀拆为 `Name` 和 `Options`。选项用逗号分隔，去除两端空白后保存为不区分大小写的只读集合。解析器按名称查找，`IDeploymentResolver.ResolveAsync` 通过条目接收选项。文件源解析器在构造时声明支持的选项，枚举或访问包源之前校验。删除解析器登记操作前也执行校验。默认路径解析器的同一个实例处理 `path:` 和 `path(required):`。
+
+`DeployManyAsync` 将入口清单作为可选路径传给 `PlanManifestAsync`，目录参数仍选择直属的 `.deploy`。`required` 仅作用于当前条目。选中子清单后，该子清单本身必须可读，其中的条目独立声明是否必需。Profile 导入规则保持不变。
+
+`PlanSourcesAsync` 在同一次枚举中判定整条路径是否匹配。目录通配符后接固定文件名时，`GetFiles` 可能为多个目录返回不存在的候选路径。必需项忽略这些候选，排除 `.env` 和空的 `_._` 后至少要找到一个文件。子清单自身算作匹配，即使没有产生复制操作。空路径在搜索前报错，避免把声明目录当成输入。
+
+`DeploymentPath.IsMissing` 区分普通缺失、访问错误与失效链接。缺失的可选文件或清单计入 `Skipped`，警告写入输出和 `Diagnostics`，quiet 模式也显示。缺失的必需项计入 `Failures`，清单条目错误包含声明文件、从 1 开始的行号以及展开后的路径或模式。预演和实际部署使用同一失败判断，跳过执行并保留失败报告。显式模板缺失、包解析失败、无效输入和计划生成后的源变化仍然失败。
 
 ## 变量、清单与路径
 

@@ -1,4 +1,5 @@
 using Zongsoft.Text.Templating;
+using Zongsoft.Configuration.Profiles;
 
 namespace Zongsoft.Tools.Deployer.Tests;
 
@@ -32,6 +33,43 @@ public class ParsingAndPathTest
 		var resolver = DeploymentResolverManager.GetResolver(name);
 		Assert.Same(DeploymentResolverManager.DefaultResolver.Instance, resolver);
 		Assert.Equal(string.Empty, resolver.Name);
+	}
+
+	[Theory]
+	[InlineData("path")]
+	[InlineData("template")]
+	[InlineData("nuget")]
+	[InlineData("delete")]
+	[InlineData("remove")]
+	public void DeploymentEntry_ParsesResolverOptionsBeforeTheArgument(string name)
+	{
+		using var fixture = new DeploymentFixture();
+		fixture.Variables["files:name"] = "file(1).txt";
+		var profile = Profile.Load(fixture.Manifest($"{name}(First, SECOND):${{files:name}} = copy.txt <enabled>"));
+		var context = new DeploymentContext(fixture.CreateDeployer(), profile, fixture.OutputDirectory);
+		var entry = DeploymentEntry.Get(context, Assert.Single(profile.OfType<ProfileEntry>()));
+
+		Assert.Equal(name, entry.Name);
+		Assert.True(entry.Options.SetEquals(["first", "second"]));
+		Assert.Equal("file(1).txt", entry.Source.Name);
+		Assert.Equal("copy.txt", entry.Output.Name);
+		Assert.Equal("enabled", entry.Requisition);
+	}
+
+	[Theory]
+	[InlineData("config(required).json", "path", "config(required).json")]
+	[InlineData("path:files(1)/config.txt", "path", "files(1)/config.txt")]
+	[InlineData("nuget:Example@1.0.0/data(1).txt", "nuget", "Example@1.0.0/data(1).txt")]
+	public void DeploymentEntry_LeavesParenthesesInTheArgument(string text, string name, string argument)
+	{
+		using var fixture = new DeploymentFixture();
+		var profile = Profile.Load(fixture.Manifest(text));
+		var context = new DeploymentContext(fixture.CreateDeployer(), profile, fixture.OutputDirectory);
+		var entry = DeploymentEntry.Get(context, Assert.Single(profile.OfType<ProfileEntry>()));
+
+		Assert.Equal(name, entry.Name);
+		Assert.Empty(entry.Options);
+		Assert.Equal(argument, entry.Source.Name);
 	}
 
 	[Theory]

@@ -19,17 +19,20 @@
 
 using System;
 using System.IO;
+using System.Collections.Frozen;
+using System.Collections.Generic;
 
 namespace Zongsoft.Tools.Deployer;
 
-/// <summary>表示描述文件中的部署条目，保留解析器、源与目标、过滤条件及声明来源。</summary>
+/// <summary>表示描述文件中的部署条目，保留解析器及其选项、源与目标、过滤条件及声明来源。</summary>
 public sealed class DeploymentEntry
 {
 	#region 私有构造
-	private DeploymentEntry(Configuration.Profiles.Profile profile, string name, Target source, Target output, string requisition = null)
+	private DeploymentEntry(Configuration.Profiles.Profile profile, string name, IReadOnlySet<string> options, Target source, Target output, string requisition = null)
 	{
 		this.Profile = profile;
-		this.Name = name?.Trim();
+		this.Name = name;
+		this.Options = options;
 		this.Source = source;
 		this.Output = output;
 		this.Requisition = requisition?.Trim();
@@ -39,6 +42,8 @@ public sealed class DeploymentEntry
 	#region 公共属性
 	/// <summary>获取解析器名称。</summary>
 	public string Name { get; }
+	/// <summary>获取不区分大小写的解析器选项名集合。未指定时为空集合。</summary>
+	public IReadOnlySet<string> Options { get; }
 	/// <summary>获取源路径信息。</summary>
 	public Target Source { get; }
 	/// <summary>获取输出路径信息。</summary>
@@ -50,7 +55,7 @@ public sealed class DeploymentEntry
 	#endregion
 
 	#region 静态方法
-	/// <summary>从 Profile 条目解析部署源、输出目标及过滤条件。</summary>
+	/// <summary>从 Profile 条目提取解析器及其选项、部署源、输出目标及过滤条件。</summary>
 	/// <param name="context">本次部署的变量和输出上下文。</param>
 	/// <param name="entry">待解析的 .deploy 条目。</param>
 	/// <returns>源和目标均已求值的部署条目。</returns>
@@ -62,23 +67,8 @@ public sealed class DeploymentEntry
 			(outputRequisite.IsEmpty ? null : outputRequisite.ToString()) :
 			(outputRequisite.IsEmpty ? sourceRequisite.ToString() : $"{sourceRequisite} & {outputRequisite}");
 
-		var index = source.IndexOf(':');
-		if(index >= 0 && source.AsSpan(0, index).Contains("${", StringComparison.Ordinal))
-			index = -1;
-
-		var name = index switch
-		{
-			< 0 => "path",
-			_ => source[0..index],
-		};
-
-		source = index switch
-		{
-			< 0 => source,
-			_ => source[(index + 1)..],
-		};
-
-		var sourceName = context.Deployer.Normalize(source);
+		var (name, options, argument) = ParseSource(source, output);
+		var sourceName = context.Deployer.Normalize(argument);
 		var sourcePath = Path.IsPathRooted(sourceName) ? Path.GetDirectoryName(sourceName) : Path.GetDirectoryName(entry.Profile.FilePath);
 
 		var outputName = string.IsNullOrWhiteSpace(output) ? string.Empty : context.Deployer.Normalize(output);
@@ -86,7 +76,51 @@ public sealed class DeploymentEntry
 		var outputPath = entry.Section == null ? context.OutputDirectory :
 			Path.Combine(context.OutputDirectory, entry.Section.FullName.Replace(' ', Path.DirectorySeparatorChar));
 
-		return new(entry.Profile, name, new Target(sourceName, sourcePath), new Target(outputName, outputPath), requisition);
+		return new(entry.Profile, name, options, new Target(sourceName, sourcePath), new Target(outputName, outputPath), requisition);
+	}
+
+	private static (string Name, IReadOnlySet<string> Options, string Argument) ParseSource(string source, string output)
+	{
+		// 仅在首个模板之前识别解析器，保留命名空间冒号和路径中的括号。
+		var index = source.IndexOf(':');
+		if(index < 0 || source.AsSpan(0, index).Contains("${", StringComparison.Ordinal))
+		{
+			// Profile 将等号作为键值分隔符，拒绝被拆开的选项赋值，避免当成可选路径跳过。
+			if(source.Contains('(') && !source.Contains(')') && output.Contains("):", StringComparison.Ordinal))
+				throw new FormatException(string.Format(Properties.Resources.Review_InvalidResolver, source));
+
+			return ("path", FrozenSet<string>.Empty, source);
+		}
+
+		var prefix = source[..index].Trim();
+		var argument = source[(index + 1)..];
+		var start = prefix.IndexOf('(');
+
+		if(start < 0)
+			return (prefix, FrozenSet<string>.Empty, argument);
+
+		if(start == 0 || !prefix.EndsWith(')'))
+			throw new FormatException(string.Format(Properties.Resources.Review_InvalidResolver, prefix));
+
+		var names = prefix[(start + 1)..^1].Split(',', StringSplitOptions.TrimEntries);
+		foreach(var name in names)
+		{
+			if(name.Length == 0 || name.AsSpan().IndexOfAny('(', ')', '=') >= 0)
+				throw new FormatException(string.Format(Properties.Resources.Review_InvalidResolver, prefix));
+		}
+
+		return (prefix[..start].TrimEnd(), names.ToFrozenSet(StringComparer.OrdinalIgnoreCase), argument);
+	}
+	#endregion
+
+	#region 内部方法
+	internal void ValidateOptions(params ReadOnlySpan<string> supported)
+	{
+		foreach(var option in this.Options)
+		{
+			if(!supported.Contains(option, StringComparer.OrdinalIgnoreCase))
+				throw new FormatException(string.Format(Properties.Resources.Review_UnsupportedOption, this.Name, option));
+		}
 	}
 	#endregion
 

@@ -3,7 +3,7 @@
 		<OutputType>Exe</OutputType>
 		<TargetFrameworks>net10.0;net11.0;</TargetFrameworks>
 		<DefineConstants>$(DefineConstants);DEPLOYER</DefineConstants>
-		<Version>8.0.0</Version>
+		<Version>8.1.0</Version>
 		<PackAsTool>true</PackAsTool>
 		<ToolCommandName>dotnet-deploy</ToolCommandName>
 		<PackageDescription>The Zongsoft Deployment .NET Tool.</PackageDescription>

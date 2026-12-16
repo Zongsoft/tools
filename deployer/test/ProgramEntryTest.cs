@@ -34,6 +34,66 @@ public sealed class ProgramEntryTest
 		}
 	}
 
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task Main_MissingRequiredInputsFailBeforeAnyWriteOrDeleteAsync(bool dryRun)
+	{
+		using var fixture = new DeploymentFixture();
+		fixture.Write("source/valid.txt", "replacement");
+		var existing = fixture.Write("target/existing.txt", "original");
+		var retained = fixture.Write("target/retained.txt", "preserved");
+		var manifest = fixture.Manifest("""
+			valid.txt = new/file.txt
+			path:valid.txt = existing.txt
+			delete:retained.txt
+			path(required):missing.txt
+			path(required):child.deploy
+			path(required):*.plugin
+			""");
+
+		var source = Path.GetDirectoryName(manifest).Replace('\\', '/');
+		var exitCode = await RunAsync([$"--source:{source}", "--output:../target", "--offline", "--NuGet_Packages:../packages", "--verbosity:quiet",
+			"--overwrite:alway", $"--dry-run:{dryRun}", "--report:../result.json", "--lockFile:../lock.json"]);
+
+		Assert.Equal(1, exitCode);
+		var plan = DeploymentPlan.Load(Path.Combine(fixture.Root, "result.json"));
+		Assert.False(plan.Succeeded);
+		Assert.Equal(["Copy", "Copy", "Delete"], plan.Operations.Select(operation => operation.Kind));
+		Assert.All(plan.Operations, operation => Assert.Equal("Planned", operation.Status));
+		Assert.Equal(3, plan.Diagnostics.Count);
+		Assert.All(plan.Diagnostics, (message, index) => Assert.StartsWith($"{manifest}:{index + 4}", message));
+		Assert.Contains("missing.txt", plan.Diagnostics[0]);
+		Assert.Contains("child.deploy", plan.Diagnostics[1]);
+		Assert.Contains("*.plugin", plan.Diagnostics[2]);
+		Assert.False(Directory.Exists(Path.Combine(fixture.OutputDirectory, "new")));
+		Assert.Equal("original", File.ReadAllText(existing));
+		Assert.Equal("preserved", File.ReadAllText(retained));
+		Assert.False(File.Exists(Path.Combine(fixture.Root, "lock.json")));
+	}
+
+	[Theory]
+	[InlineData(null, ".deploy")]
+	[InlineData("absent.deploy", "absent.deploy")]
+	[InlineData("sub", "sub/.deploy")]
+	public async Task Main_MissingEntryManifestRemainsOptionalAsync(string argument, string missing)
+	{
+		using var fixture = new DeploymentFixture();
+		fixture.Write("source/sub/unrelated.txt", "data");
+		var source = Path.Combine(fixture.Root, "source");
+		string[] arguments = [$"--source:{source.Replace('\\', '/')}", "--output:../new-target", "--offline",
+			"--NuGet_Packages:../packages", "--report:../result.json"];
+
+		var exitCode = await RunAsync(argument == null ? arguments : [.. arguments, argument]);
+
+		Assert.Equal(0, exitCode);
+		var plan = DeploymentPlan.Load(Path.Combine(fixture.Root, "result.json"));
+		Assert.True(plan.Succeeded);
+		Assert.Empty(plan.Operations);
+		Assert.Contains(Path.GetFullPath(missing, source), Assert.Single(plan.Diagnostics));
+		Assert.False(Directory.Exists(Path.Combine(fixture.Root, "new-target")));
+	}
+
 	private static Task<int> RunAsync(string[] arguments)
 	{
 		var type = typeof(Deployer).Assembly.GetType("Zongsoft.Tools.Deployer.Program", true);
