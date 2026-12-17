@@ -35,7 +35,7 @@ internal sealed partial class ContainerManifest(bool planning = false)
 {
 	#region 静态字段
 	internal static readonly string[] RootKeys = ["name", "tag", "version", "engine", "stage", "distribution", "architecture", "bootstrap", "imaging", "source", "output", "title", "description"];
-	private static readonly string[] _componentKeys = ["package", "tag", "timestamp", "repository", "size", "digest", "imaging", "settings", "dependences", "template", "identity", "health"];
+	private static readonly string[] _componentKeys = ["package", "image", "tag", "timestamp", "repository", "size", "digest", "imaging", "settings", "dependences", "template", "identity", "health"];
 	#endregion
 
 	#region 公共属性
@@ -121,7 +121,7 @@ internal sealed partial class ContainerManifest(bool planning = false)
 
 		foreach(var component in result.Components)
 		{
-			if(component["identity"] != null && component["identity"] != result.GetImageIdentity(component))
+			if(!component.IsApplication && component["identity"] != null && component["identity"] != result.GetImageIdentity(component))
 			{
 				string[] imageMetadata = ["digest", "timestamp", "size", "identity"];
 				foreach(var key in imageMetadata)
@@ -149,7 +149,7 @@ internal sealed partial class ContainerManifest(bool planning = false)
 		foreach(var component in this.Components)
 		{
 			Validate(component, names);
-			if(component.IsApplication)
+			if(component.IsPackage)
 				this.NormalizeApplication(component);
 		}
 
@@ -201,17 +201,15 @@ internal sealed partial class ContainerManifest(bool planning = false)
 		if(!names.Add(component.Name))
 			throw new ContainerizationException(2, string.Format(Properties.Resources.Manifest_6_Message, component.Name));
 
-		string[] prohibited = component.IsApplication ? ["tag", "timestamp", "repository", "size", "digest", "imaging", "template", "settings", "identity"] : ["dependences"];
+		if(component.IsImage && component.IsPackage)
+			throw new ContainerizationException(2, string.Format(Properties.Resources.Manifest_8_Message, component.Name, "image + package"));
 
-		foreach(var key in prohibited)
-		{
-			if(component.Values.ContainsKey(key))
-				throw new ContainerizationException(2, string.Format(Properties.Resources.Manifest_8_Message, component.Name, key));
-		}
+		if(component.IsPackage && string.IsNullOrWhiteSpace(component["package"]))
+			throw new ContainerizationException(2, string.Format(Properties.Resources.ServiceSource_5_Message, component.Name, "package"));
 
 		foreach(var key in component.Values.Keys)
 		{
-			if(!IsComponentKey(key) || key.StartsWith("file!", StringComparison.OrdinalIgnoreCase) && (component["template"] ?? component.Name) != "nginx" || (key.StartsWith("probe-host!", StringComparison.OrdinalIgnoreCase) || key.StartsWith("publish!", StringComparison.OrdinalIgnoreCase) || key.Equals("health", StringComparison.OrdinalIgnoreCase)) && !component.IsApplication)
+			if(!IsAllowed(component, key))
 				throw new ContainerizationException(2, string.Format(Properties.Resources.Manifest_8_Message, component.Name, key));
 		}
 
@@ -231,6 +229,24 @@ internal sealed partial class ContainerManifest(bool planning = false)
 			if(!TemplateCatalog.Contains(component["template"] ?? component.Name) && string.IsNullOrEmpty(component["template"]))
 				throw new ContainerizationException(2, string.Format(Properties.Resources.Manifest_8_Message, component.Name, "template"));
 		}
+
+		static bool IsAllowed(Component component, string key)
+		{
+			if(key.StartsWith("environment!", StringComparison.OrdinalIgnoreCase))
+				return true;
+			if(key.StartsWith("file!", StringComparison.OrdinalIgnoreCase))
+				return component.IsImage || !component.IsApplication && (component["template"] ?? component.Name) == "nginx";
+			if(key.StartsWith("publish!", StringComparison.OrdinalIgnoreCase) || key.StartsWith("probe-host!", StringComparison.OrdinalIgnoreCase))
+				return component.IsPackage;
+
+			return key.ToLowerInvariant() switch
+			{
+				"package" or "dependences" => component.IsPackage,
+				"image" => component.IsImage,
+				"health" => component.IsApplication,
+				_ => !component.IsApplication && IsComponentKey(key),
+			};
+		}
 	}
 
 	private void NormalizeApplication(Component component)
@@ -248,7 +264,7 @@ internal sealed partial class ContainerManifest(bool planning = false)
 	private void NormalizeDependencies()
 	{
 		var additions = new List<Component>();
-		foreach(var component in this.Components.Where(item => item.IsApplication))
+		foreach(var component in this.Components.Where(item => item.IsPackage))
 		{
 			var dependencies = (component["dependences"] ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
@@ -396,7 +412,9 @@ internal sealed partial class ContainerManifest(bool planning = false)
 		public PackageReader.Descriptor Package { get; private set; }
 		public string this[string key] { get => this.Values.GetValueOrDefault(key); set => this.Values[key] = value; }
 		public IReadOnlyDictionary<string, string> Settings => ServiceSettings.Parse(this["settings"]);
-		public bool IsApplication => !string.IsNullOrEmpty(this["package"]);
+		public bool IsApplication => this.IsPackage || this.IsImage;
+		public bool IsPackage => this.Values.ContainsKey("package");
+		public bool IsImage => this.Values.ContainsKey("image");
 		#endregion
 
 		#region 公共方法

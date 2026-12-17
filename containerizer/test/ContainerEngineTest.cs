@@ -99,6 +99,42 @@ public sealed class ContainerEngineTest
 		Assert.Equal([executable + " tag " + _id + " " + REPOSITORY + ":latest", executable + " tag " + _id + " " + cacheTag], runner.Calls.Where(call => call.StartsWith(executable + " tag ", StringComparison.Ordinal)));
 	}
 
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task UncachedApplicationUsesTheSelectedPlatformManifestAsync(bool pinned)
+	{
+		var request = pinned ? REPOSITORY + "@" + _digest : "redis:8.4";
+		var pulled = false;
+		var runner = new ProbeRunner((_, arguments) =>
+		{
+			if(arguments[0] == "image")
+				return pulled ? new(0, CreateInspectionJson(_digest, [], true), "") : new(1, "", "not found");
+
+			if(arguments[0] == "buildx")
+			{
+				Assert.Equal(pinned ? request : REPOSITORY + ":8.4", arguments[3]);
+				return new(0, JsonSerializer.Serialize(new { manifests = new[] { new { digest = _digest, platform = new { os = "linux", architecture = "amd64" } } } }), "");
+			}
+
+			if(arguments[0] == "pull")
+			{
+				Assert.Equal(REPOSITORY + "@" + _digest, arguments[^1]);
+				pulled = true;
+			}
+
+			return new(0, "", "");
+		});
+		var engine = new ContainerEngine("docker", runner);
+		var image = await engine.ResolveApplicationAsync(ImageReference.ParseApplication(request), "x64", TestContext.Current.CancellationToken);
+		Assert.True(pulled);
+		Assert.Equal(_digest, image.Digest);
+		Assert.Equal(_id, image.Id);
+		Assert.Equal(pinned ? null : "8.4", image.SourceTag);
+		Assert.Equal("offline", image.Mode);
+		Assert.DoesNotContain(runner.Calls, call => call.Contains(":latest", StringComparison.Ordinal));
+	}
+
 	[Fact]
 	public async Task IncompleteCacheResolvesTheTagAndUsesTheNewChildManifestAsync()
 	{

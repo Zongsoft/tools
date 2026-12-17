@@ -34,15 +34,25 @@ internal static class ApplicationPlanner
 		if(component["template"] != null || component["settings"] != null)
 			throw new ContainerizationException(2, string.Format(Properties.Resources.Manifest_8_Message, component.Name, component["template"] != null ? "template" : "settings"));
 
-		component.ReadPackage();
 		var source = new ServiceBuildContext(component)
 		{
 			Plan = new() { Id = component.Name.ToLowerInvariant(), Kind = "application", Restart = "unless-stopped", StopSignal = "SIGTERM", Health = new() },
 		};
 
 		ServiceOptions.ApplyEnvironment(component, source, manifest);
-		ResolveEntry(source.Package, source);
-		ApplicationBindings.Configure(source, manifest);
+
+		if(component.IsImage)
+		{
+			source.Plan.Image = ImageReference.ParseApplication(component["image"]);
+			source.ApplyFiles(manifest);
+		}
+		else
+		{
+			ResolveEntry(component.ReadPackage(), source);
+			ApplicationBindings.Configure(source, manifest);
+		}
+
+		ApplicationHealth.Configure(source);
 
 		return source;
 	}
@@ -122,8 +132,6 @@ internal static class ApplicationPlanner
 		var signal = lines.FirstOrDefault(pair => pair[0] == "KillSignal");
 		if(signal != null)
 			source.Plan.StopSignal = signal[1];
-
-		ApplicationHealth.Configure(source);
 	}
 
 	#endregion

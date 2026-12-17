@@ -169,14 +169,25 @@ internal sealed partial class ContainerBundleBuilder(IProcessRunner runner, stri
 			{
 				var component = source.Component;
 
-				if(component.IsApplication)
+				if(component.IsPackage)
 					continue;
 
-				var pinned = component["digest"] != null;
 				_output(Utility.FormatOutput(Properties.Resources.NodeBuilder_ResolveImage, component.Name));
 				using var resolveTiming = Utility.MeasureOutput(_output, Properties.Resources.Run_Elapsed, string.Format(Properties.Resources.NodeBuilder_ResolveImage, component.Name));
+				var reference = CreateImageReference(node, source.Plan.Id);
+
+				if(component.IsImage)
+				{
+					var image = await engine.ResolveApplicationAsync(source.Plan.Image, node.Architecture, cancellation);
+					image.Reference = reference;
+					source.Plan.Image = image;
+					component["image"] = image.Digest == null ? image.Id : $"{image.Repository}@{image.Digest}";
+					continue;
+				}
+
+				var pinned = component["digest"] != null;
 				source.Plan.Image = await engine.ResolveAsync(source.ImageRepository, component["digest"], manifest.Defaults.SelectTag(component), node.Architecture, cancellation);
-				source.Plan.Image.Reference = CreateImageReference(node, source.Plan.Id);
+				source.Plan.Image.Reference = reference;
 				source.Plan.Image.Mode = component["imaging"] ?? manifest["imaging"];
 
 				if(source.Plan.Image.Mode is not ("offline" or "online"))
@@ -207,16 +218,17 @@ internal sealed partial class ContainerBundleBuilder(IProcessRunner runner, stri
 			{
 				_output(Utility.FormatOutput(Properties.Resources.NodeBuilder_PrepareImage, source.Plan.Id));
 
-				if(source.Component.IsApplication)
+				if(source.Component.IsPackage)
 					await new ApplicationImageBuilder(engine, buildResources, environments, _output, _error).BuildAsync(source, manifest, workspace, delivery, CreateImageReference(node, source.Plan.Id), cancellation);
-				else if(source.Plan.Image.Mode == "offline")
+
+				await new ServiceImagePreparer(engine, _error).PrepareAsync(source, workspace, cancellation);
+
+				if(!source.Component.IsPackage && source.Plan.Image.Mode == "offline")
 				{
 					using var exportTiming = Utility.MeasureOutput(_output, Properties.Resources.Run_Elapsed, string.Format(Properties.Resources.NodeBuilder_PrepareImage, source.Plan.Id));
 					source.Plan.Image.Archive = $"images/{source.Plan.Id}.tar";
 					await engine.ExportAsync(source.Plan.Image.Id, Path.Combine(delivery, source.Plan.Image.Archive), cancellation);
 				}
-
-				await new ServiceImagePreparer(engine, _error).PrepareAsync(source, workspace, cancellation);
 			}
 		}
 

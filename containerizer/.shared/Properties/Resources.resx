@@ -271,7 +271,10 @@ Probe details:
     <value>Invalid image reference.</value>
   </data>
   <data name="Engine.9.Message" xml:space="preserve">
-    <value>A service needs an executable readiness check in its template or locked image.</value>
+    <value>{0}: define health in the manifest or template, or use an image with a working HEALTHCHECK.</value>
+  </data>
+  <data name="Engine.LocalImage.Message" xml:space="preserve">
+    <value>Cannot find the specified image locally: {0}</value>
   </data>
   <data name="Executor.Failure.Message" xml:space="preserve">
     <value>Operation failed ({0}); inspect retained state.</value>

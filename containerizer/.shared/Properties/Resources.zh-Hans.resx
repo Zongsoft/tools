@@ -271,7 +271,10 @@
     <value>镜像引用无效。</value>
   </data>
   <data name="Engine.9.Message" xml:space="preserve">
-    <value>服务的模板或固定镜像必须具有可执行的就绪检查。</value>
+    <value>{0}：请在清单或模板中声明 health，或使用自带有效 HEALTHCHECK 的镜像。</value>
+  </data>
+  <data name="Engine.LocalImage.Message" xml:space="preserve">
+    <value>本地找不到指定的镜像：{0}</value>
   </data>
   <data name="Executor.Failure.Message" xml:space="preserve">
     <value>操作失败（{0}），请检查保留的状态。</value>

@@ -37,6 +37,70 @@ public sealed class PlanningTest : IDisposable
 	}
 
 	[Theory]
+	[InlineData("worker", "docker.io/library/worker", "latest")]
+	[InlineData("team/worker:dev", "docker.io/team/worker", "dev")]
+	[InlineData("localhost:5000/team/worker", "localhost:5000/team/worker", "latest")]
+	[InlineData("registry.example.org:5000/team/worker:1.2", "registry.example.org:5000/team/worker", "1.2")]
+	public void PlansImageApplicationsWithoutResolvingTagsOrOverridingStartup(string image, string repository, string tag)
+	{
+		this.Write("config.txt", "literal");
+		this.Write(".env", "worker_image=" + image);
+		var input = this.Write("input.container", "name=example\nsource=.\noutput=plans\nversion=1.0\ndistribution=debian\n[worker]\nimage=${worker_image}\nfile!/etc/worker/config.txt=./config.txt\nenvironment!PROFILE=dev\n");
+		var manifest = ManifestFactory.Create(CreateContext(input), planning: true);
+		var path = new ContainerBundleBuilder(new RejectRunner()).Plan(manifest);
+		var draft = Assert.Single(ContainerManifest.Read(path).Components);
+
+		Assert.Equal(image, draft["image"]);
+		Assert.Null(draft["digest"]);
+		Assert.Null(draft["tag"]);
+		var source = Assert.Single(ServicePlanner.Prepare(ManifestFactory.Create(CreateContext(path))));
+		Assert.Equal("application", source.Plan.Kind);
+		Assert.Equal(repository, source.Plan.Image.Repository);
+		Assert.Equal(tag, source.Plan.Image.SourceTag);
+		Assert.Null(source.Plan.Entrypoint);
+		Assert.Null(source.Plan.Command);
+		Assert.Null(source.Plan.User);
+		Assert.Null(source.Plan.WorkingDirectory);
+		Assert.Null(source.Plan.Health.Test);
+		Assert.Empty(source.Plan.Ports);
+		Assert.Equal("dev", source.Environment["PROFILE"]);
+		Assert.Equal(Path.Combine(_root, "config.txt"), source.Configuration["/etc/worker/config.txt"].Source);
+	}
+
+	[Theory]
+	[InlineData("image=")]
+	[InlineData("image=worker\npackage=missing.deb")]
+	[InlineData("image=worker\npackage=")]
+	[InlineData("image=worker\ntag=dev")]
+	[InlineData("image=worker\ntemplate=redis")]
+	[InlineData("image=worker\ndependences=nginx")]
+	[InlineData("image=worker\npublish!http=auto")]
+	[InlineData("image=worker\nprobe-host!app=test")]
+	[InlineData("image=worker\nhealth=bad")]
+	[InlineData("image=worker\nfile!relative=config.txt")]
+	[InlineData("image=worker\nfile!/data/../config=config.txt")]
+	[InlineData("image=worker\nfile!/data=config.txt\nfile!/data/file=config.txt")]
+	[InlineData("image=worker\nfile!/etc/missing=missing.txt")]
+	[InlineData("image=--help")]
+	[InlineData("image=https://registry.example.org/worker")]
+	[InlineData("image=worker:")]
+	[InlineData("image=worker@sha256:invalid")]
+	[InlineData("image=sha256:123")]
+	public void RejectsInvalidImageApplicationsBeforeWritingDraft(string declaration)
+	{
+		this.Write("config.txt", "sample");
+		var input = this.Write("input.container", $"name=example\nsource=.\noutput=plans\nversion=1.0\ndistribution=debian\n[worker]\n{declaration}\n");
+		var failure = Assert.Throws<ContainerizationException>(() =>
+		{
+			var manifest = ManifestFactory.Create(CreateContext(input), planning: true);
+			new ContainerBundleBuilder(new RejectRunner()).Plan(manifest);
+		});
+
+		Assert.Equal(2, failure.Code);
+		Assert.False(File.Exists(Path.Combine(_root, "plans", "example@1.0-x64.container")));
+	}
+
+	[Theory]
 	[InlineData("relative")]
 	[InlineData("dot")]
 	[InlineData("parent")]

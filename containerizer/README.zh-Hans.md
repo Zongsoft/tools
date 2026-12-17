@@ -38,7 +38,7 @@
 - **单机单包**：应用、基础服务、入口、升迁、bootstrap 包和镜像统一装进 `name[-tag]@version-architecture.tar.gz`。
 - **先审阅再制作**：`plan` 只生成可编辑的 `.container` 清单，不连接引擎；`make` 把审阅过的清单制作成容器包。
 - **三十个内置服务**：Redis、MySQL、MariaDB、PostgreSQL、MongoDB、Kafka、Nacos、RustFS、nginx 等，均以单行 `settings` 配置，也可用自定义模板扩展。
-- **应用来自 Packager 安装包**：支持 `.deb`、`.rpm` 或 `.tar.gz` 加配套启动脚本；入口、运行时与环境来自包元数据；绑定用于发布规划，健康检查默认为进程存活。
+- **应用来源**可选 Packager 安装包或已有容器镜像。同一个容器包可以混合交付两种应用，并统一管理升级和恢复。
 - **自动 Web 入口**：带 Packager `.web/nginx` 交接资产的应用自动获得受管 nginx 入口，站点、端口与证书由工具渲染，多个应用可共用同一个入口。
 - **有序升迁**：Migrator 归档按版本升序在安装和预演时执行，按版本保存状态，失败只能显式重试，不会自动重跑。
 - **离线或在线获取**：镜像和系统依赖既可随包携带，也可在现场按制作时记录的摘要获取。
@@ -64,8 +64,8 @@
 
 制作流程如下：
 
-1. 用 [Packager](../packager/README.zh-Hans.md) **打包应用**，用 [Migrator](../migrator/README.zh-Hans.md) **制作升迁包**。
-2. 用组件列表 **规划（plan）** 出可编辑的 `.container` 清单。
+1. 准备已有应用镜像，或用 [Packager](../packager/README.zh-Hans.md) 打包应用。需要升迁时用 [Migrator](../migrator/README.zh-Hans.md) 制作升迁包。
+2. 编写 `.container` 清单，或用组件列表生成草稿。已有镜像直接写入清单。
 3. **审阅**共享的 `.settings` 默认值，并按本版发行需要编辑清单。
 4. **制作（make）** 容器包：解析并构建镜像、收集资产、写出校验和并发布归档。
 5. 用 `run` 在**本机预演**该归档。
@@ -249,7 +249,7 @@ settings=port=80:18080,443:none
 dotnet-containerize make .containerized/zongsoft@1.0-x64.container
 ```
 
-`make` 会解析并固定全部镜像、构建应用镜像、收集 bootstrap 包、升迁和配置、核对校验和，然后发布：
+`make` 会解析并固定已有镜像、为安装包构建应用镜像、收集 bootstrap 包、升迁和配置、核对校验和，然后发布：
 
 ```text
 .containerized/zongsoft@1.0-x64.container
@@ -391,7 +391,7 @@ template=.containerized/templates/prometheus.template
 
 `template` 为已选服务指定内置模板名称或自定义模板路径。自定义路径相对于最终 `source` 解析，包括 `./` 和 `../`，绝对路径保持原义；其中的 `${...}` 引用在选择模板时求值，`plan` 也会求值。未配置时使用服务名对应的模板；空值、已选模板缺失或无效均报错。模板配套配置文件仍相对于模板目录解析。
 
-这些默认值只用于按组件列表规划或制作。选定的模板会写入生成的 `.container`；手写清单和已保存清单的回放不合并 `.settings`。要改变已有选择，请编辑清单或重新生成计划。应用安装包不使用基础服务的模板默认值；托管 Web 入口必须保留内置 `nginx` 模板。
+这些默认值只用于按组件列表规划或制作。选定的模板会写入生成的 `.container`；手写清单和已保存清单的回放不合并 `.settings`。要改变已有选择，请编辑清单或重新生成计划。两种应用来源均不使用基础服务的模板默认值；托管 Web 入口必须保留内置 `nginx` 模板。
 
 `plan`、失败的制作和清单回放都不会改写 `.settings`。**只有按组件列表完整制作成功**，才补充缺失的服务 tag；已有的 tag、repository、template 和 settings 不会被改写。
 
@@ -429,18 +429,50 @@ settings=port=16379;storage=persistent;persistence=both
 
 | 组件字段 | 使用场景 |
 | --- | --- |
-| `package` | 应用安装包路径；有此字段的段落表示应用。 |
+| `package` | Packager 安装包路径，与 `image` 互斥。 |
+| `image` | [已有应用镜像](#使用已有应用镜像)，可直接填写镜像名称和标签。 |
 | `publish!<binding-id-or-alias>` | 应用直接发布策略：auto、none，或分号分隔的 transport://IP:port。草稿保留变量，缺少值时规划给出警告，make 前必须补齐。 |
-| `health` | 以 CMD 或 CMD-SHELL 开头的 JSON 命令数组；默认检查进程存活。 |
+| `health` | 以 `CMD` 或 `CMD-SHELL` 开头的 JSON 命令数组。省略时，`package` 检查进程存活，`image` 沿用镜像的 `HEALTHCHECK`。 |
 | `tag`、`repository`、`imaging` | 基础服务镜像选择，以及可选的局部交付方式覆盖。 |
 | `settings` | 基础服务参数，见[内置服务](#内置服务)。 |
 | `template` | 内置模板名称或自定义模板路径；省略时使用组件名。见[模板参考](docs/templates.zh-Hans.md)。 |
 | `environment!NAME` | 显式容器环境值。应用可覆盖包内服务环境；基础服务不得与参数映射的环境值冲突。 |
 | `dependences` | 应用的 `nginx[@tag]` 或 `runtime-*` 声明；运行时须与包内元数据一致。它不是通用服务依赖列表。 |
 | `probe-host!站点名` | 用于仅声明通配域名的 Web 站点的具体探测主机名。 |
-| `file!/容器绝对路径` | nginx 组件使用的额外资源文件；值为制作端文件路径。 |
+| `file!/容器绝对路径` | 镜像应用的只读配置文件或 nginx 的额外资源文件，值为制作端文件路径。 |
 | `digest`、`identity`、`timestamp`、`size` | 工具记录的镜像身份及可选展示信息，含义见[镜像身份与缓存](docs/implementation.zh-Hans.md#镜像身份与缓存)。 |
 
+
+### 使用已有应用镜像
+
+已有 Docker 或 Podman 镜像时，在 `example.container` 中直接声明 `image`。以下示例假定镜像包含可执行程序 `/app/worker`，并支持用 `health` 子命令检查就绪状态。
+
+```ini
+name=example
+version=1.0
+distribution=debian@13
+source=.
+output=.containerized
+
+[worker]
+image=team/worker:release
+environment!PROFILE=staging
+file!/app/settings.json=./conf/worker.json
+health=["CMD","/app/worker","health"]
+```
+
+```console
+dotnet-containerize plan example.container
+dotnet-containerize make .containerized/example@1.0-x64.container
+```
+
+`plan` 检查清单和本地配置文件，保留标签，不连接引擎。`make` 优先使用本地同名镜像，找不到时再从仓库获取。省略标签时使用 `latest`。容器沿用镜像的启动命令、参数、工作目录和运行用户。`environment!` 覆盖指定环境变量，`file!` 将相对于最终 `source` 的文件原样打包并只读挂载。文件内容可能包含敏感信息。
+
+如果镜像自带有效的 `HEALTHCHECK`，可以省略 `health`。显式声明的检查优先，两者都没有时制作失败。即使设置 `imaging=online`，应用镜像仍随包交付。
+
+**重做同一版**时，使用完成清单并指定新的输出目录。清单中的 `image` 已固定为仓库摘要或本地镜像 ID，回放不会跟随标签变化。也可以直接填写 `仓库@sha256:完整摘要` 或 `sha256:完整本地镜像ID`。本地 ID 只在制作端查找。**升级应用**时，在源清单中选择新镜像并递增容器包版本。如果沿用同一个标签，先在制作端构建或拉取新镜像。
+
+`image` 与 `package` 可用于同一清单的不同组件。两者都按应用执行维护、升级和恢复。`image` 不使用服务模板、`settings` 或 `dependences`，不读取安装包绑定，不根据镜像的 `EXPOSE` 发布宿主端口。需要受管 nginx 入口、`publish!` 或 `probe-host!` 时，请使用具备相应交接文件的 `package`。
 
 ### Web 交接与端口发布
 

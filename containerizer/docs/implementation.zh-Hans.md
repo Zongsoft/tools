@@ -12,7 +12,7 @@ Containerizer 管理单节点交付。Packager 负责应用安装包，Migrator 
 | --- | --- |
 | 制作输入 | `ManifestFactory` 整理命令上下文、变量、路径、版本冲突和输入选择；`ContainerManifest` 保存模型、读取 Profile、补全依赖并校验自身 |
 | 服务规划 | `ServicePlanner` 为 plan/make 准备服务，报告缺值，调用 Web 规划并检查依赖和端口 |
-| 应用与模板 | `ApplicationPlanner` 推导应用入口、环境、健康检查及构建时运行时；静态 `TemplateCatalog` 读取基础设施/入口模板 |
+| 应用与模板 | `ApplicationPlanner` 处理安装包入口或已有镜像、环境和健康检查。`TemplateCatalog` 读取基础设施和入口模板 |
 | 制作协调 | `ContainerBundleBuilder` 管理工作区、镜像阶段、bootstrap、升迁收集、校验与发布；`ServiceBuildContext` 保存创建时确定的只读组件关联 |
 | 引擎与镜像 | `ContainerEngine` 执行实际引擎操作；`ImageReference` 管理仓库/tag/digest 规则；`ServiceImagePreparer` 适配健康检查、Redis/Valkey 认证和数据账号 |
 | 应用镜像 | `ApplicationImageBuilder` 安装应用包并生成最终镜像；`RuntimeEnvironmentCache` 管理可复用的系统与运行时文件系统 |
@@ -97,7 +97,7 @@ source 的 CLI 值相对于调用目录；其他受管本地路径相对于最�
 
 支持 Packager 的 tar + 同名 Shell、deb 和 rpm；读取包身份、架构、安装目录、服务文件、`runtimeconfig` 与 Web 元数据。三格式均从 InstallPath 下读取普通 JSON .bindings 文件，限长 1 MiB 并通过共享模型校验，保存在 Descriptor.Bindings。目录候选按当前目录、`.packages` 顺序查找，各层优先发行版原生格式再 tar；只对目标架构和名称前缀匹配项进行选择，候选项多于一个时交互选择，绝不按文件日期选择版本。
 
-应用要求唯一且可解析的服务定义、`ExecStart` 和 `WorkingDirectory`。入口为前台参数数组；有歧义的 Shell 包装或复杂命令应在上游修正。应用配置随原包安装进镜像，不按文件扩展名拆成现场配置挂载。
+通过 `package` 声明的应用要求唯一且可解析的服务定义、`ExecStart` 和 `WorkingDirectory`。入口为前台参数数组；有歧义的 Shell 包装或复杂命令应在上游修正。应用配置随原包安装进镜像，不按文件扩展名拆成现场配置挂载。
 
 升迁输入只识别明确选择的 `<前缀>(migrate)@<version>_linux-<architecture>.tar.gz` 与配套 `.sh`。CLI 目录候选可多选；清单按正整数 migration# 序号读取，校验版本升序、唯一与架构。没有选择项就没有升迁，不从应用包或默认目录补取。制作不解析业务 SQL、不连接数据库；记录归档和入口的组合哈希并原样交付。独立 `hosting/containerize.cmd` 包装脚本只负责菜单、文件选择与命令调用，工具不依赖这些脚本，也不读取其默认目录约定。
 
@@ -151,9 +151,17 @@ Podman 构建使用已验证的本地镜像并禁止拉取；Docker 使用独立
 
 应用包在构建环境执行原安装流程，服务启动被构建适配控制；最终镜像只保留运行所需文件和前台入口，不把现场执行器作为应用启动器。
 
+### 直接交付应用镜像
+
+`package` 与 `image` 互斥。两种来源都生成 `Kind=application`，使用相同的维护、升迁、健康检查和恢复流程。只有安装包进入 `PackageReader`、绑定与 Web 规划、运行时解析和 `ApplicationImageBuilder`。已有镜像的 `ServicePlan.Package` 为空，Compose 省略 `entrypoint`、`command`、`working_dir` 和 `user`，保留镜像默认值。
+
+规划时 `ImageReference` 解析名称、标签、仓库摘要或完整本地 ID。制作时先按原引用检查本地引擎与目标 Linux 架构。名称在本地不存在时走已有仓库和镜像源解析流程。能够确认仓库及目标平台清单摘要时，完成清单写入 `image=仓库@摘要`。仅有本地镜像时写入 `image=镜像ID`。指定 ID 必须在本地匹配，指定的仓库摘要也不能降级为标签或本地 ID。两种路径都按确认的 ID 导出镜像，复用现有离线应用协议。
+
+`file!` 和 nginx 共用文件校验与收集逻辑，拒绝链接、缺失文件、非法容器路径及相互覆盖的目标。配置正文不求值，现场从已核验的发行目录只读挂载。显式 `health` 写入 Compose。省略时，制作端检查 Docker 的 `Config.Healthcheck` 或 Podman 的顶层 `Healthcheck`，让引擎执行镜像自带的检查。没有可用命令时拒绝制作。
+
 ### 应用绑定与健康检查
 
-应用入口和环境值保留包内配置，Containerizer 不注入或改写 --urls。默认健康命令为 ["CMD-SHELL","kill -0 1"]；应用组件可以用 health 提供以 CMD 或 CMD-SHELL 开头的 JSON 命令数组。只执行明确声明的检查；指标、OTLP 导出及 gRPC 反射均不自动视为业务健康检查。
+安装包应用的入口和环境值保留包内配置，Containerizer 不注入或改写 --urls。默认健康命令为 ["CMD-SHELL","kill -0 1"]；应用组件可以用 health 提供以 CMD 或 CMD-SHELL 开头的 JSON 命令数组。只执行明确声明的检查；指标、OTLP 导出及 gRPC 反射均不自动视为业务健康检查。
 
 ApplicationBindings 消费已校验的根 .bindings。每项 ServicePlan.Bindings 保存 owner、身份、别名、原始端点、直接发布模式和选定的代理连接。publish!<binding-id-or-alias> 接受 auto、none 或分号分隔的 transport://字面主机:端口。选择器必须唯一指向一个应用绑定；同时通过 ID 和别名重复覆盖会失败。auto 对已代理绑定只保留内部访问，其余绑定默认按原端口发布到 127.0.0.1。none 取消直接发布但保留代理路由。显式地址必须使用已声明的 TCP/UDP 传输并指向唯一容器端口；包含多个目标端口的绑定需要拆成明确声明。
 

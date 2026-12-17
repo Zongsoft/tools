@@ -112,8 +112,19 @@ public sealed class ContainerManifestTest : IDisposable
 		Assert.Throws<ContainerizationException>(() => ContainerManifest.Read(path));
 	}
 
+	[Fact]
+	public void ExplicitImageTakesPrecedenceOverBuiltInServiceName()
+	{
+		var path = this.Write("image.container", "name=example\nsource=.\ndistribution=debian\n[redis]\nimage=redis\n");
+		var manifest = ManifestFactory.Create(CreateContext(path), planning: true);
+		var source = Assert.Single(ServicePlanner.Prepare(manifest));
+		Assert.Equal("application", source.Plan.Kind);
+		Assert.Null(source.Plan.Template);
+		Assert.Equal("docker.io/library/redis", source.Plan.Image.Repository);
+		Assert.Empty(source.Plan.Mounts);
+	}
+
 	[Theory]
-	[InlineData("image", "redis")]
 	[InlineData("version", "8.4")]
 	[InlineData("name", "redis")]
 	[InlineData("image!service", "redis")]

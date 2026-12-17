@@ -110,6 +110,40 @@ internal sealed class ContainerEngine(string executable, IProcessRunner runner, 
 		throw new ContainerizationException(3, string.Format(Properties.Resources.Engine_2_Message, string.Join(" / ", candidates), guidance, string.Join(Environment.NewLine, failures)));
 	}
 
+	public async Task<ImagePlan> ResolveApplicationAsync(ImagePlan image, string architecture, CancellationToken cancellation)
+	{
+		var platform = architecture == "arm64" ? "linux/arm64" : "linux/amd64";
+		var local = await this.InspectOrDefaultAsync(image.SourceReference, platform, cancellation);
+
+		if(local.HasValue)
+		{
+			if(!MatchesPlatform(local.Value, platform))
+				throw new ContainerizationException(4, Properties.Resources.Engine_4_Message);
+
+			var id = FormatDigest(GetImageId(local.Value));
+			if(image.Id != null && image.Id != id)
+				throw new ContainerizationException(4, string.Format(Properties.Resources.Engine_LocalImage_Message, image.Id));
+
+			// Locally built images may have no registry manifest. The engine ID is sufficient for offline delivery.
+			var digest = image.Repository == null ? null : FormatDigest(GetLocalDigest(local.Value, image.Repository, architecture, ParseDigest(image.Digest)));
+
+			if(image.Digest == null || digest != null)
+			{
+				image.Id = id;
+				image.Digest = digest;
+				image.Platform = platform;
+				return image;
+			}
+		}
+
+		if(image.Id != null)
+			throw new ContainerizationException(4, string.Format(Properties.Resources.Engine_LocalImage_Message, image.Id));
+
+		var resolved = await this.ResolveAsync(image.Repository, image.Digest, image.SourceTag, architecture, cancellation);
+		resolved.SourceTag = image.SourceTag;
+		return resolved;
+	}
+
 	public async Task<ImagePlan> ResolveAsync(string reference, string digest, string sourceTag, string architecture, CancellationToken cancellation, bool refresh = false)
 	{
 		var repository = ImageReference.GetRepository(reference);

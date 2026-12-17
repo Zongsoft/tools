@@ -38,7 +38,7 @@ The maker runs on Windows or Linux and uses Docker or Podman. A bundle targets U
 - **One host, one archive:** applications, infrastructure services, ingress, migrations, bootstrap packages and images travel together as `name[-tag]@version-architecture.tar.gz`.
 - **Review before you build:** `plan` writes an editable `.container` manifest without connecting to an engine; `make` turns a reviewed manifest into a bundle.
 - **Thirty built-in services:** Redis, MySQL, MariaDB, PostgreSQL, MongoDB, Kafka, Nacos, RustFS, nginx and more, each configured with a one-line `settings` value; custom templates extend the set.
-- **Applications from Packager packages:** `.deb`, `.rpm`, or `.tar.gz` plus its launcher; the entrypoint, runtime and environment come from package metadata; bindings control publication, and health defaults to process liveness.
+- **Application sources** include Packager packages and existing container images. Both can ship together and share the same upgrade and recovery workflow.
 - **Automatic Web ingress:** an application that ships Packager's `.web/nginx` handoff assets gets a managed nginx ingress with rendered sites, ports and certificates; several applications can share it.
 - **Ordered migrations:** Migrator archives run in ascending version order during installation and preview, with per-version state and explicit retry instead of automatic re-execution.
 - **Offline or online acquisition:** images and system dependencies can be carried in the archive, or fetched on the target from digests recorded at build time.
@@ -64,8 +64,8 @@ The maker runs on Windows or Linux and uses Docker or Podman. A bundle targets U
 
 A bundle is produced in this order:
 
-1. **Package** the applications with [Packager](../packager/README.md) and prepare migrations with [Migrator](../migrator/README.md).
-2. **Plan** a component list into an editable `.container` manifest.
+1. Prepare existing images or package applications with [Packager](../packager/README.md). Prepare any migrations with [Migrator](../migrator/README.md).
+2. Write a `.container` manifest or generate a draft from a component list. Declare existing application images directly in the manifest.
 3. **Review** the shared `.settings` defaults and edit the manifest for this release.
 4. **Make** the bundle: images are resolved and built, assets are collected, checksums are written, and the archive is published.
 5. **Rehearse** the archive locally with `run`.
@@ -249,7 +249,7 @@ settings=port=80:18080,443:none
 dotnet-containerize make .containerized/zongsoft@1.0-x64.container
 ```
 
-`make` resolves and pins every image, builds the application images, collects bootstrap packages, migrations and configuration, verifies checksums and publishes:
+`make` resolves and pins existing images, builds images for application packages, collects bootstrap packages, migrations and configuration, verifies checksums and publishes:
 
 ```text
 .containerized/zongsoft@1.0-x64.container
@@ -391,7 +391,7 @@ A section never selects its service; only the component list or the manifest doe
 
 `template` selects a built-in template name or a custom template path for a selected service. A custom path resolves against the final `source`, including `./` and `../`; absolute paths keep their meaning. Its `${...}` references are evaluated when selecting the template, including during `plan`. An omitted template uses the service name; an empty value or a missing/invalid selected template is an error. Companion configuration files still resolve relative to the template directory.
 
-These defaults apply only to component-list commands. The selected template is recorded in the generated `.container`; handwritten manifests and saved-manifest replay never merge `.settings`. Edit the manifest or generate a new plan to change an existing selection. Application packages do not consume service template defaults; a managed Web ingress must retain the built-in `nginx` template.
+These defaults apply only to component-list commands. The selected template is recorded in the generated `.container`; handwritten manifests and saved-manifest replay never merge `.settings`. Edit the manifest or generate a new plan to change an existing selection. Both application sources bypass service template defaults. A managed Web ingress must retain the built-in `nginx` template.
 
 `plan`, failed builds and manifest replay never rewrite `.settings`. Only a **successful complete build from a component list** fills in missing service tags; existing tags, repositories, templates and settings are left alone.
 
@@ -429,18 +429,50 @@ Root fields are `name`, `tag`, `version`, `engine`, `distribution`, `architectur
 
 | Component field | Use |
 | --- | --- |
-| `package` | Application package path; its presence marks the section as an application. |
+| `package` | Packager package path. Mutually exclusive with `image`. |
+| `image` | [Existing application image](#using-an-existing-application-image). A name and tag are enough. |
 | `publish!<binding-id-or-alias>` | Application direct publication: auto, none, or semicolon-separated transport://IP:port values. Variables remain in drafts; missing values produce a planning warning and must be supplied before make. |
-| `health` | Application health command as a JSON array starting with CMD or CMD-SHELL; defaults to process liveness. |
+| `health` | JSON command array starting with `CMD` or `CMD-SHELL`. By default `package` checks process liveness and `image` uses the image’s `HEALTHCHECK`. |
 | `tag`, `repository`, `imaging` | Infrastructure image selection and an optional per-service bundle mode. |
 | `settings` | Infrastructure parameters, listed under [Built-in services](#built-in-services). |
 | `template` | Built-in template name or custom template path; defaults to the component name. See the [template reference](docs/templates.md). |
 | `environment!NAME` | Explicit container environment value. An application may override package service values; an infrastructure component must not contradict a parameter mapping. |
 | `dependences` | Application declarations of `nginx[@tag]` or `runtime-*`; runtimes must match the package metadata. This is not a general service dependency list. |
 | `probe-host!SITE` | Concrete probe hostname for a Web site that declares only wildcard names. |
-| `file!/absolute/container/path` | Extra resource consumed by the nginx component; the value is a maker-side file path. |
+| `file!/absolute/container/path` | Maker-side path to a read-only configuration file for an image application or an extra nginx resource. |
 | `digest`, `identity`, `timestamp`, `size` | Image identity recorded by the tool, plus optional display metadata, as described in [Image identities and caches](docs/implementation.md#image-identities-and-caches). |
 
+
+### Using an existing application image
+
+Declare a Docker or Podman image in `example.container`. This example assumes the image provides `/app/worker` with a `health` subcommand that checks readiness.
+
+```ini
+name=example
+version=1.0
+distribution=debian@13
+source=.
+output=.containerized
+
+[worker]
+image=team/worker:release
+environment!PROFILE=staging
+file!/app/settings.json=./conf/worker.json
+health=["CMD","/app/worker","health"]
+```
+
+```console
+dotnet-containerize plan example.container
+dotnet-containerize make .containerized/example@1.0-x64.container
+```
+
+`plan` checks the manifest and local configuration files, retains tags and leaves the engine untouched. `make` looks for a local image first and resolves a missing name through the registry. Omitting the tag selects `latest`. The container keeps the image’s entrypoint, arguments, working directory and user. `environment!` overrides individual variables. `file!` copies the file unchanged from the final `source` directory and mounts it read-only. Protect bundles containing sensitive files.
+
+Omit `health` if the image already provides a valid `HEALTHCHECK`. An explicit check takes precedence. The build fails if neither exists. Application images always travel in the bundle, even with `imaging=online`.
+
+**Repeat a build** with the completed manifest and a separate output directory. Its `image` value pins a repository digest or a local image ID, so moving a tag cannot change the selection. You can also supply `repository@sha256:FULL_DIGEST` or `sha256:FULL_LOCAL_ID` directly. The latter must exist on the maker. **Upgrade** by selecting the new image in the source manifest and incrementing the bundle version. When reusing a tag, build or pull its new image locally first.
+
+Different components in one manifest can use `image` and `package`. Both follow the application maintenance, upgrade and recovery workflow. Image applications skip service templates, `settings`, `dependences` and package bindings. The tool never publishes host ports from `EXPOSE`. Managed nginx ingress, `publish!` and `probe-host!` require a `package` with the corresponding handoff assets.
 
 ### Web handoff and publication
 

@@ -12,7 +12,7 @@ Containerizer builds and manages container bundles for a single host. Packager o
 | --- | --- |
 | Maker input | `ManifestFactory` handles command context, variables, paths, version conflicts and input selection; `ContainerManifest` owns data, Profile reading, dependency completion and its own validation |
 | Service planning | `ServicePlanner` prepares services for plan/make, diagnoses missing settings, invokes Web planning and validates dependencies and ports |
-| Applications and templates | `ApplicationPlanner` derives entrypoints, environment, health and build-time runtime requirements; static `TemplateCatalog` reads infrastructure/ingress templates |
+| Applications and templates | `ApplicationPlanner` handles package entrypoints or existing images, environment and health. `TemplateCatalog` reads infrastructure and ingress templates |
 | Build coordination | `ContainerBundleBuilder` owns the workspace, image stages, bootstrap, migration collection, verification and publication; `ServiceBuildContext` keeps its component association read-only from creation |
 | Engine and images | `ContainerEngine` performs engine operations; `ImageReference` owns repository/tag/digest rules; `ServiceImagePreparer` adapts health checks, Redis/Valkey authentication and data accounts |
 | Application images | `ApplicationImageBuilder` installs application packages and creates final images; `RuntimeEnvironmentCache` owns reusable OS/runtime filesystems |
@@ -97,7 +97,7 @@ Release names use name[-tag]@version-architecture. Core numeric versions have 2�
 
 Supported Packager inputs are tar with a matching Shell launcher, deb and rpm. Readers extract identity, architecture, installation directory, service files, `runtimeconfig` and Web metadata. All formats read a regular JSON .bindings file beneath InstallPath, limit it to 1 MiB and validate it with the shared model before saving Descriptor.Bindings. Directory selection checks the directory and then .packages, preferring the distribution's native format before tar in each location, with architecture and name-prefix filtering; multiple remaining candidates prompt for a selection, and file dates never choose a version.
 
-Applications require one unambiguous service definition, `ExecStart` and WorkingDirectory. Entrypoints are foreground argument arrays; ambiguous Shell wrappers or complex commands must be corrected upstream. Application configuration is installed into the image with the original package rather than extracted by extension into target configuration mounts.
+Applications declared with `package` require one unambiguous service definition, `ExecStart` and WorkingDirectory. Entrypoints are foreground argument arrays; ambiguous Shell wrappers or complex commands must be corrected upstream. Application configuration is installed into the image with the original package rather than extracted by extension into target configuration mounts.
 
 Migration inputs are explicitly selected `<prefix>(migrate)@<version>_linux-<architecture>.tar.gz` files with matching .sh launchers. CLI directory selection allows multiple candidates. Manifests read positive numeric migration# indices and validate ascending, unique versions and matching architecture. No selection means no migrations; nothing is inferred from application packages or default directories. Building does not parse business SQL or contact databases; it records the combined archive/launcher hash and ships the files unchanged. Independent `hosting/containerize.cmd` wrappers provide menus, file selection and command invocation; the tool does not depend on those scripts or their default-directory conventions.
 
@@ -151,9 +151,17 @@ Before a Docker or Podman build, `ContainerEngine.BuildAsync` copies the maker p
 
 Application packages execute their original installation flow inside the build environment, with service startup controlled by the build adapter. The final image retains runtime files and a foreground entrypoint rather than using the target executor as its application launcher.
 
+### Delivering existing application images
+
+`package` and `image` are mutually exclusive. Both produce `Kind=application` and share the maintenance, migration, health and recovery workflow. Only packages go through `PackageReader`, binding and Web planning, runtime selection and `ApplicationImageBuilder`. For existing images, `ServicePlan.Package` stays null and Compose omits `entrypoint`, `command`, `working_dir` and `user` to retain the image defaults.
+
+During planning, `ImageReference` parses names, tags, repository digests or full local IDs. The maker first checks the original reference and target Linux architecture against the local engine. Missing names go through the existing registry and mirror resolver. A verified repository and target manifest allow the maker to record `image=repository@digest` in the completed manifest. A local build without that association uses `image=imageID`. An explicit ID must match locally. A pinned repository digest cannot fall back to a tag or a local ID. Both paths export by verified ID and use the existing offline application protocol.
+
+`file!` shares file validation and collection with nginx. Links, missing files, invalid container paths and overlapping targets fail. Contents travel unchanged and mount read-only from the verified release directory. An explicit `health` goes into Compose. Otherwise the maker checks Docker’s `Config.Healthcheck` or Podman’s top-level `Healthcheck` and leaves execution to the image defaults. A missing or disabled check fails the build.
+
 ### Application bindings and health
 
-Application entrypoints and environment values retain their package configuration. Containerizer does not inject or rewrite --urls. The default health command is ["CMD-SHELL","kill -0 1"]; an application component may supply a JSON command array through health, beginning with CMD or CMD-SHELL. This checks the declared contract only: metrics, OTLP export and gRPC reflection are not implicit business health checks.
+Packaged applications retain their entrypoints and environment values. Containerizer does not inject or rewrite --urls. The default health command is ["CMD-SHELL","kill -0 1"]; an application component may supply a JSON command array through health, beginning with CMD or CMD-SHELL. This checks the declared contract only: metrics, OTLP export and gRPC reflection are not implicit business health checks.
 
 ApplicationBindings consumes the validated root .bindings. Each ServicePlan.Bindings entry records owner, identity, aliases, original endpoints, direct-publication mode and selected proxy connections. publish!<binding-id-or-alias> accepts auto, none or a semicolon-separated list of transport://literal-host:port values. The selector must identify one application binding; duplicate overrides through an ID and an alias fail. auto keeps proxied bindings internal and publishes other bindings on 127.0.0.1 with the original port. none cancels direct publication while retaining proxy routes. Explicit addresses must use a declared TCP/UDP transport and one unambiguous container port. Bindings with multiple target ports require separate declarations.
 

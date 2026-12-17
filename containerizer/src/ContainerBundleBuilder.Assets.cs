@@ -80,7 +80,7 @@ partial class ContainerBundleBuilder
 				node.Version,
 				node.Distribution,
 				node.Architecture,
-				string.Join(culture.Name == "zh-Hans" ? "、" : ", ", node.Services.Select(service => $"{service.Id}@{(service.Package?.Version ?? service.Image.SourceTag)}")),
+				string.Join(culture.Name == "zh-Hans" ? "、" : ", ", node.Services.Select(service => (service.Package?.Version ?? service.Image.SourceTag) is { } version ? $"{service.Id}@{version}" : service.Id)),
 				string.Join(culture.Name == "zh-Hans" ? "、" : ", ", node.Migrations.Select(migration => migration.Version)),
 				release);
 		}

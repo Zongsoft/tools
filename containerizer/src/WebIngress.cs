@@ -30,7 +30,7 @@ internal static partial class WebIngress
 {
 	internal static void Plan(ContainerManifest manifest, IReadOnlyList<ServiceBuildContext> sources)
 	{
-		foreach(var source in sources.Where(source => source.Component.IsApplication))
+		foreach(var source in sources.Where(source => source.Component.IsPackage))
 		{
 			var component = source.Component;
 
@@ -199,7 +199,7 @@ internal static partial class WebIngress
 
 		void ValidateProbeOverrides()
 		{
-			foreach(var component in sources.Select(source => source.Component).Where(component => component.IsApplication))
+			foreach(var component in sources.Select(source => source.Component).Where(component => component.IsPackage))
 			{
 				foreach(var key in component.Values.Keys.Where(key => key.StartsWith("probe-host!", StringComparison.OrdinalIgnoreCase)))
 				{

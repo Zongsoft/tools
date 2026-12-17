@@ -34,7 +34,9 @@ internal static class ApplicationHealth
 		var text = source.Component["health"];
 		if(text == null)
 		{
-			source.Plan.Health.Test = ["CMD-SHELL", "kill -0 1"];
+			if(!source.Component.IsImage)
+				source.Plan.Health.Test = ["CMD-SHELL", "kill -0 1"];
+
 			return;
 		}
 

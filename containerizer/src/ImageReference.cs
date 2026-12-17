@@ -47,6 +47,36 @@ internal static partial class ImageReference
 		return value;
 	}
 
+	public static ImagePlan ParseApplication(string image)
+	{
+		if(image?.StartsWith("sha256:", StringComparison.Ordinal) == true)
+		{
+			if(!TryParseDigest(image, out _))
+				throw new ContainerizationException(2, Properties.Resources.Engine_8_Message);
+
+			return new() { Id = image, SourceReference = image };
+		}
+
+		var repository = GetRepository(image);
+		ValidateRepository(repository);
+
+		var parts = image.Split('@', 2);
+		var colon = parts[0].LastIndexOf(':');
+		var tagged = colon > parts[0].LastIndexOf('/');
+
+		if(parts.Length > 1)
+		{
+			if(tagged || !TryParseDigest(parts[1], out _))
+				throw new ContainerizationException(2, Properties.Resources.Engine_8_Message);
+
+			return new() { Repository = repository, Digest = parts[1], SourceReference = image };
+		}
+
+		var tag = tagged ? image[(colon + 1)..] : "latest";
+		ValidateTag(tag);
+		return new() { Repository = repository, SourceTag = tag, SourceReference = tagged ? image : $"{image}:{tag}" };
+	}
+
 	public static void ValidateTag(string value)
 	{
 		if(value == null || !GetTagRegex().IsMatch(value))

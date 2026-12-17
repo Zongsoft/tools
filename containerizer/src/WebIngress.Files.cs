@@ -32,19 +32,7 @@ partial class WebIngress
 {
 	private static void ValidateFiles(ContainerManifest manifest, ServiceBuildContext ingress, IEnumerable<ServiceBuildContext> applications)
 	{
-		var component = ingress.Component;
-
-		foreach(var pair in component.Values.Where(pair => pair.Key.StartsWith("file!", StringComparison.OrdinalIgnoreCase)))
-		{
-			var target = NormalizeTarget(pair.Key[5..], component.Name);
-			var input = manifest.ResolvePath(pair.Value);
-			Files.EnsureNoLinks(input);
-
-			if(!File.Exists(input))
-				throw WebPackage.CreateException(component.Name, pair.Key);
-
-			AddFile(ingress, target, input);
-		}
+		ingress.ApplyFiles(manifest);
 
 		foreach(var application in applications.Where(application => application.Package.Web.Hoster == ingress.Plan.Id))
 		{
@@ -52,7 +40,7 @@ partial class WebIngress
 			{
 				var owned = FindOwnedFile(application, path);
 
-				if(owned == null && !ingress.Configuration.ContainsKey(NormalizeTarget(path, application.Plan.Id)))
+				if(owned == null && !ingress.Configuration.ContainsKey(ServiceBuildContext.NormalizeTarget(path, application.Plan.Id)))
 					throw WebPackage.CreateException(application.Plan.Id, path);
 
 				return owned == null ? path : GetResourceTarget(application, owned);
@@ -81,7 +69,7 @@ partial class WebIngress
 					{
 						local = Path.Combine(directory, Files.HashText(application.Plan.Id + "/" + owned));
 						extraction.Add(owned, local);
-						AddFile(ingress, GetResourceTarget(application, owned), local);
+						ingress.AddFile(GetResourceTarget(application, owned), local);
 					}
 
 					return GetResourceTarget(application, owned);
@@ -99,21 +87,21 @@ partial class WebIngress
 				var target = $"/etc/nginx/containerizer/{application.Plan.Id}.conf";
 				var file = Path.Combine(directory, "sites", application.Plan.Id + ".conf");
 				Files.Write(file, text);
-				AddFile(ingress, target, file, $"sites/{application.Plan.Id}.conf");
+				ingress.AddFile(target, file, $"sites/{application.Plan.Id}.conf");
 				main.Append("\tinclude ").Append(target).Append(";\n");
 			}
 
 			main.Append("}\n");
 			var configuration = Path.Combine(directory, "nginx.conf");
 			Files.Write(configuration, main.ToString());
-			AddFile(ingress, "/etc/nginx/nginx.conf", configuration, "nginx.conf");
+			ingress.AddFile("/etc/nginx/nginx.conf", configuration, "nginx.conf");
 		}
 	}
 
 	private static string FindOwnedFile(ServiceBuildContext application, string path)
 	{
 		var target = path.StartsWith("./", StringComparison.Ordinal) ? application.Package.Web.Root + "/" + path[2..] : path;
-		NormalizeTarget(target, application.Plan.Id);
+		ServiceBuildContext.NormalizeTarget(target, application.Plan.Id);
 
 		if(application.Package.Entries.TryGetValue(target, out var regular))
 		{
@@ -162,22 +150,6 @@ partial class WebIngress
 			throw WebPackage.CreateException(application.Plan.Id, "template");
 
 		return result.Replace("_ssl_trusted_certificate /etc/pki/tls/certs/ca-bundle.crt;", "_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;", StringComparison.Ordinal);
-	}
-
-	private static string NormalizeTarget(string path, string source)
-	{
-		if(!Files.IsLinuxPath(path) || path.Contains("//", StringComparison.Ordinal) || path.EndsWith('/') || path.Any(character => char.IsControl(character) || character is '$' or '"' or '*' or '?' or '[' or ']'))
-			throw WebPackage.CreateException(source, path);
-
-		return path;
-	}
-
-	private static void AddFile(ServiceBuildContext source, string target, string file, string relativePath = null)
-	{
-		if(source.Configuration.Keys.Concat(source.Plan.Mounts.Select(mount => mount.Target)).Any(existing => existing == target || existing.StartsWith(target + "/", StringComparison.Ordinal) || target.StartsWith(existing + "/", StringComparison.Ordinal)))
-			throw WebPackage.CreateException(source.Plan.Id, target);
-
-		source.Configuration.Add(target, (file, relativePath));
 	}
 
 	[GeneratedRegex(@"\{\{zongsoft:(?:binding:([^:}]+):([^}]+)|file:([^}]+))\}\}")]

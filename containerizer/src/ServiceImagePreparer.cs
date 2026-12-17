@@ -36,10 +36,12 @@ internal sealed class ServiceImagePreparer(ContainerEngine engine, Action<Comman
 	public async Task PrepareAsync(ServiceBuildContext context, string workspace, CancellationToken cancellation)
 	{
 		using var json = JsonDocument.Parse(await engine.InspectAsync(context.Plan.Image.Id, cancellation));
-		var config = json.RootElement[0].GetProperty("Config");
+		var image = json.RootElement[0];
+		var config = image.GetProperty("Config");
 
-		if(context.Plan.Health.Test == null && !HasHealthCheck(config))
-			throw new ContainerizationException(2, Properties.Resources.Engine_9_Message);
+		// Docker reports Healthcheck under Config, Podman reports it on the image itself.
+		if(context.Plan.Health.Test == null && !HasHealthCheck(config) && !HasHealthCheck(image))
+			throw new ContainerizationException(2, string.Format(Properties.Resources.Engine_9_Message, context.Plan.Id));
 
 		if(context.Plan.Health.Test?.Contains("redis-cli", StringComparer.Ordinal) == true || context.Plan.Health.Test?.Contains("valkey-cli", StringComparer.Ordinal) == true)
 		{
@@ -99,7 +101,9 @@ internal sealed class ServiceImagePreparer(ContainerEngine engine, Action<Comman
 		configuration.TryGetProperty("Healthcheck", out var health) &&
 		health.ValueKind == JsonValueKind.Object &&
 		health.TryGetProperty("Test", out var test) &&
-		test.GetArrayLength() > 0 && test[0].GetString() != "NONE";
+		test.ValueKind == JsonValueKind.Array && test.GetArrayLength() >= 2 &&
+		test[0].ValueKind == JsonValueKind.String && test[0].GetString() is "CMD" or "CMD-SHELL" &&
+		test[1].ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(test[1].GetString());
 
 	private static string GetString(JsonElement value, string key) => value.TryGetProperty(key, out var property) && property.ValueKind == JsonValueKind.String ? property.GetString() : null;
 }

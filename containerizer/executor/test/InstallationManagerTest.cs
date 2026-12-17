@@ -565,6 +565,41 @@ public sealed class InstallationManagerTest : IDisposable
 	}
 
 	[Fact]
+	public async Task FailedImageUpgradeRecoversTheSameApplicationAndConfigurationAsync()
+	{
+		await this.RunAsync("install", this.CreateBundle("1.0", false, imageSetting: "original"));
+		var previous = _store.Load("example").Current;
+		_host.Calls.Clear();
+		_host.ApplicationUnhealthy = true;
+		var input = this.CreateBundle("2.0", false, imageSetting: "updated");
+		var failure = await Assert.ThrowsAsync<ContainerizationException>(() => this.RunAsync("upgrade", input, "--name", "example"));
+		Assert.Equal(6, failure.Code);
+
+		var failed = _store.Load("example");
+		Assert.Equal(previous, failed.Current);
+		Assert.True(failed.IsInMaintenance);
+		Assert.True(failed.Pending.Failed);
+		Assert.DoesNotContain("start:redis", _host.Calls);
+		Directory.Delete(input, true);
+
+		_host.ApplicationUnhealthy = false;
+		await this.RunAsync("recover", "--name", "example");
+		var recovered = _store.Load("example");
+		Assert.Equal(failed.Pending.Id, recovered.Pending.Id);
+		Assert.Equal("ReadyToStart", recovered.Status);
+		await this.RunAsync("start", "--name", "example");
+		var installed = _store.Load("example");
+		Assert.Equal(failed.Pending.Id, installed.Current);
+		Assert.Null(installed.Pending);
+		Assert.False(installed.IsInMaintenance);
+		using var bundle = ContainerBundle.Open(failed.Pending.Assets);
+		var app = Assert.Single(bundle.Plan.Services, service => service.Kind == "application");
+		Assert.Equal("sha256:" + Files.HashText("updated"), app.Image.Id);
+		Assert.Null(app.Package);
+		Assert.Equal("updated", File.ReadAllText(Path.Combine(bundle.Directory, Assert.Single(app.Mounts).Source)));
+	}
+
+	[Fact]
 	public async Task SameCompletedBundleDoesNotStopOrRecreateServicesAsync()
 	{
 		var input = this.CreateBundle("1.0", true);
@@ -851,7 +886,7 @@ public sealed class InstallationManagerTest : IDisposable
 		public Task<ProcessResult> RunAsync(string executable, IReadOnlyList<string> arguments, string directory, CancellationToken cancellation, int timeoutSeconds = 900) => throw new NotSupportedException();
 	}
 
-	private string CreateBundle(string version, bool migration, bool changedInfrastructure = false, string configuration = null, string[] bootstrapRequirements = null)
+	private string CreateBundle(string version, bool migration, bool changedInfrastructure = false, string configuration = null, string[] bootstrapRequirements = null, string imageSetting = null)
 	{
 		var directory = Path.Combine(_root, "bundle-" + Guid.NewGuid().ToString("N"));
 		Directory.CreateDirectory(directory);
@@ -872,6 +907,17 @@ public sealed class InstallationManagerTest : IDisposable
 
 		foreach(var id in new[] { "redis", "web" })
 			plan.Services.Add(new() { Id = id, Kind = id == "redis" ? "infrastructure" : "application", ConfigurationHash = id == "redis" && changedInfrastructure ? "changed" : "same", Image = new() { Id = "sha256:" + new string('a', 64), Digest = "sha256:" + new string('b', 64), Reference = "containerizer/" + plan.Project + "/" + id + ":locked", Platform = "linux/amd64", Archive = "images/" + id + ".tar" } });
+
+		if(imageSetting != null)
+		{
+			var app = plan.Services[1];
+			app.Image.Id = "sha256:" + Files.HashText(imageSetting);
+			app.Image.Digest = null;
+			app.Image.SourceReference = "team/web:release";
+			app.ConfigurationHash = Files.HashText(imageSetting);
+			app.Mounts.Add(new() { Source = "config/web/settings.txt", Target = "/app/settings.txt", ReadOnly = true });
+			Files.Write(Path.Combine(directory, "config/web/settings.txt"), imageSetting);
+		}
 
 		if(configuration != null)
 			plan.Services.Add(new() { Id = "nginx", Kind = "ingress", Image = new() { Id = plan.Services[1].Image.Id, Reference = "containerizer/" + plan.Project + "/nginx:locked", Platform = "linux/amd64", Archive = "images/web.tar" }, Mounts = [new() { Source = "config/nginx/site.conf", Target = "/etc/nginx/conf.d/site.conf", ReadOnly = true }] });
@@ -1016,6 +1062,7 @@ public sealed class InstallationManagerTest : IDisposable
 		public bool ImagePreparationFails { get; set; }
 		public bool TargetVerificationFails { get; set; }
 		public bool StopFails { get; set; }
+		public bool ApplicationUnhealthy { get; set; }
 		public bool FinalPurgeFails { get; set; }
 		public Action<Installation> Stopping { get; set; }
 		public Action<Installation> PreparingDirectories { get; set; }
@@ -1030,7 +1077,8 @@ public sealed class InstallationManagerTest : IDisposable
 			return Task.CompletedTask;
 		}
 		public Task StartServiceAsync(ContainerBundle bundle, ServicePlan service, CancellationToken cancellation) { this.Calls.Add("start:" + service.Id); return Task.CompletedTask; }
-		public Task WaitForHealthAsync(ContainerBundle bundle, ServicePlan service, CancellationToken cancellation) => Task.CompletedTask;
+		public Task WaitForHealthAsync(ContainerBundle bundle, ServicePlan service, CancellationToken cancellation) =>
+			this.ApplicationUnhealthy && service.Kind == "application" ? throw new ContainerizationException(6, "Application unhealthy") : Task.CompletedTask;
 		public Task StopApplicationsAsync(Installation installation, CancellationToken cancellation)
 		{
 			this.Stopping?.Invoke(installation);

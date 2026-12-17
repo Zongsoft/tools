@@ -156,6 +156,95 @@ public sealed class ContainerBundleBuilderTest : IDisposable
 		Assert.Null(completed.Components[1]["digest"]);
 	}
 
+	[Theory]
+	[InlineData("docker", true)]
+	[InlineData("podman", false)]
+	public async Task ExistingApplicationImagesKeepTheirStartupAndReplayWithoutTheTagAsync(string engine, bool registry)
+	{
+		this.CreateManifest("online");
+		var input = Path.Combine(_root, "input.container");
+		File.WriteAllText(Path.Combine(_root, "settings.txt"), "literal ${value}");
+		File.WriteAllText(input, $"name=example\nversion=1.0\nsource=.\noutput=delivery\ndistribution=debian\nengine={engine}\nimaging=online\nbootstrap=online\n[worker]\nimage=team/worker:dev\nenvironment!PROFILE=sample\nfile!/app/settings.txt=./settings.txt\n");
+		var manifest = ManifestFactory.Create(CreateContext(input));
+		var runner = new BuildRunner { RegistryImage = registry, ImageHealth = ["CMD", "/app/probe"] };
+		var archive = await this.CreateBuilder(runner).BuildAsync(manifest, TestContext.Current.CancellationToken);
+		var locked = registry ? "docker.io/team/worker@" + _digest : BuildRunner.WorkerId;
+		var completed = Assert.Single(ContainerManifest.Read(manifest.ManifestPath).Components);
+		Assert.Equal(locked, completed["image"]);
+		Assert.Null(completed["digest"]);
+		Assert.Null(completed["identity"]);
+		Assert.Null(completed["package"]);
+
+		var directory = Path.Combine(_root, "unpacked");
+		Files.Extract(archive, directory);
+		using var bundle = ContainerBundle.Open(directory);
+		var service = Assert.Single(bundle.Plan.Services);
+		Assert.Equal("application", service.Kind);
+		Assert.Null(service.Package);
+		Assert.Equal("offline", service.Image.Mode);
+		Assert.Equal(BuildRunner.WorkerId, service.Image.Id);
+		Assert.Equal(registry ? _digest : null, service.Image.Digest);
+		Assert.Equal("team/worker:dev", service.Image.SourceReference);
+		Assert.Equal("images/worker.tar", service.Image.Archive);
+		var mount = Assert.Single(service.Mounts);
+		Assert.True(mount.ReadOnly);
+		Assert.Equal("/app/settings.txt", mount.Target);
+		Assert.Equal("literal ${value}", File.ReadAllText(Path.Combine(directory, mount.Source)));
+		using var compose = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "compose.yaml")));
+		var worker = compose.RootElement.GetProperty("services").GetProperty("worker");
+		Assert.Equal("sample", worker.GetProperty("environment").GetProperty("PROFILE").GetString());
+
+		foreach(var key in new[] { "entrypoint", "command", "working_dir", "user", "healthcheck", "ports" })
+			Assert.False(worker.TryGetProperty(key, out _));
+
+		Assert.DoesNotContain(runner.Calls, args => args[0] is "build" or "pull" or "tag" || args.Contains("rm"));
+		Assert.Equal(BuildRunner.WorkerId, Assert.Single(runner.Calls, args => args.Contains("save"))[^1]);
+
+		runner.Calls.Clear();
+		var replay = ManifestFactory.Create(CreateContext(manifest.ManifestPath, "--version:1.1", "--output:replay"));
+		await this.CreateBuilder(runner).BuildAsync(replay, TestContext.Current.CancellationToken);
+		Assert.Contains(runner.Calls, args => args[^1] == locked);
+		Assert.DoesNotContain(runner.Calls, args => args[^1].EndsWith(":dev", StringComparison.Ordinal));
+	}
+
+	[Fact]
+	public async Task ExistingImageCanOverrideHealthAlongsideAPackageAndInfrastructureAsync()
+	{
+		var manifest = this.CreateApplication("podman");
+		manifest.Components.Insert(1, new() { Name = "worker", ["image"] = "team/worker:dev", ["health"] = "[\"CMD\",\"/app/check\"]" });
+		var runner = new BuildRunner { ImageHealth = ["NONE"] };
+		var archive = await this.CreateBuilder(runner).BuildAsync(manifest, TestContext.Current.CancellationToken);
+		var directory = Path.Combine(_root, "mixed-images");
+		Files.Extract(archive, directory);
+		using var bundle = ContainerBundle.Open(directory);
+		Assert.Equal(["application", "application", "infrastructure"], bundle.Plan.Services.Select(service => service.Kind));
+		Assert.NotNull(bundle.Plan.Services[0].Package);
+		Assert.Null(bundle.Plan.Services[1].Package);
+		Assert.Equal(BuildRunner.WorkerId, bundle.Plan.Services[1].Image.Id);
+		Assert.Equal("images/worker.tar", bundle.Plan.Services[1].Image.Archive);
+		using var compose = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "compose.yaml")));
+		var worker = compose.RootElement.GetProperty("services").GetProperty("worker");
+		Assert.Equal("/app/check", worker.GetProperty("healthcheck").GetProperty("test")[1].GetString());
+		Assert.False(worker.TryGetProperty("entrypoint", out _));
+	}
+
+	[Theory]
+	[InlineData("missing-id", 4)]
+	[InlineData("wrong-id", 4)]
+	[InlineData("wrong-platform", 4)]
+	[InlineData("missing-health", 2)]
+	public async Task InvalidLocalImageNeverFallsBackToPullOrPublishesAsync(string scenario, int code)
+	{
+		var manifest = this.CreateManifest("offline");
+		manifest.Components.Clear();
+		manifest.Components.Add(new() { Name = "worker", ["image"] = BuildRunner.WorkerId });
+		var runner = new BuildRunner { ImageFailure = scenario };
+		var failure = await Assert.ThrowsAsync<ContainerizationException>(() => this.CreateBuilder(runner).BuildAsync(manifest, TestContext.Current.CancellationToken));
+		Assert.Equal(code, failure.Code);
+		Assert.DoesNotContain(runner.Calls, args => args[0] is "pull" or "tag" or "manifest" || args.Contains("rm"));
+		Assert.False(File.Exists(manifest.ManifestPath));
+	}
+
 	[Fact]
 	public async Task UnknownMetadataIsOmittedInsteadOfReusingStaleDisplayValuesAsync()
 	{
@@ -509,10 +598,14 @@ public sealed class ContainerBundleBuilderTest : IDisposable
 	{
 		public Task<int> StreamAsync(string executable, IReadOnlyList<string> arguments, string directory, CancellationToken cancellation) => throw new InvalidOperationException("Unexpected streaming process call.");
 		public static readonly string ApplicationId = "sha256:" + new string('c', 64);
+		public static readonly string WorkerId = "sha256:" + new string('d', 64);
 		public string Workspace { get; private set; }
 		public bool FailExport { get; set; }
 		public bool CancelExport { get; set; }
 		public bool OmitMetadata { get; set; }
+		public bool RegistryImage { get; init; }
+		public string[] ImageHealth { get; init; }
+		public string ImageFailure { get; init; }
 		public bool FailCreate { get; set; }
 		public bool FailCleanup { get; set; }
 		public bool CleanupWasCancelled { get; private set; }
@@ -586,6 +679,26 @@ public sealed class ContainerBundleBuilderTest : IDisposable
 
 				if(arguments[1] == "inspect")
 				{
+					if(arguments[^1] == "team/worker:dev" || arguments[^1] == "docker.io/team/worker@" + _digest || arguments[^1] == WorkerId)
+					{
+						if(this.ImageFailure == "missing-id")
+							return Task.FromResult(new ProcessResult(1, "", "missing"));
+
+						var health = this.ImageHealth == null ? null : new { Test = this.ImageHealth };
+						var image = new
+						{
+							Id = this.ImageFailure == "wrong-id" ? _digest : WorkerId,
+							Os = "linux",
+							Architecture = this.ImageFailure == "wrong-platform" ? "arm64" : "amd64",
+							Digest = this.RegistryImage ? _digest : null,
+							RepoDigests = this.RegistryImage ? new[] { "docker.io/team/worker@" + _digest } : [],
+							Config = new { User = "12001", Healthcheck = executable == "docker" ? health : null },
+							Healthcheck = executable == "podman" ? health : null,
+						};
+
+						return Task.FromResult(new ProcessResult(0, JsonSerializer.Serialize(new[] { image }), ""));
+					}
+
 					var application = this.FinalImages.Contains(arguments[^1]) || arguments[^1] == ApplicationId;
 					var repository = arguments[^1].StartsWith("docker.io/library/debian", StringComparison.Ordinal) ? "docker.io/library/debian" : arguments[^1].StartsWith("docker.io/library/nginx", StringComparison.Ordinal) ? "docker.io/library/nginx" : "docker.io/library/redis";
 					return Task.FromResult(new ProcessResult(0, JsonSerializer.Serialize(new[] { new { Id = application ? ApplicationId : "sha256:" + new string('b', 64), Os = "linux", Architecture = "amd64", Digest = _digest, RepoDigests = new[] { repository + "@" + _digest }, Config = new { User = "root" }, Created = this.OmitMetadata ? null : "2026-09-15T13:30:05.4441212+08:00", Size = this.OmitMetadata ? (long?)null : 123456 } }), ""));

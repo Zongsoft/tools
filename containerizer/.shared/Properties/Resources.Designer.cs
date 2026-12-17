@@ -892,7 +892,7 @@ namespace Zongsoft.Tools.Containerizer.Properties {
         }
 
         /// <summary>
-        ///   查找类似 A service needs an executable readiness check in its template or locked image. 的本地化字符串。
+        ///   查找类似 {0}: define health in the manifest or template, or use an image with a working HEALTHCHECK. 的本地化字符串。
         /// </summary>
         internal static string Engine_9_Message {
             get {
@@ -915,6 +915,15 @@ namespace Zongsoft.Tools.Containerizer.Properties {
         internal static string Engine_Docker_Guidance {
             get {
                 return ResourceManager.GetString("Engine.Docker.Guidance", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Cannot find the specified image locally: {0} 的本地化字符串。
+        /// </summary>
+        internal static string Engine_LocalImage_Message {
+            get {
+                return ResourceManager.GetString("Engine.LocalImage.Message", resourceCulture);
             }
         }
 
