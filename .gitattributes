@@ -2,3 +2,4 @@
 *.cmd text eol=crlf
 *.cs text eol=crlf
 .editorconfig text eol=crlf
+migrator/executor/build/licenses/* -text

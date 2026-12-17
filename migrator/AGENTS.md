@@ -15,13 +15,13 @@
 - 支持六种数据库和 Amazon S3；MigrationProvider 管参数规则，MigrationPlan 管结构；TDengine 用 WebSocket。执行器每次 apply 执行全部 SQL，脚本负责幂等；无成功文件历史、自动回滚或并发调度。
 - 产物名为 `<name>[-<edition>](migrate)@<version>_<RID>.tar.gz` 与同名 .sh/.cmd；name 原样使用，计划名称及默认状态目录保留既有升迁后缀规范化规则；不生成描述文件；版本文件只读，不创建或保存。两文件先暂存后发布，覆盖失败恢复原文件。
 - 版本来源由私有 VersionSource 解析，数字 --version 优先；省略/空白和显式目录只查直属 .edition/ApplicationManifest，缺失才读 .version/ApplicationIdentifier。显式文件名以 .version 结尾时按标识读取，其余按清单。产物 Edition 只来自显式非空 --edition，环境和 .env 不参与；未指定时仅借用 Current、唯一 Edition 或顶层版本的版本号，产物无 Edition。多个且无 Current 时要求选择，显式 Edition 按清单匹配；标识文件允许显式 Edition 覆盖。name 独立必填；源文件始终只读，错误保留完整路径。最终版本与 Edition 回填后建立本次变量视图，失败不改已有产物。
-- 归档根目录直接放置 migration.json、id、migrate.sh/migrate.cmd、原生执行器及依赖，不套 .migration 目录；SQL 为 .artifacts/<provider>/<序号>.sql。执行器以计划所在目录为根，脚本路径须位于其 .artifacts 子目录。外部脚本解压到独立临时目录并清理，默认持久状态目录与此布局无关。计划使用源码生成 JSON，数组顺序参与指纹计算；Source/Content 不入 JSON。PAX 元数据为 Migrator 与 Runtime。
+- 归档根目录只放置 migration.json、id、migrate.sh/migrate.cmd 三个文件。原生执行器及其依赖统一放在 `.library/` 并保留发布目录内的相对路径。SQL 为 .artifacts/<provider>/<序号>.sql。执行器以计划所在目录为根，脚本路径须位于其 .artifacts 子目录。外部脚本解压到独立临时目录并清理，默认持久状态目录与此布局无关。计划使用源码生成 JSON，数组顺序参与指纹计算；Source/Content 不入 JSON。PAX 元数据为 Migrator 与 Runtime。
 - 外部入口 [apply|status|check] [state]，check 比较内嵌指纹与 ready，不解压。默认 state 不含版本/RID；安装方显式传入目录。apply/status 清理临时解压目录并返回退出码。
 - 执行使用状态锁，失败使 ready 失效，Amazon S3 pending 支持配置重试；不记录凭据，不删除数据库/桶。可选 Amazon S3 加密、版本控制和标签均使用标准 API；未指定时不发配置请求。
 
 ## 构建与规范
 
-生成端 net10/11，执行器 net11 AOT。executor/build 是独立 Rocky Linux 9 环境；普通 build/test 不启动容器。Cake executor 准备 Linux x64/arm64 与 Windows x64，产物统一位于 `executor/src/bin/<配置>/net11.0/<RID>/publish/`，生成端 Content Link 映射为构建和独立发布目录的 .migrator/<RID>/，NuGet 包在 tools/.migrator/<RID>/ 仅收录一份供全部 TFM 共用；logs/ 与 symbols/ 在 publish/ 同级，Linux 编译缓存保留在 /aot。compile 校验当前配置的三个发布目录再制工具包；build 聚合两者，pack 推送公共 NuGet，未授权不执行。
+生成端 net10/11，执行器 net11 AOT。executor/build 使用独立 Alpine Pod，与 Containerizer 共用仓库 `.shared` 下的环境准备及原生发布脚本。每个 Linux 架构只交付一套运行文件，`migrate.sh` 通过归档内的 `.library/ld-musl` 加载执行器，加载器和执行器均为 0755；普通 build/test 不启动容器。Cake executor 准备 Linux x64/arm64 与 Windows x64，产物统一位于 `executor/src/bin/<配置>/net11.0/<RID>/publish/`，生成端 Content Link 映射为构建和独立发布目录的 .migrator/<RID>/，NuGet 包在 tools/.migrator/<RID>/ 仅收录一份供全部 TFM 共用；logs/ 与 symbols/ 在 publish/ 同级，SDK、交叉编译环境和原生依赖缓存保留在 /aot。compile 在制包前后分别检查三个发布目录和 NuGet 包内的运行文件路径；build 聚合两者，pack 推送公共 NuGet，未授权不执行。
 
 所有项目继承仓库根 .editorconfig；AOT Pod 与 CI 将其只读挂载到 /.editorconfig，工具目录不保留副本。通用包版本继承根 Directory.Packages.props；数据库驱动与 AWS SDK 版本在 executor 项目以 VersionOverride 定义。公共构建属性与分析器引用继承根 Directory.Build.props；AOT Pod 与 CI 将两个 props 文件只读挂载到容器根目录，Linux 发布传入 -p:ZongsoftGuidelinesSynchronization= 禁止向只读配置同步。所有项目 CodeAnalysis 版本继承根 Directory.Packages.props，严格构建和 IDE0049 verify；资源用 ResXFileCodeGenerator。生产代码 MIT 头、Tab/CRLF、方法空行/中文 region，sh LF；测试不加版权、不用别名、不做本地化测试。
 

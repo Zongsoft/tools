@@ -219,7 +219,9 @@ ${NUGET_PACKAGES}/mysql.data/6.10.9/lib/netstandard2.0/*.dll    <framework:net5.
 
 可以通过命令选项、环境变量或 `.env` 来指定 NuGet 相关参数：
 - `NuGet_Server` 表示 NuGet 服务器信息，默认值为：`https://api.nuget.org/v3/index.json`
-- `NuGet_Packages` 表示 NuGet 包的目录，默认值为：`%USERPROFILE%/.nuget/packages`
+- `NuGet_Packages` 指定本地包缓存目录，默认为 `%USERPROFILE%/.nuget/packages`。
+
+在 Windows 上，`NUGET_PACKAGES`、`NuGet_Server` 和 `USERPROFILE` 可直接填写 `C:\build\packages` 这类路径。Deployer 在模板求值前将路径分隔符转换为 `/`。包含模板表达式的路径请使用 `/`，例如 `${USERPROFILE}/.nuget/packages`。
 
 ### 源目录、导入与 hosting
 

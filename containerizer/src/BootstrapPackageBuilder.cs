@@ -22,6 +22,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Collections.Generic;
 
 using Zongsoft.Components;
 
@@ -31,45 +32,55 @@ namespace Zongsoft.Tools.Containerizer;
 
 internal sealed class BootstrapPackageBuilder(ContainerEngine engine, string cacheRoot = null, Action<CommandOutletContent> error = null)
 {
-	#region 公共方法
-	public static string GetBaseImage(string distribution) => distribution switch
-	{
-		"ubuntu@22.04" => "docker.io/library/ubuntu:22.04",
-		"debian@12" => "docker.io/library/debian:12",
-		"debian@13" => "docker.io/library/debian:13",
-		"rocky@9" => "docker.io/rockylinux/rockylinux:9",
-		"almalinux@9" => "docker.io/library/almalinux:9",
-		"rhel@9" => "registry.access.redhat.com/ubi9/ubi:9",
-		_ => throw new ContainerizationException(3, Properties.Resources.BootstrapBuilder_1_Message),
-	};
+	#region 常量定义
+	private const string REQUIREMENTS = "docker-ce docker-ce-cli containerd.io docker-compose-plugin ca-certificates tar gzip coreutils util-linux";
+	#endregion
 
+	#region 公共方法
 	public async Task<BootstrapPlan> BuildAsync(ContainerManifest manifest, string workspace, string delivery, CancellationToken cancellation)
 	{
-		var distribution = manifest["distribution"];
-		var profile = $"{distribution}_{manifest["architecture"]}";
+		var mode = manifest["bootstrap"];
+		if(manifest["distribution"] == null && mode == "existing")
+			return new() { Mode = mode };
+
+		var distribution = manifest.GetDistribution(manifest["distribution"]);
+		var profile = $"{distribution.Id}_{manifest["architecture"]}";
+
+		if(mode == "existing")
+			return new() { Profile = profile, Mode = mode };
+
 		var imported = Path.Combine(manifest["source"], ".containerizer", "bootstrap", profile);
-		var usesDebianPackages = Distribution.IsDebianFamily(distribution);
-		var script = TemplateCatalog.Find(usesDebianPackages ? "bootstrap-deb.sh" : "bootstrap-rpm.sh");
-		var cache = Path.Combine(BuildStorage.GetBootstrapCache(manifest["source"], profile, cacheRoot), Files.Hash(script));
+
+		if(File.Exists(Path.Combine(imported, "bootstrap.lock.json")))
+			return Import(imported, delivery, profile, mode, distribution);
+		if(!distribution.IsAutomatic)
+			throw new ContainerizationException(3, string.Format(Properties.Resources.BootstrapBuilder_Import_Message, imported, distribution.Id));
+
+		var usesDebianPackages = distribution.Format == "deb";
+		var script = TemplateCatalog.Find($"bootstrap-{distribution.Format}.sh");
+		var command = $"sh /collect.sh {distribution.Repository} {REQUIREMENTS}";
+		var release = string.Join('\n', distribution.Target.Release.Select(pair => $"{pair.Key}={pair.Value}"));
+		var key = Files.HashText($"{Files.Hash(script)}\n{distribution.Image}\n{command}\n{release}");
+		var cache = Path.Combine(BuildStorage.GetBootstrapCache(manifest["source"], profile, cacheRoot), key);
 
 		Files.CreatePrivateDirectory(Path.GetDirectoryName(cache));
 		using var cacheLock = new FileStream($"{cache}.lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
 
-		if(File.Exists(Path.Combine(imported, "bootstrap.lock.json")))
-			return Import(imported, delivery, profile, manifest["bootstrap"]);
 		if(File.Exists(Path.Combine(cache, "bootstrap.lock.json")))
-			return Import(cache, delivery, profile, manifest["bootstrap"]);
-		if(distribution == "rhel@9")
-			throw new ContainerizationException(3, Properties.Resources.BootstrapBuilder_2_Message);
+			return Import(cache, delivery, profile, mode, distribution);
 
-		var baseline = await engine.ResolveAsync(GetBaseImage(distribution), null, null, manifest["architecture"], cancellation);
+		var baseline = await engine.ResolveAsync(distribution.Image, null, null, manifest["architecture"], cancellation);
 		var directory = Path.Combine(workspace, "bootstrap");
 		Files.CreatePrivateDirectory(directory);
 
-		File.Copy(script, Path.Combine(directory, "collect.sh"));
-		Files.Write(Path.Combine(directory, "Dockerfile"), $"FROM {engine.GetBuildReference(baseline)}\nCOPY collect.sh /collect.sh\nRUN sh /collect.sh\n", true);
-
 		await using var resources = new BuildResources(engine, error);
+		var releaseInfo = await engine.RunAsync(["run", "--name", resources.RegisterContainer(), "--rm", "--network", "none", "--platform", baseline.Platform, "--entrypoint", "cat", engine.GetBuildReference(baseline), "/etc/os-release"], directory, cancellation);
+		if(!distribution.Target.Matches(ContainerBundlePlan.TargetSystem.ReadRelease(releaseInfo.Split('\n'))))
+			throw new ContainerizationException(3, string.Format(Properties.Resources.Distribution_Invalid_Message, distribution.Id, "release"));
+
+		File.Copy(script, Path.Combine(directory, "collect.sh"));
+		Files.Write(Path.Combine(directory, "Dockerfile"), $"FROM {engine.GetBuildReference(baseline)}\nCOPY collect.sh /collect.sh\nRUN {command}\n", true);
+
 		var name = resources.RegisterImage();
 		await engine.BuildAsync(directory, baseline.Platform, name, cancellation);
 
@@ -82,46 +93,18 @@ internal sealed class BootstrapPackageBuilder(ContainerEngine engine, string cac
 
 		var plan = new BootstrapPlan
 		{
-			Mode = manifest["bootstrap"],
-			Profile = $"{distribution}_{manifest["architecture"]}",
+			Mode = mode,
+			Profile = profile,
 			BaseImageReference = $"{baseline.Repository}@{baseline.Digest}",
 			Metadata = "packages/metadata.tsv",
 			Repository = usesDebianPackages ? null : "packages/repodata",
 			Requirements = usesDebianPackages ? [] : [.. File.ReadAllLines(Path.Combine(packages, "requirements.txt"))]
 		};
 
-		foreach(var line in File.ReadLines(Path.Combine(packages, "metadata.tsv")))
-		{
-			var fields = line.Split('\t');
-
-			if(fields.Length != 6)
-				throw new ContainerizationException(4, Properties.Resources.BootstrapBuilder_3_Message);
-
-			var file = Files.ResolveRelativePath(packages, fields[0]);
-
-			plan.Packages.Add(new()
-			{
-				Path = $"packages/{fields[0]}",
-				Name = fields[1],
-				Version = fields[2],
-				Architecture = fields[3],
-				Url = fields[4],
-				Dependencies = fields[5],
-				Hash = Files.Hash(file),
-				Length = new FileInfo(file).Length
-			});
-
-			if(fields[1] == "docker-ce")
-				plan.EngineVersion = fields[2];
-			if(fields[1] == "docker-compose-plugin")
-				plan.ComposeVersion = fields[2];
-		}
-
-		if(plan.Packages.Count == 0 || plan.EngineVersion == null || plan.ComposeVersion == null)
-			throw new ContainerizationException(4, Properties.Resources.BootstrapBuilder_4_Message);
+		ReadPackages(plan, packages, distribution);
 
 		if(!usesDebianPackages)
-			ContainerBundle.ValidateBootstrapRepository(plan, delivery);
+			plan.ValidateRepository(delivery);
 
 		var staging = $"{cache}.{Guid.NewGuid().ToString("N")}";
 
@@ -149,24 +132,73 @@ internal sealed class BootstrapPackageBuilder(ContainerEngine engine, string cac
 	#endregion
 
 	#region 私有方法
-	private static BootstrapPlan Import(string directory, string delivery, string profile, string mode)
+	private static void ReadPackages(BootstrapPlan plan, string packages, Distribution distribution)
+	{
+		foreach(var line in File.ReadLines(Path.Combine(packages, "metadata.tsv")))
+		{
+			var fields = line.Split('\t');
+
+			if(fields.Length != 6)
+				throw new ContainerizationException(4, Properties.Resources.BootstrapBuilder_3_Message);
+
+			var file = Files.ResolveRelativePath(packages, fields[0]);
+
+			plan.Packages.Add(new()
+			{
+				Path = $"packages/{fields[0]}",
+				Name = fields[1],
+				Version = fields[2],
+				Architecture = fields[3],
+				Url = fields[4],
+				Dependencies = fields[5],
+				Hash = Files.Hash(file),
+				Length = new FileInfo(file).Length
+			});
+		}
+
+		var (engine, compose) = GetEnginePackages(plan, distribution);
+		plan.EngineVersion = engine.Version;
+		plan.ComposeVersion = compose.Version;
+	}
+
+	private static (BootstrapPlan.Package Engine, BootstrapPlan.Package Compose) GetEnginePackages(BootstrapPlan plan, Distribution distribution)
+	{
+		var engines = plan.Packages.Where(package => distribution.Engines.Contains(package.Name)).Take(2).ToArray();
+		var plugins = plan.Packages.Where(package => package.Name == distribution.Compose).Take(2).ToArray();
+
+		if(engines.Length != 1 || plugins.Length != 1 || string.IsNullOrWhiteSpace(engines[0].Version) || string.IsNullOrWhiteSpace(plugins[0].Version))
+			throw new ContainerizationException(4, Properties.Resources.BootstrapBuilder_4_Message);
+
+		return (engines[0], plugins[0]);
+	}
+
+	private static BootstrapPlan Import(string directory, string delivery, string profile, string mode, Distribution distribution)
 	{
 		Files.ValidateTree(directory);
 		var plan = Files.Load(Path.Combine(directory, "bootstrap.lock.json"), ProtocolJson.Default.BootstrapPlan);
 
-		if(plan.Profile != profile || plan.Packages.Count == 0 || string.IsNullOrEmpty(plan.EngineVersion) || string.IsNullOrEmpty(plan.ComposeVersion))
+		if(plan.Profile != profile || plan.Packages == null || plan.Packages.Count == 0 || plan.Packages.Contains(null) || string.IsNullOrEmpty(plan.EngineVersion) || string.IsNullOrEmpty(plan.ComposeVersion))
 			throw new ContainerizationException(4, Properties.Resources.BootstrapBuilder_5_Message);
 
-		if(!Distribution.IsDebianFamily(profile[..profile.LastIndexOf('_')]))
+		var (engine, compose) = GetEnginePackages(plan, distribution);
+		if(engine.Version != plan.EngineVersion || compose.Version != plan.ComposeVersion)
+			throw new ContainerizationException(4, Properties.Resources.BootstrapBuilder_4_Message);
+
+		if(distribution.Format == "rpm")
 		{
-			var repository = ContainerBundle.ValidateBootstrapRepository(plan, directory);
+			var repository = plan.ValidateRepository(directory);
+			if(!plan.Requirements.Contains(distribution.Compose) || !plan.Requirements.Contains(engine.Name))
+				throw new ContainerizationException(4, Properties.Resources.BootstrapBuilder_4_Message);
+
 			Files.CopyTree(repository, Files.ResolveRelativePath(delivery, plan.Repository));
 		}
 
-		var paths = new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+		var paths = new HashSet<string>(StringComparer.Ordinal);
+		var arm64 = profile.EndsWith("_arm64", StringComparison.Ordinal);
+
 		foreach(var package in plan.Packages)
 		{
-			if(!paths.Add(package.Path) ||
+			if(string.IsNullOrEmpty(package.Path) || !paths.Add(package.Path) || !package.Path.EndsWith($".{distribution.Format}", StringComparison.Ordinal) ||
 			   !package.Path.StartsWith("packages/", StringComparison.Ordinal) ||
 			   string.IsNullOrWhiteSpace(package.Name) ||
 			   string.IsNullOrWhiteSpace(package.Version) ||
@@ -177,10 +209,9 @@ internal sealed class BootstrapPackageBuilder(ContainerEngine engine, string cac
 			if(!File.Exists(path) || new FileInfo(path).Length != package.Length || Files.Hash(path) != package.Hash)
 				throw new ContainerizationException(4, Properties.Resources.BootstrapBuilder_7_Message);
 
-			var architecture = profile.EndsWith("_arm64", StringComparison.Ordinal) ? "arm64" : "x64";
 			if(package.Architecture is not ("all" or "noarch") &&
-			   package.Architecture != (architecture == "arm64" ? "arm64" : "amd64") &&
-			   package.Architecture != (architecture == "arm64" ? "aarch64" : "x86_64"))
+			   package.Architecture != (arm64 ? "arm64" : "amd64") &&
+			   package.Architecture != (arm64 ? "aarch64" : "x86_64"))
 				throw new ContainerizationException(4, Properties.Resources.BootstrapBuilder_8_Message);
 
 			if(mode == "offline")

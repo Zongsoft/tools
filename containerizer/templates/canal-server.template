@@ -1,0 +1,47 @@
+version=1
+image=docker.io/canal/canal-server
+tag=v1.1.8
+kind=infrastructure
+platforms=x64;arm64
+health=["CMD","bash","-c",": > /dev/tcp/127.0.0.1/11111 && curl --noproxy '*' -fsS http://127.0.0.1:11112/metrics | grep -q '^canal_instance{'"]
+
+[ports]
+default=127.0.0.1:11111:11111
+metrics=127.0.0.1:11112:11112
+
+[data]
+data=/home/admin/canal-server/data
+
+[environment]
+canal.file.data.dir=/home/admin/canal-server/data
+
+[settings mysql]
+reference=mysql
+port=default
+state=initialized
+environment=canal.instance.master.address
+default=mysql
+required=true
+
+[settings destination]
+environment=canal.destinations
+default=example
+required=true
+
+[settings user]
+environment=canal.instance.dbUsername
+default=canal
+required=true
+
+[settings password]
+environment=canal.instance.dbPassword
+required=true
+
+[settings server-id]
+environment=canal.instance.mysql.slaveId
+
+[settings filter]
+environment=canal.instance.filter.regex
+
+[settings exclude]
+environment=canal.instance.filter.black.regex

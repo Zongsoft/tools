@@ -1,3 +1,5 @@
+#load "../.shared/native-aot.cake"
+
 var target = Argument("target", "default");
 var compilation = Argument("compilation", "Debug");
 const string solution = "Containerizer.slnx";
@@ -15,23 +17,7 @@ Task("test").IsDependentOn("restore").Does(() =>
 
 Task("executor").Does(() =>
 {
-	const string container = "zongsoft-containerizer-aot-builder";
-	if(StartProcess("podman", $"container exists {container}") != 0)
-	{
-		if(StartProcess("podman", "kube play executor/build/containerizer.linux-x64.yaml") != 0)
-			throw new Exception("Unable to create the dedicated Native AOT build environment.");
-	}
-	else if(StartProcess("podman", $"start {container}") != 0)
-		throw new Exception("Unable to start the Native AOT build environment.");
-
-	if(StartProcess("podman", $"exec {container} bash executor/build/setup.sh") != 0)
-		throw new Exception("Unable to prepare the Native AOT toolchain.");
-
-	foreach(var runtime in new[] { "linux-x64", "linux-arm64" })
-	{
-		if(StartProcess("podman", $"exec {container} bash executor/build/publish.sh {runtime} {compilation}") != 0)
-			throw new Exception($"Native AOT publication failed: {runtime}.");
-	}
+	PublishLinuxExecutors("containerizer", compilation);
 });
 
 Task("compile").IsDependentOn("restore").Does(() =>

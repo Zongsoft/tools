@@ -139,40 +139,19 @@ public sealed class Migration
 
 	#region 脚本方法
 	public static string StateDirectory(Package package) => "/var/lib/" + package.PackageName + "/packager";
-	internal static string Quote(string value) => "'" + value.Replace("'", "'\"'\"'") + "'";
-	private static string MessageScript(Func<string> message)
-	{
-		var culture = System.Globalization.CultureInfo.CurrentUICulture;
-
-		try
-		{
-			//同步读取两种资源后恢复当前执行上下文，不修改生成资源类的全局 Culture。
-			System.Globalization.CultureInfo.CurrentUICulture = System.Globalization.CultureInfo.GetCultureInfo("zh-Hans");
-			var chinese = message();
-			System.Globalization.CultureInfo.CurrentUICulture = System.Globalization.CultureInfo.InvariantCulture;
-
-			return $$$$"""
-				case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in
-					zh*) printf '%s\n' {{{{Quote(chinese)}}}} ;;
-					*) printf '%s\n' {{{{Quote(message())}}}} ;;
-				esac >&2
-				""";
-		}
-		finally { System.Globalization.CultureInfo.CurrentUICulture = culture; }
-	}
 
 	internal static string ApplyScript(Package package) => package.Migration == null ? null :
-		$"sh \"$PACK_INSTALL_PATH/.migration/{Path.GetFileName(package.Migration.Script)}\" apply {Quote(StateDirectory(package))}";
+		$"sh \"$PACK_INSTALL_PATH/.migration/{Path.GetFileName(package.Migration.Script)}\" apply {ShellUtility.QuoteArgument(StateDirectory(package))}";
 
 	internal static string ContextScript(Package package) => package.Migration == null ? null : $$"""
-		PACK_INSTALL_PATH=${TARGET:-{{Quote(package.InstallPath)}}}
+		PACK_INSTALL_PATH=${TARGET:-{{ShellUtility.QuoteArgument(package.InstallPath)}}}
 		export PACK_INSTALL_PATH
-		if [ "$PACK_INSTALL_PATH" != {{Quote(package.InstallPath)}} ]; then
-			{{MessageScript(() => Properties.Resources.MigrationInstallPathFixed)}}
+		if [ "$PACK_INSTALL_PATH" != {{ShellUtility.QuoteArgument(package.InstallPath)}} ]; then
+			{{ShellUtility.GetErrorScript(nameof(Properties.Resources.MigrationInstallPathFixed))}}
 			exit 1
 		fi
 		""";
 
-	internal static string InvalidateScript(Package package) => package.Migration == null ? null : $"rm -f {Quote(StateDirectory(package) + "/ready")}";
+	internal static string InvalidateScript(Package package) => package.Migration == null ? null : $"rm -f {ShellUtility.QuoteArgument(StateDirectory(package) + "/ready")}";
 	#endregion
 }

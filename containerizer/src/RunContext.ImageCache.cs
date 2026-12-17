@@ -40,7 +40,7 @@ internal sealed partial class RunContext
 
 		#region 成员字段
 		private readonly string _ownerHash = Files.HashText(plan.Name);
-		private readonly string _profileHash = Files.HashText($"{GetBaseImageRecipe(plan.Distribution)}\n{plan.Architecture}\n{plan.Bootstrap.EngineVersion}");
+		private readonly string _profileHash = Files.HashText($"{GetBaseImageRecipe(plan)}\n{plan.Architecture}\n{plan.Bootstrap.EngineVersion}");
 		private bool _isOwned;
 		private bool _isClean;
 		#endregion

@@ -36,10 +36,10 @@ public partial class Deployer
 {
 	#region 常量定义
 	internal const string EXPANSION_OPTION = "expansion";
-	internal const string OVERWRITE_OPTION = "overwrite";
-	internal const string VERBOSITY_OPTION = "verbosity";
+	private const string OVERWRITE_OPTION = "overwrite";
+	private const string VERBOSITY_OPTION = "verbosity";
 	internal const string SOURCE_OPTION = "source";
-	internal const string OUTPUT_OPTION = "output";
+	private const string OUTPUT_OPTION = "output";
 	internal const string IGNOREDEPENDENTPREFIX_OPTION = "ignoreDependentPrefix";
 	internal const string IGNOREDEPLOYMENTFILE_OPTION = "ignoreDeploymentFile";
 	internal const string DEFAULT_DEPLOYMENT_FILENAME = ".deploy";
@@ -47,6 +47,7 @@ public partial class Deployer
 
 	#region 私有变量
 	private int _running;
+	private Overwrite _overwrite;
 	#endregion
 
 	#region 构造函数
@@ -86,7 +87,6 @@ public partial class Deployer
 	};
 
 	internal DeploymentSession Session { get; private set; }
-	internal Overwrite Overwrite { get; private set; }
 	#endregion
 
 	#region 公共方法
@@ -124,7 +124,7 @@ public partial class Deployer
 			var root = this.GetPath(outputDirectory == null ? this.Evaluator.GetOption(OUTPUT_OPTION) ?? "." : this.Normalize(outputDirectory));
 			this.Session = new DeploymentSession(root, counter);
 			this.Plan = this.Session.Plan;
-			this.Overwrite = GetOverwrite(this.Evaluator);
+			_overwrite = GetOverwrite(this.Evaluator);
 
 			ValidateVerbosity(this.Evaluator);
 
@@ -311,7 +311,7 @@ public partial class Deployer
 	#endregion
 
 	#region 辅助方法
-	internal void Error(string text) => this.Error(CommandOutletContent.Create(CommandOutletColor.DarkRed, text));
+	private void Error(string text) => this.Error(CommandOutletContent.Create(CommandOutletColor.DarkRed, text));
 	private void Error(CommandOutletContent content)
 	{
 		this.Plan?.Diagnostics.Add(CommandOutletContent.GetFullText(content));
@@ -341,7 +341,7 @@ public partial class Deployer
 			enabled : throw new CommandOptionValueException(key, value);
 	}
 
-	internal static Overwrite GetOverwrite(TemplateEvaluator evaluator)
+	private static Overwrite GetOverwrite(TemplateEvaluator evaluator)
 	{
 		if(!evaluator.TryGetOption(OVERWRITE_OPTION, out var text))
 			return Overwrite.Newest;

@@ -32,62 +32,67 @@ namespace Zongsoft.Tools.Containerizer.Execution;
 partial class InstallationManager
 {
 	#region 私有方法
-	private async Task ApplyMigrationsAsync(Installation installation, ContainerBundle bundle, string retryVersion, CancellationToken cancellation)
+	private async Task CheckMigrationAsync(Installation installation, ContainerBundle bundle, ContainerBundlePlan.Migration migration, CancellationToken cancellation)
 	{
-		foreach(var migration in bundle.Plan.Migrations)
+		var directory = store.GetMigrationPath(installation.Name, migration.Version);
+		if(installation.Migrations.GetValueOrDefault(migration.Identity)?.Status != "Succeeded" ||
+		   await host.RunMigrationAsync(bundle, migration, directory, "check", null, cancellation) != 0)
+			throw new ContainerizationException(7, Properties.Resources.Lifecycle_7_Message);
+	}
+
+	private async Task ApplyMigrationAsync(Installation installation, ContainerBundle bundle, ContainerBundlePlan.Migration migration, string retryVersion, CancellationToken cancellation)
+	{
+		var directory = store.GetMigrationPath(installation.Name, migration.Version);
+		var result = installation.Migrations.GetValueOrDefault(migration.Identity);
+		var requiresRetry = result?.Status is "Started" or "Failed" or "Interrupted" or "Unknown";
+
+		if(requiresRetry && retryVersion != migration.Version)
+			throw new ContainerizationException(7, string.Format(Properties.Resources.Lifecycle_6_Message, migration.Version));
+
+		if(result?.Status == "Succeeded" || result == null && installation.Migrations.Values.Any(item => item.Version == migration.Version && item.Status == "Succeeded"))
 		{
-			var directory = store.GetMigrationPath(installation.Name, migration.Version);
-			var result = installation.Migrations.GetValueOrDefault(migration.Identity);
-			var requiresRetry = result?.Status is "Started" or "Failed" or "Interrupted" or "Unknown";
+			if(await host.RunMigrationAsync(bundle, migration, directory, "check", null, cancellation) != 0)
+				throw new ContainerizationException(7, Properties.Resources.Lifecycle_7_Message);
 
-			if(requiresRetry && retryVersion != migration.Version)
-				throw new ContainerizationException(7, string.Format(Properties.Resources.Lifecycle_6_Message, migration.Version));
-
-			if(result?.Status == "Succeeded" || result == null && installation.Migrations.Values.Any(item => item.Version == migration.Version && item.Status == "Succeeded"))
+			if(result == null)
 			{
-				if(await host.RunMigrationAsync(bundle, migration, directory, "check", null, cancellation) != 0)
-					throw new ContainerizationException(7, Properties.Resources.Lifecycle_7_Message);
-
-				if(result == null)
-				{
-					installation.Migrations[migration.Identity] = new() { Version = migration.Version, Identity = migration.Identity, Status = "Succeeded" };
-					store.Save(installation);
-				}
-
-				continue;
-			}
-
-			result ??= new() { Version = migration.Version, Identity = migration.Identity };
-			installation.Migrations[migration.Identity] = result;
-			result.Status = "Started";
-
-			var attempt = new Installation.MigrationAttempt
-			{
-				Log = Path.Combine(
-					store.GetLogPath(installation.Name),
-					$"migration-{migration.Version}-{Guid.NewGuid():N}.log")
-			};
-
-			result.Attempts.Add(attempt);
-			store.Save(installation);
-
-			try
-			{
-				var code = await host.RunMigrationAsync(bundle, migration, directory, "apply", attempt.Log, cancellation);
-				attempt.ExitCode = code;
-
-				if(code != 0 || await host.RunMigrationAsync(bundle, migration, directory, "check", null, cancellation) != 0)
-					throw new ContainerizationException(7, string.Format(Properties.Resources.Lifecycle_8_Message, migration.Version));
-
-				result.Status = "Succeeded";
-			}
-			catch(OperationCanceledException) { result.Status = "Interrupted"; throw; }
-			catch { result.Status = "Failed"; throw; }
-			finally
-			{
-				attempt.Finished = DateTimeOffset.UtcNow;
+				installation.Migrations[migration.Identity] = new() { Version = migration.Version, Identity = migration.Identity, Status = "Succeeded" };
 				store.Save(installation);
 			}
+
+			return;
+		}
+
+		result ??= new() { Version = migration.Version, Identity = migration.Identity };
+		installation.Migrations[migration.Identity] = result;
+		result.Status = "Started";
+
+		var attempt = new Installation.MigrationAttempt
+		{
+			Log = Path.Combine(
+				store.GetLogPath(installation.Name),
+				$"migration-{migration.Version}-{Guid.NewGuid():N}.log")
+		};
+
+		result.Attempts.Add(attempt);
+		store.Save(installation);
+
+		try
+		{
+			var code = await host.RunMigrationAsync(bundle, migration, directory, "apply", attempt.Log, cancellation);
+			attempt.ExitCode = code;
+
+			if(code != 0 || await host.RunMigrationAsync(bundle, migration, directory, "check", null, cancellation) != 0)
+				throw new ContainerizationException(7, string.Format(Properties.Resources.Lifecycle_8_Message, migration.Version));
+
+			result.Status = "Succeeded";
+		}
+		catch(OperationCanceledException) { result.Status = "Interrupted"; throw; }
+		catch { result.Status = "Failed"; throw; }
+		finally
+		{
+			attempt.Finished = DateTimeOffset.UtcNow;
+			store.Save(installation);
 		}
 	}
 	#endregion

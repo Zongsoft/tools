@@ -1,8 +1,10 @@
 version=1
 image=docker.io/hashicorp/consul
+tag=2.1.1
 kind=infrastructure
 platforms=x64;arm64
-health=["CMD","consul","members"]
+health=["CMD","consul","catalog","nodes"]
+command=["agent","-dev","-client=0.0.0.0"]
 
 [ports]
 default=127.0.0.1:8500:8500

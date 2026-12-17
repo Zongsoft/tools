@@ -74,7 +74,8 @@ partial class InstallationManager
 				throw new ContainerizationException(7, Properties.Resources.Lifecycle_13_Message);
 
 			using var bundle = ContainerBundle.Open(installation.Pending.Assets);
-			await this.ApplyMigrationsAsync(installation, bundle, null, cancellation);
+			foreach(var migration in bundle.Plan.Migrations)
+				await this.CheckMigrationAsync(installation, bundle, migration, cancellation);
 			await this.ActivateAsync(installation, bundle, cancellation);
 		}
 		else
@@ -85,7 +86,7 @@ partial class InstallationManager
 			{
 				await this.WaitForInfrastructureHealthAsync(bundle, cancellation);
 
-				foreach(var service in GetServicesInDependencyOrder(bundle.Plan).Where(service => service.Kind != "infrastructure"))
+				foreach(var service in bundle.Schedule.Services.Values.Where(service => service.Kind != "infrastructure"))
 				{
 					await host.StartServiceAsync(bundle, service, cancellation);
 					await host.WaitForHealthAsync(bundle, service, cancellation);
@@ -116,7 +117,7 @@ partial class InstallationManager
 			{
 				await this.ExecutePhaseAsync(installation, kind == "application" ? "StartApplications" : "StartIngress", async () =>
 				{
-					foreach(var service in GetServicesInDependencyOrder(bundle.Plan).Where(service => service.Kind == kind))
+					foreach(var service in bundle.Schedule.Services.Values.Where(service => service.Kind == kind))
 					{
 						await host.StartServiceAsync(bundle, service, cancellation);
 						await host.WaitForHealthAsync(bundle, service, cancellation);
@@ -155,25 +156,34 @@ partial class InstallationManager
 		}
 	}
 
-	private async Task WaitForInfrastructureHealthAsync(ContainerBundle bundle, CancellationToken cancellation)
-	{
-		foreach(var service in GetServicesInDependencyOrder(bundle.Plan).Where(service => service.Kind == "infrastructure"))
-			await host.WaitForHealthAsync(bundle, service, cancellation);
-	}
-
 	private async Task RestartAsync(Installation installation, string component, CancellationToken cancellation)
 	{
 		if(installation.IsInMaintenance || installation.Pending != null || installation.Status != "Installed")
 			throw new ContainerizationException(7, Properties.Resources.Lifecycle_14_Message);
 
 		using var bundle = this.OpenCurrentBundle(installation);
-		var services = GetServicesInDependencyOrder(bundle.Plan).Where(service => component == null ? service.Kind != "infrastructure" : service.Id == component).ToArray();
+		var ordered = bundle.Schedule.Services;
+		var services = ordered.Values.Where(service => component == null ? service.Kind != "infrastructure" : service.Id == component).ToArray();
 
 		if(services.Length == 0)
 			throw new ContainerizationException(2, Properties.Resources.Lifecycle_15_Message);
 
 		foreach(var service in services)
+		{
+			if(service.Kind == "infrastructure")
+			{
+				foreach(var value in service.Dependencies)
+				{
+					var dependency = ServicePlan.Dependency.Parse(value, 4);
+					if(dependency.Initialized)
+						await this.CheckMigrationAsync(installation, bundle, bundle.Plan.Migrations[bundle.Schedule.Providers[dependency.Name]], cancellation);
+				}
+
+				await this.WaitForDependenciesAsync(bundle, service, cancellation);
+			}
+
 			await host.RestartServiceAsync(bundle, service, cancellation);
+		}
 	}
 	#endregion
 }

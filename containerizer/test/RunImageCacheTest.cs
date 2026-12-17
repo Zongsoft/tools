@@ -155,13 +155,15 @@ public sealed class RunImageCacheTest : IDisposable
 			Name = name,
 			Architecture = "x64",
 			Distribution = "debian@13",
+			Target = new ContainerManifest().GetDistribution("debian@13").Target,
+			Bootstrap = new() { Profile = "debian@13_x64", Packages = [new() { Path = "packages/docker-ce.deb" }] },
 			Project = $"containerizer-{name}-{Files.HashText(name)[..8]}",
 			DataRoot = Installation.Paths.GetDataPath(name),
 		};
 		plan.Services.Add(new() { Id = "redis", Image = new() { Id = INFRASTRUCTURE, Platform = "linux/amd64", Mode = "online", Reference = $"containerizer/{plan.Project}/redis:fixture" } });
 		plan.Services.Add(new() { Id = "web", Kind = "application", Image = new() { Id = APPLICATION, Platform = "linux/amd64", Mode = "offline", Archive = "images/web.tar", Reference = $"containerizer/{plan.Project}/web:fixture" } });
 
-		foreach(var file in new[] { "containerizer", "compose.yaml", "install.sh", "uninstall.sh", "images/web.tar" })
+		foreach(var file in new[] { "containerizer", "compose.yaml", "install.sh", "uninstall.sh", "images/web.tar", "packages/docker-ce.deb" })
 		{
 			var path = Path.Combine(_root, file);
 			Files.Write(path, "fixture");

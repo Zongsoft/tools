@@ -124,15 +124,6 @@ namespace Zongsoft.Tools.Packager.Properties {
         }
 
         /// <summary>
-        ///   Looks up a localized string similar to The &apos;{0}&apos; file does not exist..
-        /// </summary>
-        internal static string FileNotExist_Message {
-            get {
-                return ResourceManager.GetString("FileNotExist.Message", resourceCulture);
-            }
-        }
-
-        /// <summary>
         ///   Looks up a localized string similar to Generated package entry conflicts with &apos;{0}&apos;..
         /// </summary>
         internal static string GeneratedEntryConflicted_Message {
@@ -147,15 +138,6 @@ namespace Zongsoft.Tools.Packager.Properties {
         internal static string HostLocateFailed_Message {
             get {
                 return ResourceManager.GetString("HostLocateFailed.Message", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   Looks up a localized string similar to The version number is invalid..
-        /// </summary>
-        internal static string InvalidVersion_Message {
-            get {
-                return ResourceManager.GetString("InvalidVersion.Message", resourceCulture);
             }
         }
 
@@ -246,15 +228,6 @@ namespace Zongsoft.Tools.Packager.Properties {
         internal static string MigrationPlatformInvalid_Message {
             get {
                 return ResourceManager.GetString("MigrationPlatformInvalid.Message", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   Looks up a localized string similar to Invalid MySQL DELIMITER..
-        /// </summary>
-        internal static string MySqlDelimiterInvalid_Message {
-            get {
-                return ResourceManager.GetString("MySqlDelimiterInvalid.Message", resourceCulture);
             }
         }
 
@@ -394,15 +367,6 @@ namespace Zongsoft.Tools.Packager.Properties {
         }
 
         /// <summary>
-        ///   Looks up a localized string similar to Repeated GO batches are not supported..
-        /// </summary>
-        internal static string SqlServerGoRepeatUnsupported_Message {
-            get {
-                return ResourceManager.GetString("SqlServerGoRepeatUnsupported.Message", resourceCulture);
-            }
-        }
-
-        /// <summary>
         ///   Looks up a localized string similar to This option requires a file path and does not accept inline text..
         /// </summary>
         internal static string TextSourceFileRequired_Message {
@@ -417,15 +381,6 @@ namespace Zongsoft.Tools.Packager.Properties {
         internal static string TextSourceMissing_Message {
             get {
                 return ResourceManager.GetString("TextSourceMissing.Message", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   Looks up a localized string similar to The &apos;{0}&apos; variable in the &apos;{1}&apos; expression is undefined..
-        /// </summary>
-        internal static string VariableUndefined_Message {
-            get {
-                return ResourceManager.GetString("VariableUndefined.Message", resourceCulture);
             }
         }
 

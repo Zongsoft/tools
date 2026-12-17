@@ -1,0 +1,24 @@
+version=1
+image=docker.io/apache/rocketmq
+tag=5.5.0
+kind=infrastructure
+platforms=x64;arm64
+health=["CMD","bash","-c",": > /dev/tcp/127.0.0.1/10911 && : > /dev/tcp/127.0.0.1/8080 && : > /dev/tcp/127.0.0.1/8081 || exit 1; ready=/dev/shm/rocketmq-registered; test \"$$ready\" -nt /proc/1 && exit 0; sh mqadmin clusterList -n \"$$NAMESRV_ADDR\" | grep -Fq \"$$(hostname -i):10911 \" && touch \"$$ready\""]
+health-timeout=15
+command=["sh","mqbroker","--enable-proxy"]
+data-owner=rocketmq
+
+[ports]
+default=127.0.0.1:10911:10911
+remoting=127.0.0.1:8080:8080
+grpc=127.0.0.1:8081:8081
+
+[data]
+data=/home/rocketmq/store
+
+[settings namesrv]
+reference=rocketmq-namesrv
+port=default
+environment=NAMESRV_ADDR
+default=rocketmq-namesrv
+required=true

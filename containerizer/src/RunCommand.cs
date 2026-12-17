@@ -57,6 +57,9 @@ public sealed class RunCommand : CommandBase<CommandContext>
 				bundle = ContainerBundle.Open(arguments[0]);
 
 			using var verified = bundle;
+			if(bundle.Plan.Bootstrap.Mode == "existing")
+				throw new ContainerizationException(3, Properties.Resources.Run_ExistingEngine_Message);
+
 			var engine = await ContainerEngine.ConnectAsync(choice, new ProcessRunner(), stopping.Token, requireCompose: false, error: content => Utility.WriteOutput(context.Error, content));
 			engine.Mirrors = RegistryMirrorSettings.Read(Path.GetDirectoryName(Path.GetFullPath(arguments[0])));
 

@@ -794,6 +794,7 @@ internal sealed class MigrationTestDirectory : IDisposable
 			header[52] = 64;
 			var executable = this.Write("runtime/" + runtime + "/Zongsoft.Tools.Migrator.Executor", "");
 			File.WriteAllBytes(executable, header);
+			File.WriteAllBytes(this.Write("runtime/" + runtime + "/ld-musl", ""), header);
 			this.Write("runtime/" + runtime + "/libe_sqlite3.so", "sqlite-" + runtime);
 			this.Write("runtime/" + runtime + "/libduckdb.so", "duckdb-" + runtime);
 			this.Write("runtime/" + runtime + "/assets/manifest.txt", runtime);

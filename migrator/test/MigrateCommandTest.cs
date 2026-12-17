@@ -72,9 +72,16 @@ public sealed partial class MigrateCommandTest
 		else
 			Assert.DoesNotContain("\r", script);
 		var payload = ReadArchive(archive);
-		Assert.DoesNotContain(payload, entry => entry.Name == ".migration" || entry.Name.StartsWith(".migration/", StringComparison.Ordinal));
-		var planEntry = Assert.Single(payload, entry => entry.Name.EndsWith("migration.json", StringComparison.Ordinal));
+		var entryPoint = runtime == "win-x64" ? "migrate.cmd" : "migrate.sh";
+		var executable = runtime == "win-x64" ? "Zongsoft.Tools.Migrator.Executor.exe" : "Zongsoft.Tools.Migrator.Executor";
+		Assert.Equal(new[] { "id", entryPoint, "migration.json" }, payload.Select(entry => entry.Name).Where(name => !name.Contains('/')).Order(StringComparer.Ordinal));
+		Assert.Equal((UnixFileMode)493, Assert.Single(payload, entry => entry.Name == ".library/" + executable).Mode);
+		var planEntry = Assert.Single(payload, entry => entry.Name == "migration.json");
 		Assert.Equal((UnixFileMode)384, planEntry.Mode);
+
+		if(runtime != "win-x64")
+			Assert.Equal((UnixFileMode)493, Assert.Single(payload, entry => entry.Name == ".library/ld-musl").Mode);
+
 		using var plan = JsonDocument.Parse(planEntry.Content);
 		Assert.Equal(identity, plan.RootElement.GetProperty("Name").GetString());
 		Assert.Equal(runtime, plan.RootElement.GetProperty("Runtime").GetString());
@@ -82,10 +89,10 @@ public sealed partial class MigrateCommandTest
 		Assert.Equal(name, plan.RootElement.GetProperty("Title").GetString());
 		Assert.Equal("Initial bootstrap", plan.RootElement.GetProperty("Summary").GetString());
 		Assert.Equal("Zongsoft hosting migration", plan.RootElement.GetProperty("Description").GetString());
-		var sql = Assert.Single(payload, entry => entry.Name.EndsWith(".artifacts/sqlite/1.sql", StringComparison.Ordinal));
+		var sql = Assert.Single(payload, entry => entry.Name == ".artifacts/sqlite/1.sql");
 		Assert.Equal("CREATE TABLE must_not_run (id INTEGER);", Encoding.UTF8.GetString(sql.Content));
 		Assert.DoesNotContain(payload, entry => entry.Name.EndsWith(".version", StringComparison.Ordinal));
-		Assert.Contains(payload, entry => entry.Name.EndsWith(runtime == "win-x64" ? "migrate.cmd" : "migrate.sh", StringComparison.Ordinal));
+		Assert.Equal((UnixFileMode)493, Assert.Single(payload, entry => entry.Name == entryPoint).Mode);
 		Assert.Equal(versionBytes, File.ReadAllBytes(version));
 		Assert.False(File.Exists(Path.Combine(directory.Path, "not-created.db")));
 		Assert.False(Directory.Exists(Path.Combine(directory.Path, "state")));
@@ -215,16 +222,18 @@ public sealed partial class MigrateCommandTest
 		var fingerprint = Encoding.UTF8.GetString(Assert.Single(ReadArchive(archive), entry => entry.Name == "id").Content);
 		var launcher = Path.Combine(directory.Path, prefix + (windows ? ".cmd" : ".sh"));
 		var defaultReady = directory.Write("out/.migration/zongsoft.daemon-migrate/ready", fingerprint);
-		var overrideReady = directory.Write("selected-state/ready", "wrong-fingerprint");
+		var overrideReady = directory.Write("selected-state/ready", new string('X', fingerprint.Length));
 		File.Delete(archive);
 		var before = Directory.GetDirectories(Path.GetTempPath(), "zongsoft-migrate-*").Order(StringComparer.Ordinal).ToArray();
 
 		await RunLauncherAsync(launcher, "check", null, 0);
 		await RunLauncherAsync(launcher, "check", Path.GetDirectoryName(overrideReady), 1);
-		File.WriteAllText(defaultReady, "wrong-fingerprint");
+		File.WriteAllText(defaultReady, fingerprint + "\n");
 		File.WriteAllText(overrideReady, fingerprint);
 		await RunLauncherAsync(launcher, "check", null, 1);
 		await RunLauncherAsync(launcher, "check", Path.GetDirectoryName(overrideReady), 0);
+		File.Delete(defaultReady);
+		await RunLauncherAsync(launcher, "check", null, 1);
 
 		Assert.Equal(before, Directory.GetDirectories(Path.GetTempPath(), "zongsoft-migrate-*").Order(StringComparer.Ordinal));
 		Assert.False(File.Exists(archive));
@@ -470,7 +479,7 @@ public sealed partial class MigrateCommandTest
 			AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", tool);
 			Terminal.Default = terminal;
 			var command = new MigrateCommand();
-			var context = new CommandContext(new CommandExecutor(), CommandLine.Parse(Program.GetCommandLine(arguments.Skip(1).ToArray()))[0], command, null);
+			var context = new CommandContext(new CommandExecutor(), CommandLine.Parse(Utility.FormatCommand("migrate", arguments.Skip(1).ToArray()))[0], command, null);
 			var result = await ((ICommand)command).ExecuteAsync(context, TestContext.Current.CancellationToken);
 			return (result == null ? 1 : 0, ((RecordingTerminal)terminal).Output.ToString(), null);
 		}

@@ -37,6 +37,50 @@ partial class ServicePlan
 		public bool Owned { get; set; }
 		public string User { get; set; }
 		public string Selinux { get; set; }
+		[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+		public bool Shared { get; set; }
+		internal bool IsConfiguration => this.ReadOnly && !this.Shared;
+		#endregion
+
+		#region 公共方法
+		public static string GetSharedPath(string root, string owner, string name) => $"{root}/.shared/{owner}/{name}";
+
+		public static void ValidateShares(IEnumerable<ServicePlan> services, string root, int code)
+		{
+			var writers = new Dictionary<string, string>(StringComparer.Ordinal);
+			foreach(var service in services)
+			{
+				foreach(var mount in service.Mounts)
+				{
+					if(!mount.Shared)
+						continue;
+
+					if(service.Kind == "application" || mount.Temporary || mount.Owned == mount.ReadOnly ||
+					   mount.Selinux is not (null or "z") || string.IsNullOrEmpty(mount.Source) || (mount.ReadOnly && mount.User != null))
+						throw Invalid(service, mount);
+
+					if(mount.ReadOnly)
+						continue;
+
+					var name = mount.Source[(mount.Source.LastIndexOf('/') + 1)..];
+					if(!ContainerBundle.IsValidIdentity(name) ||
+					   mount.Source != GetSharedPath(root, service.Id, name) || !writers.TryAdd(mount.Source, service.Id))
+						throw Invalid(service, mount);
+				}
+			}
+
+			foreach(var service in services)
+			{
+				foreach(var mount in service.Mounts)
+				{
+					if(mount.Shared && mount.ReadOnly && (!writers.TryGetValue(mount.Source, out var owner) || owner == service.Id))
+						throw Invalid(service, mount);
+				}
+			}
+
+			ContainerizationException Invalid(ServicePlan service, Mount mount) =>
+				new(code, string.Format(Properties.Resources.ServiceSource_5_Message, service.Id, $"data!{mount.Target}"));
+		}
 		#endregion
 	}
 	#endregion

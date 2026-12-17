@@ -15,7 +15,7 @@ description: 修改独立升迁输入、SQL 批次、原生执行、产物命名
 
 输入处理在 src/MigrationLoader* 与 MigrationProfile，生成文件集在 MigrationBundle，归档和脚本在 Generator。协议及参数描述在 .shared。数据库/Amazon S3/锁/状态在 executor/src。保持这些边界；packager 只消费产物。
 
-归档根目录直接收录计划 migration.json、指纹 id、内部入口、原生执行器及依赖，SQL 路径为 .artifacts/<provider>/<序号>.sql；不套 .migration 目录。生成端、双平台启动脚本及执行器使用同一布局；执行器以计划文件所在目录为根，保留 .artifacts 路径边界及校验和检查。外部启动器使用独立临时目录并清理，默认状态目录和 packager 的安装根 .migration 收纳目录独立于归档布局。
+归档根目录存放计划 migration.json、指纹 id 和内部入口。将对应架构的原生发布文件整体收录到 `.library/`，SQL 路径为 .artifacts/<provider>/<序号>.sql。生成端、双平台启动脚本及执行器使用同一布局；执行器以计划文件所在目录为根，保留 .artifacts 路径边界及校验和检查。外部启动器使用独立临时目录并清理，默认状态目录和 packager 的安装根 .migration 收纳目录独立于归档布局。
 
 工具通过共享 Utility 显式启用 TemplateEvaluatorOptions.Fallback；同一命名空间按来源顺序查询，全部未找到才逐级进入父命名空间及全局，最后查询来源已声明的默认值。原始值读取、递归模板和指令参数评估使用同一设置。Profile 变量视图不自行展开模板。
 
@@ -29,7 +29,9 @@ description: 修改独立升迁输入、SQL 批次、原生执行、产物命名
 
 先运行针对性测试，再运行 test、executor/test 全回归、全 TFM 严格构建及 IDE0049 verify。真实执行使用隔离 SQLite/DuckDB 或测试服务，不能使用真实连接参数。资源经 ResXFileCodeGenerator 生成，不为本地化写测试。
 
-Native AOT 显式发布 Linux x64/arm64 与 Windows x64 到 `executor/src/bin/<配置>/net11.0/<RID>/publish/`；生成端从发布目录链接文件，构建和独立发布布局为 .migrator/<RID>/；NuGet 包在 tools/.migrator/<RID>/ 共用一份，生成端在本地 .migrator/ 不存在时定位该共享目录。检查 ELF/PE、原生库、资源、权限和第三方警告，日志与符号保留在 RID 下的独立目录。Pod 使用相对 YAML 路径，继承根中央包和公共构建属性；Linux 发布禁用只读规范配置的同步。DNS 或挂载修改需重建专用 Pod；保留缓存，不修改其他容器。普通 dotnet build/test 不启动环境。文档集中维护命令用法、输入协议和实现机制；临时验证文件在结束后清理。
+Native AOT 显式发布 Linux x64/arm64 与 Windows x64 到 `executor/src/bin/<配置>/net11.0/<RID>/publish/`；生成端从发布目录链接文件，构建和独立发布布局为 .migrator/<RID>/；NuGet 包在 tools/.migrator/<RID>/ 共用一份，生成端在本地 .migrator/ 不存在时定位该共享目录。检查 ELF/PE、原生库、资源、权限和第三方警告，日志与符号保留在 RID 下的独立目录。Cake 的 `executor` 目标通过仓库 `.shared/native-aot.cake` 调用本工具独立的 Linux 构建环境。专属 Alpine Pod 和 CI 将仓库 `.shared` 只读挂载到 `/.shared`。在 `zongsoft-migrator-musl-builder` 中先运行 `sh executor/build/setup.sh`，再分别运行 `bash executor/build/publish.sh linux-x64 Release` 和 `bash executor/build/publish.sh linux-arm64 Release`。环境准备及通用发布逻辑位于仓库 `.shared/setup-alpine.sh` 和 `.shared/native-aot.sh`，修改后验证两个工具。升级 SDK 时核对 SHA-512，升级 DuckDB 时同步核对官方两个 musl 归档的 SHA-256，更新随包依赖时复核 `executor/build/licenses/`，按上游原始字节保留。
+
+检查 `logs/dependencies.txt` 中执行器和各原生库的架构与依赖，检查 NuGet 包中 `tools/.migrator/<RID>/ld-musl` 直接对应文件。检查升迁归档的 `.library/` 目录，确认加载器和执行器权限为 0755，ICU 数据和许可文件齐备。用同一架构的同一归档在隔离的 Alpine、glibc 镜像中从其他目录运行生成的脚本，核对无系统 ICU 时的中英文诊断、SQLite 和 DuckDB 的 `apply`、`status`、`check` 及 HTTPS 证书验证。ARM64 模拟与真机分开记录。Pod 使用相对 YAML 路径，继承根中央包和公共构建属性；Linux 发布禁用只读规范配置的同步。DNS 或挂载修改需重建专用 Pod；保留缓存，不修改其他容器。普通 dotnet build/test 不启动环境。文档集中维护命令用法、输入协议和实现机制；临时验证文件在结束后清理。
 
 权限变更同时更新 MigrationPrivileges 与驱动展开：统一名称只映射库内能力，ReadWrite 含 Execute，基础读写含 Sequence 取值，CreateTable/CreateIndex 含适用的序列创建。允许粗粒度合并，禁止公开 NativePrivileges 或隐式实例权限。角色范围和 PostgreSQL 所有权不足明确报不支持；测试覆盖合并去重、范围拒绝、权限阶段失败及指纹。
 

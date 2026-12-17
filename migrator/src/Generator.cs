@@ -40,10 +40,8 @@ internal static class Generator
 		}
 	}
 
-	internal static void Migrate(MigrationBundle bundle, string output, string archive, string launcher, string name, bool windows, bool overwrite)
+	internal static void Migrate(MigrationBundle bundle, string output, string archive, string launcher, string name, bool overwrite)
 	{
-		CheckMigrationOutputs(output, archive, launcher, overwrite);
-
 		using var publisher = new ArtifactPublisher(output, overwrite, archive, launcher);
 		using(var stream = File.Create(publisher.StagePath(archive)))
 		using(var gzip = new GZipStream(stream, CompressionLevel.Optimal))
@@ -52,19 +50,19 @@ internal static class Generator
 			writer.WriteEntry(new PaxGlobalExtendedAttributesTarEntry([new KeyValuePair<string, string>("Migrator", GetIdentity()), new KeyValuePair<string, string>("Runtime", bundle.Runtime)]));
 
 			foreach(var directory in bundle.Entries.SelectMany(entry => GetDirectories(entry.EntryName)).Distinct(StringComparer.Ordinal).OrderBy(path => path.Count(character => character == '/')).ThenBy(path => path, StringComparer.Ordinal))
-				writer.WriteEntry(new PaxTarEntry(TarEntryType.Directory, directory) { Mode = Utility.Unix.Mode755 });
+				writer.WriteEntry(new PaxTarEntry(TarEntryType.Directory, directory) { Mode = MigrationBundle.MODE_755 });
 
 			foreach(var entry in bundle.Entries)
 				WriteTarEntry(writer, entry);
 		}
 
-		var script = windows ? CreateMigrationWindowsLauncher(archive, name, bundle.Fingerprint) : CreateMigrationUnixLauncher(archive, name, bundle.Fingerprint);
+		var script = bundle.IsWindows ? CreateMigrationWindowsLauncher(archive, name, bundle.Fingerprint) : CreateMigrationUnixLauncher(archive, name, bundle);
 		File.WriteAllText(publisher.StagePath(launcher), script);
 
 		if(!OperatingSystem.IsWindows())
 		{
-			File.SetUnixFileMode(publisher.StagePath(launcher), Utility.Unix.Mode755);
-			File.SetUnixFileMode(publisher.StagePath(archive), UnixFileMode.UserRead | UnixFileMode.UserWrite);
+			File.SetUnixFileMode(publisher.StagePath(launcher), MigrationBundle.MODE_755);
+			File.SetUnixFileMode(publisher.StagePath(archive), MigrationBundle.MODE_600);
 		}
 
 		publisher.Commit();
@@ -97,15 +95,15 @@ internal static class Generator
 	#endregion
 
 	#region 启动脚本
-	private static string CreateMigrationUnixLauncher(string archive, string name, string fingerprint) => ($$"""
+	private static string CreateMigrationUnixLauncher(string archive, string name, MigrationBundle bundle) => ($$"""
 		#!/bin/sh
 		set -eu
 		ACTION=${1:-apply}
 		case "$ACTION" in apply|status|check) ;; *) exit 2 ;; esac
 		BASE_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-		STATE_DIR=${2:-"$BASE_DIR/.migration/"{{MigrationBundle.Quote(name)}}}
+		STATE_DIR=${2:-"$BASE_DIR/.migration/"{{ShellUtility.QuoteArgument(name)}}}
 		if [ "$ACTION" = check ]; then
-			[ -f "$STATE_DIR/ready" ] && printf '%s' '{{fingerprint}}' | cmp -s - "$STATE_DIR/ready"
+			{{bundle.GetUnixMarkerCheck("$STATE_DIR/ready")}}
 			exit $?
 		fi
 		WORK_DIR=$(mktemp -d)
@@ -113,7 +111,7 @@ internal static class Generator
 		trap cleanup 0
 		trap 'exit 130' INT
 		trap 'exit 143' HUP TERM
-		tar -xzf "$BASE_DIR/"{{MigrationBundle.Quote(archive)}} -C "$WORK_DIR"
+		tar -xzf "$BASE_DIR/"{{ShellUtility.QuoteArgument(archive)}} -C "$WORK_DIR"
 		set +e
 		sh "$WORK_DIR/migrate.sh" "$ACTION" "$STATE_DIR"
 		RESULT=$?

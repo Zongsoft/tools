@@ -21,6 +21,18 @@ public sealed class ContainerBundleBuilderTest : IDisposable
 	public ContainerBundleBuilderTest() => Directory.CreateDirectory(_root);
 	public void Dispose() => Directory.Delete(_root, true);
 
+	[Fact]
+	public async Task RejectsTruncatedExecutorBeforeConnectingToEngine()
+	{
+		var manifest = this.CreateManifest("offline");
+		File.WriteAllBytes(Path.Combine(_root, "executor"), [0x7f, 0x45, 0x4c, 0x46]);
+		var runner = new BuildRunner();
+
+		var exception = await Assert.ThrowsAsync<ContainerizationException>(() => this.CreateBuilder(runner).BuildAsync(manifest, TestContext.Current.CancellationToken));
+		Assert.Equal(3, exception.Code);
+		Assert.Empty(runner.Calls);
+	}
+
 	[Theory]
 	[InlineData("offline", null)]
 	[InlineData("online", null)]
@@ -29,6 +41,7 @@ public sealed class ContainerBundleBuilderTest : IDisposable
 	public async Task BuildsFlatDeliveryWithIdenticalManifestAndVerifiedInventoryAsync(string mode, string serviceImaging)
 	{
 		var manifest = this.CreateManifest(mode);
+		Files.Write(Path.Combine(_root, "zh-Hans", "containerizer.resources.dll"), "stale resources");
 		if(serviceImaging != null)
 			manifest.Components[0]["imaging"] = serviceImaging;
 		manifest.Components[0]["tag"] = "8.10.2";
@@ -49,8 +62,7 @@ public sealed class ContainerBundleBuilderTest : IDisposable
 		Assert.Contains("目标系统：", readmeZhHans);
 		Assert.Contains("Services: redis@8.10.2.", readme);
 		Assert.Contains("服务：redis@8.10.2。", readmeZhHans);
-		Assert.True(File.Exists(Path.Combine(unpacked, "zh-Hans", "containerizer.resources.dll")));
-		Assert.False(File.Exists(Path.Combine(unpacked, "zh-Hans", "zh-Hans", "containerizer.resources.dll")));
+		Assert.False(Directory.Exists(Path.Combine(unpacked, "zh-Hans")));
 		Assert.Equal(File.ReadAllBytes(manifest.ManifestPath), File.ReadAllBytes(Path.Combine(unpacked, Path.GetFileName(manifest.ManifestPath))));
 
 		var recorded = ContainerManifest.Read(manifest.ManifestPath);
@@ -93,7 +105,7 @@ public sealed class ContainerBundleBuilderTest : IDisposable
 		Assert.Contains(node.Files, file => file.Path == Path.GetFileName(manifest.ManifestPath) && file.Hash == node.SourceHash);
 		Assert.Contains(node.Files, file => file.Path == "README.md");
 		Assert.Contains(node.Files, file => file.Path == "README.zh-Hans.md");
-		Assert.Contains(node.Files, file => file.Path == "zh-Hans/containerizer.resources.dll");
+		Assert.DoesNotContain(node.Files, file => file.Path.StartsWith("zh-Hans/", StringComparison.Ordinal));
 		Assert.All(node.Files, file =>
 		{
 			Assert.Equal(file.Hash, Files.Hash(Files.ResolveRelativePath(unpacked, file.Path)));
@@ -110,6 +122,162 @@ public sealed class ContainerBundleBuilderTest : IDisposable
 		Assert.True(File.Exists(replayArchive));
 		Assert.False(File.Exists(Path.Combine(replay["output"], ".settings")));
 		Assert.Equal(defaults, File.ReadAllBytes(Path.Combine(manifest["output"], ".settings")));
+	}
+
+	[Fact]
+	public async Task InitializationDependenciesSurvivePackingAndReplayAsync()
+	{
+		var manifest = this.CreateManifest("online");
+		var prefix = Path.Combine(_root, "example(migrate)@1.0_linux-x64");
+		File.WriteAllText(prefix + ".tar.gz", "migration fixture");
+		File.WriteAllText(prefix + ".sh", "launcher fixture");
+		manifest.Migrations.Add(new() { Archive = prefix + ".tar.gz", Dependencies = ["redis:healthy"], Provides = ["redis:initialized"] });
+		manifest.Components.Add(new() { Name = "client", ["template"] = "redis", ["settings"] = "port=none", ["dependencies"] = "redis:initialized" });
+
+		var archive = await this.CreateBuilder(new BuildRunner()).BuildAsync(manifest, TestContext.Current.CancellationToken);
+		using var bundle = ContainerBundle.Open(archive);
+		var replay = ManifestFactory.Create(CreateContext(manifest.ManifestPath, "--output:replay"));
+		var rebuilt = await this.CreateBuilder(new BuildRunner()).BuildAsync(replay, TestContext.Current.CancellationToken);
+		using var second = ContainerBundle.Open(rebuilt);
+
+		foreach(var item in new[] { bundle, second })
+		{
+			var migration = Assert.Single(item.Plan.Migrations);
+			Assert.Equal(["redis:healthy"], migration.Dependencies);
+			Assert.Equal(["redis:initialized"], migration.Provides);
+			Assert.Equal("redis", Assert.Single(item.Schedule.Groups[0]).Id);
+			Assert.Equal("client", Assert.Single(item.Schedule.Groups[1]).Id);
+		}
+	}
+
+	[Theory]
+	[InlineData("none", null, "redis:6379")]
+	[InlineData("16379", null, "redis:6379")]
+	[InlineData("16379", "format=redis://${address}/${settings:database}", "redis://redis:6379/1")]
+	public async Task ServiceReferenceFormatSurvivesBundleVerificationAndReplayAsync(string publication, string format, string expected)
+	{
+		var manifest = this.CreateManifest("online");
+		manifest.Components[0]["settings"] = $"port={publication};storage=temporary";
+		manifest.Components.Add(new() { Name = "client", ["template"] = "client.template", ["environment!ENDPOINT"] = "redis" });
+		File.WriteAllText(Path.Combine(_root, "client.template"), $$"""
+			version=1
+			image=docker.io/library/redis
+			command=["client"]
+			health=["CMD","true"]
+
+			[settings cache]
+			reference=redis
+			port=default
+			environment=ENDPOINT
+			argument=--connect
+			{{format}}
+
+			[settings database]
+			default=1
+			""");
+
+		var archive = await this.CreateBuilder(new BuildRunner()).BuildAsync(manifest, TestContext.Current.CancellationToken);
+		using var bundle = ContainerBundle.Open(archive);
+		var server = bundle.Plan.Services.Single(item => item.Id == "redis");
+		Assert.Equal(["redis"], bundle.Plan.Services.Single(item => item.Id == "client").Dependencies);
+
+		if(publication == "none")
+			Assert.Empty(server.Ports);
+		else
+			Assert.Equal(16379, Assert.Single(server.Ports).Host);
+
+		using var compose = JsonDocument.Parse(File.ReadAllText(Path.Combine(bundle.Directory, "compose.yaml")));
+		var services = compose.RootElement.GetProperty("services");
+		Assert.Equal(publication != "none", services.GetProperty("redis").TryGetProperty("ports", out _));
+		var client = services.GetProperty("client");
+		Assert.Equal(expected, client.GetProperty("environment").GetProperty("ENDPOINT").GetString());
+		Assert.Equal(["client", "--connect", expected], client.GetProperty("command").EnumerateArray().Select(item => item.GetString()));
+
+		var replay = ManifestFactory.Create(CreateContext(manifest.ManifestPath, "--output:replay"));
+		Assert.Equal("redis", replay.Components[1].Settings["cache"]);
+		Assert.Equal("redis", replay.Components[1]["environment!ENDPOINT"]);
+		var rebuilt = await this.CreateBuilder(new BuildRunner()).BuildAsync(replay, TestContext.Current.CancellationToken);
+		using var second = ContainerBundle.Open(rebuilt);
+		Assert.Equal(bundle.Plan.Services[1].ConfigurationHash, second.Plan.Services[1].ConfigurationHash);
+	}
+
+	[Fact]
+	public async Task ReadOnlyConfigurationPreservesSourceAndCleansUpWorkspaceAsync()
+	{
+		var manifest = this.CreateManifest("offline");
+		var file = new FileInfo(Path.Combine(_root, "ca.crt"));
+		File.WriteAllText(file.FullName, "test certificate");
+		manifest.Components[0]["file!/etc/tls/ca.crt"] = "./ca.crt";
+		var runner = new BuildRunner();
+		file.IsReadOnly = true;
+
+		try
+		{
+			var archive = await this.CreateBuilder(runner).BuildAsync(manifest, TestContext.Current.CancellationToken);
+			using var bundle = ContainerBundle.Open(archive);
+			var mount = Assert.Single(bundle.Plan.Services[0].Mounts, item => item.ReadOnly);
+			Assert.Equal("test certificate", File.ReadAllText(Path.Combine(bundle.Directory, mount.Source)));
+			Assert.False(Directory.Exists(runner.Workspace));
+			file.Refresh();
+			Assert.True(file.IsReadOnly);
+		}
+		finally
+		{
+			file.IsReadOnly = false;
+		}
+	}
+
+	[Theory]
+	[InlineData("debian@13", null)]
+	[InlineData("rocky@9", "z")]
+	public async Task SharedDataSurvivesPackagingAndReplayAsync(string distribution, string label)
+	{
+		var manifest = this.CreateManifest("online");
+		manifest["distribution"] = distribution;
+		manifest["bootstrap"] = "existing";
+		manifest.Components[0]["data!/var/log/site"] = "access";
+		manifest.Components.Add(new() { Name = "observer", ["template"] = "redis", ["settings"] = "port=none", ["data!/logs"] = "redis:access" });
+
+		var archive = await this.CreateBuilder(new BuildRunner()).BuildAsync(manifest, TestContext.Current.CancellationToken);
+		using var bundle = ContainerBundle.Open(archive);
+		var writer = Assert.Single(bundle.Plan.Services[0].Mounts, mount => mount.Shared);
+		var reader = Assert.Single(bundle.Plan.Services[1].Mounts, mount => mount.Shared);
+		Assert.Equal(label, writer.Selinux);
+		Assert.Equal(label, reader.Selinux);
+		Assert.Equal(writer.Source, reader.Source);
+		Assert.DoesNotContain(bundle.Plan.Files, file => file.Path.Contains(".shared/", StringComparison.Ordinal));
+
+		using var compose = JsonDocument.Parse(File.ReadAllText(Path.Combine(bundle.Directory, "compose.yaml")));
+		var services = compose.RootElement.GetProperty("services");
+
+		foreach(var name in new[] { "redis", "observer" })
+		{
+			var volumes = services.GetProperty(name).GetProperty("volumes").EnumerateArray();
+			var volume = Assert.Single(volumes, item => item.GetProperty("source").GetString() == writer.Source);
+			Assert.Equal(name == "observer", volume.GetProperty("read_only").GetBoolean());
+			Assert.False(volume.GetProperty("bind").GetProperty("create_host_path").GetBoolean());
+		}
+
+		var replay = ManifestFactory.Create(CreateContext(manifest.ManifestPath, "--output:replay"));
+		Assert.Equal("redis:access", replay.Components[1]["data!/logs"]);
+		var rebuilt = await this.CreateBuilder(new BuildRunner()).BuildAsync(replay, TestContext.Current.CancellationToken);
+		using var second = ContainerBundle.Open(rebuilt);
+		Assert.Equal(bundle.Plan.Services[1].ConfigurationHash, second.Plan.Services[1].ConfigurationHash);
+	}
+
+	[Fact]
+	public async Task BuildUsesTemplateTagForImageLookupAndBackfillAsync()
+	{
+		var manifest = this.CreateManifest("online");
+		File.WriteAllText(Path.Combine(_root, "cache.template"), "version=1\nimage=docker.io/library/redis\ntag=8.4\nhealth=[\"CMD\",\"true\"]\n");
+		manifest.Components[0]["template"] = "cache.template";
+		var runner = new BuildRunner();
+
+		await this.CreateBuilder(runner).BuildAsync(manifest, TestContext.Current.CancellationToken);
+
+		Assert.Contains(runner.Calls, arguments => arguments.Take(2).SequenceEqual(["image", "inspect"]) && arguments[^1] == "docker.io/library/redis:8.4");
+		Assert.Equal("8.4", Assert.Single(ContainerManifest.Read(manifest.ManifestPath).Components)["tag"]);
+		Assert.Equal("[redis]\r\ntag=8.4\r\n", File.ReadAllText(Path.Combine(manifest["output"], ".settings")));
 	}
 
 	[Theory]
@@ -358,6 +526,78 @@ public sealed class ContainerBundleBuilderTest : IDisposable
 		Assert.DoesNotContain(runner.Calls, arguments => arguments.Contains("prune") || arguments.Contains("--force") || arguments.Contains("-f"));
 	}
 
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task ExistingEngineAcceptsPortableOrCustomTargetsWithoutLoadingProfilesAtTheSiteAsync(bool constrained)
+	{
+		var manifest = this.CreateApplication("podman");
+		var folder = Directory.CreateDirectory(Path.Combine(_root, ".containerizer", "distributions"));
+		var profile = Path.Combine(folder.FullName, "special.profile");
+		File.WriteAllText(profile, "versions=42,41\naliases=custom\nformat=rpm\nmanager=dnf\nimage=example.com/local:${version}\n[release]\nID=custom\nVERSION_ID=${version}.*\nVARIANT_ID=server\n");
+		manifest["bootstrap"] = "existing";
+		manifest["distribution"] = constrained ? "custom" : null;
+		manifest["upstream"] = "debian@12";
+		var runner = new BuildRunner();
+		var archive = await this.CreateBuilder(runner).BuildAsync(manifest, TestContext.Current.CancellationToken);
+		File.Delete(profile);
+
+		using var bundle = ContainerBundle.Open(archive);
+		var plan = bundle.Plan;
+		Assert.Equal("existing", plan.Bootstrap.Mode);
+		Assert.Empty(plan.Bootstrap.Packages);
+		Assert.Contains(runner.Calls, args => args.Contains("docker.io/library/debian:12"));
+		Assert.DoesNotContain(runner.Calls, args => args.Contains("example.com/local:42"));
+		Assert.DoesNotContain(plan.Files, file => file.Path.EndsWith(".profile", StringComparison.Ordinal));
+
+		var release = new Dictionary<string, string> { ["ID"] = "custom", ["VERSION_ID"] = "42.4", ["VARIANT_ID"] = "server" };
+		Assert.True(plan.MatchesDistribution(release));
+		release["VARIANT_ID"] = "desktop";
+		Assert.Equal(!constrained, plan.MatchesDistribution(release));
+		Assert.Equal(constrained ? "dnf" : null, plan.Target?.Manager);
+		Assert.Equal(constrained ? "special@42_x64" : null, plan.Bootstrap.Profile);
+		Assert.Equal(constrained ? "example.com/local:42" : null, plan.Target?.Image);
+	}
+
+	[Theory]
+	[InlineData("alinux@3", "Z")]
+	[InlineData("alinux@4", "Z")]
+	[InlineData("debian@13", null)]
+	[InlineData("ubuntu@22.04", null)]
+	[InlineData("ubuntu@26.04", null)]
+	[InlineData("centos@10", "Z")]
+	[InlineData("oracle@10", "Z")]
+	[InlineData("amazon@2023", "Z")]
+	[InlineData("tencentos@4", "Z")]
+	[InlineData("openeuler@24.03", "Z")]
+	[InlineData("anolis@8", "Z")]
+	[InlineData("anolis@23", "Z")]
+	[InlineData("fedora@45", "Z")]
+	[InlineData(null, "Z")]
+	public async Task ExistingEngineBundleSkipsCollectionAndUsesTargetMountLabelsAsync(string target, string label)
+	{
+		this.CreateManifest("offline");
+		var input = Path.Combine(_root, "input.container");
+		File.WriteAllText(Path.Combine(_root, "settings.txt"), "sample");
+		var constraint = target == null ? "" : $"distribution={target}\nbootstrap=existing\n";
+		File.WriteAllText(input, $"name=example\nversion=1.0\nsource=.\noutput=delivery\n{constraint}engine=podman\n[worker]\nimage=team/worker:dev\nhealth=[\"CMD\",\"true\"]\nfile!/app/settings.txt=./settings.txt\n");
+		var manifest = ManifestFactory.Create(CreateContext(input));
+		var runner = new BuildRunner();
+		var archive = await this.CreateBuilder(runner).BuildAsync(manifest, TestContext.Current.CancellationToken);
+		var directory = Path.Combine(_root, "unpacked");
+		Files.Extract(archive, directory);
+		using var bundle = ContainerBundle.Open(directory);
+
+		Assert.Equal(target, bundle.Plan.Distribution);
+		Assert.Equal(target == null ? null : $"{target}_x64", bundle.Plan.Bootstrap.Profile);
+		Assert.Equal("existing", bundle.Plan.Bootstrap.Mode);
+		Assert.Empty(bundle.Plan.Bootstrap.Packages);
+		Assert.False(Directory.Exists(Path.Combine(directory, "packages")));
+		Assert.Equal(label, Assert.Single(Assert.Single(bundle.Plan.Services).Mounts).Selinux);
+		Assert.Contains("bootstrap=existing", File.ReadAllText(Path.Combine(directory, "README.md")), StringComparison.Ordinal);
+		Assert.DoesNotContain(runner.Calls, args => args[0] is "build" or "cp" or "pull");
+	}
+
 	private ContainerBundleBuilder CreateBuilder(BuildRunner runner, Action<CommandOutletContent> error = null) => new(runner, Path.Combine(_root, "cache"), Path.Combine(_root, "executor"), output: _ => { }, error: error);
 
 	[Theory]
@@ -398,6 +638,29 @@ public sealed class ContainerBundleBuilderTest : IDisposable
 		Assert.Equal("test image archive", File.ReadAllText(Files.ResolveRelativePath(unpacked, application.Image.Archive)));
 		Assert.Contains(runner.Calls, arguments => arguments.Contains("--output") && arguments[^1] == application.Image.Id);
 		Assert.Contains(runner.Calls, arguments => arguments.Take(2).SequenceEqual(["image", "inspect"]) && arguments[^1] == application.Image.Id);
+	}
+
+	[Fact]
+	public async Task ManagedIngressCanShareLogsWithAnEarlierInfrastructureServiceAsync()
+	{
+		var manifest = this.CreateApplication("podman");
+		manifest.Components[0]["dependences"] = "nginx";
+		manifest.Components[1]["data!/logs"] = "nginx:access";
+		manifest.Components.Add(new() { Name = "nginx", ["data!/var/log/site"] = "access" });
+		var document = WebFixtures.CreateDocument(new WebFixtures.Site("api", ["http://0.0.0.0:80"]));
+		WebFixtures.WritePackage(manifest.Components[0]["package"], "application", document, WebFixtures.Template(document));
+		manifest.Normalize();
+
+		var archive = await this.CreateBuilder(new BuildRunner()).BuildAsync(manifest, TestContext.Current.CancellationToken);
+		using var bundle = ContainerBundle.Open(archive);
+		var ingress = Assert.Single(bundle.Plan.Services, service => service.Kind == "ingress");
+		var observer = Assert.Single(bundle.Plan.Services, service => service.Kind == "infrastructure");
+		var writer = Assert.Single(ingress.Mounts, mount => mount.Shared);
+		Assert.Equal("/var/log/site", writer.Target);
+		Assert.Equal(writer.Source, Assert.Single(observer.Mounts, mount => mount.Shared).Source);
+		Assert.Empty(observer.Dependencies);
+		Assert.Equal(["application"], ingress.Dependencies);
+		Assert.Contains(ingress.Mounts, mount => mount.Target == "/etc/nginx/containerizer/application.conf" && mount.ReadOnly);
 	}
 
 	[Theory]
@@ -565,9 +828,6 @@ public sealed class ContainerBundleBuilderTest : IDisposable
 		header[18] = 62;
 
 		File.WriteAllBytes(Path.Combine(_root, "executor"), header);
-		var resources = Path.Combine(_root, "zh-Hans", "zh-Hans");
-		Directory.CreateDirectory(resources);
-		File.WriteAllText(Path.Combine(resources, "containerizer.resources.dll"), "localized executor resources");
 
 		var input = Path.Combine(_root, "input.container");
 		File.WriteAllText(input, "name=example\r\nversion=1.0\r\ndistribution=debian\r\nengine=podman\r\nimaging=" + mode + "\r\nbootstrap=" + mode + "\r\n[redis]\r\nenvironment!LITERAL=literal \\${NOT_A_VARIABLE} \\${NOT_A_VARIABLE}\r\n");
@@ -576,6 +836,8 @@ public sealed class ContainerBundleBuilderTest : IDisposable
 		Directory.CreateDirectory(Path.Combine(imported, "packages"));
 		var package = Path.Combine(imported, "packages", "engine.deb");
 		File.WriteAllText(package, "test package");
+		var compose = Path.Combine(imported, "packages", "plugin.deb");
+		File.WriteAllText(compose, "test plugin");
 		File.WriteAllText(Path.Combine(imported, "packages", "metadata.tsv"), "fixture metadata");
 
 		Files.Save(Path.Combine(imported, "bootstrap.lock.json"), new BootstrapPlan
@@ -584,7 +846,11 @@ public sealed class ContainerBundleBuilderTest : IDisposable
 			EngineVersion = "test",
 			ComposeVersion = "test",
 			Metadata = "packages/metadata.tsv",
-			Packages = [new() { Name = "docker-ce", Version = "test", Architecture = "amd64", Url = "https://example.com/engine.deb", Path = "packages/engine.deb", Hash = Files.Hash(package), Length = new FileInfo(package).Length }],
+			Packages =
+			[
+				new() { Name = "docker-ce", Version = "test", Architecture = "amd64", Url = "https://example.com/engine.deb", Path = "packages/engine.deb", Hash = Files.Hash(package), Length = new FileInfo(package).Length },
+				new() { Name = "docker-compose-plugin", Version = "test", Architecture = "amd64", Url = "https://example.com/plugin.deb", Path = "packages/plugin.deb", Hash = Files.Hash(compose), Length = new FileInfo(compose).Length },
+			],
 		}, ProtocolJson.Default.BootstrapPlan);
 
 		var result = ManifestFactory.Create(CreateContext("redis", "--name:example", "--version:1.0", "--distribution:debian", "--engine:podman", "--imaging:" + mode, "--bootstrap:" + mode, "--source:" + _root, "--output:delivery"));

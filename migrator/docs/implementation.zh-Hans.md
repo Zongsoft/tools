@@ -1,6 +1,6 @@
 # 升迁实现说明
 
-hosting 的 `migrate.cmd` 是生成端交互包装，将工作目录固定为 hosting 根目录，产物输出到直属 `.migration/`。这个目录仅用于存放归档及外部脚本；`MigrationBundle` 写入的归档条目仍直接位于根部及 `.artifacts/`。packager 只按最终 Edition、版本、RID 定位产物，并显式传入安装状态目录；migrator 不负责宿主编译、插件部署或源版本回写。示例及脚本参数见 [hosting 脚本衔接](../README.zh-Hans.md#hosting-脚本衔接)。
+hosting 的 `migrate.cmd` 是生成端交互包装，将工作目录固定为 hosting 根目录，产物输出到直属 `.migration/`。这个目录仅用于存放归档及外部脚本，归档内没有 `.migration/` 包装目录。packager 只按最终 Edition、版本、RID 定位产物，并显式传入安装状态目录；migrator 不负责宿主编译、插件部署或源版本回写。示例及脚本参数见 [hosting 脚本衔接](../README.zh-Hans.md#hosting-脚本衔接)。
 
 数据库配置由 MigrationLoader.Databases 解析。[Zongsoft.Core](https://github.com/Zongsoft/framework/tree/main/Zongsoft.Core) 决定条目及导入覆盖；无导入的本地 [Zongsoft.Core](https://github.com/Zongsoft/framework/tree/main/Zongsoft.Core) 视图提供声明位置，用于还原跨库事件顺序和真正的空段；有效条目保留首次位置和最终来源。Provider.Prepare 在指纹计算前补齐建库默认值。Databases 保存管理员参数、有效设置、用户；有序 Steps 以 DatabaseIndex 引用 Databases 数组位置（从零开始），只有引用目标入计划。执行器先验证所有 SQL，再全部建库、全部建账号及映射、执行任务、追加授权。已有设置/密码不变。数据库 pending 仅保存目标和设置摘要，恢复未完成的新库配置。Amazon S3 保留既有解析执行路径，详见[数据库指南](../README.zh-Hans.md#database-configuration)。
 
@@ -34,9 +34,9 @@ executor 使用显式工厂选择六种数据库或 Amazon S3，实现连接、�
 
 外部脚本与归档使用同一前缀 `<name>[-<edition>](migrate)@<version>_<RID>`，name 原样使用，无 Edition 时省略对应部分，仅扩展名不同。计划名称及默认状态目录保留既有升迁后缀规范化规则，以复用持久状态。脚本写入确切归档名、无版本状态名及计划指纹；第二参数可覆盖状态目录。check 只比较 ready；apply/status 创建临时目录，直接解压归档到该目录，调用根目录的 `migrate.sh` 或 `migrate.cmd` 入口传入动作和持久状态目录，返回执行器退出码并清理临时目录。packager 的安装脚本与 systemd drop-in 均调用这个外部入口，不理解 SQL 或计划字段。
 
-两个产物通过 `tools/.shared/ArtifactPublisher.cs` 先写入输出目录下的私有暂存目录，再备份/替换目标；异常恢复原输出。该类也供其他工具的单文件写入和复制使用，单文件直接原子替换。生成端还链接共享的变量和 `Utility.cs`，后者与本项目的 `partial Utility` 合并编译；不生成共享 DLL，也不改变执行器协议。归档根目录直接放置 `migration.json`、`id`、内部入口、原生执行器及依赖；SQL 路径为 `.artifacts/<provider>/<序号>.sql`，相对于解压根目录。执行器以计划所在目录为根，只允许读取其 `.artifacts/` 子树中的脚本。路径参与计划指纹，生成端、启动脚本与执行器必须采用同一布局。归档中的 migration.json 权限为 0600，其他数据 0644，入口 0755。Unix 下外部归档 0600，脚本 0755。归档仍可能含普通 `Password` 或 Amazon S3 凭据，应限制访问。
+两个产物通过 `tools/.shared/ArtifactPublisher.cs` 先写入输出目录下的私有暂存目录，再备份/替换目标；异常恢复原输出。该类也供其他工具的单文件写入和复制使用，单文件直接原子替换。`MigrationBundle` 为计划计算一次指纹，归档中的 `id` 和外部启动脚本使用同一值。归档根目录存放 `migration.json`、`id` 和内部入口。`MigrationBundle` 将所选 RID 的原生发布文件整体映射到 `.library/`，保留相对路径。Windows 的 `migrate.cmd` 从该目录启动执行器，DLL 与可执行文件位于同一目录。SQL 路径为 `.artifacts/<provider>/<序号>.sql`，相对于解压根目录。执行器以计划所在目录为根，只允许读取其 `.artifacts/` 子树中的脚本。路径参与计划指纹，生成端、启动脚本与执行器必须采用同一布局。归档中的 migration.json 权限为 0600，其他数据 0644，入口 0755。Unix 下外部归档 0600，脚本 0755。归档仍可能含普通 `Password` 或 Amazon S3 凭据，应限制访问。
 
-Linux 运行需要 glibc >=2.34、libgcc、libstdc++、zlib、ICU、OpenSSL、CA 证书，部分认证需要 Kerberos/GSSAPI；Shell 需要 sh、tar/gzip、核心工具和 cmp。Windows 需要系统 PowerShell、tar.exe 和发行目录内的原生 DLL。目标机无需 .NET。AOT 不启用 invariant globalization，保留中英文资源；原生产物位于 `executor/src/bin/<配置>/net11.0/<RID>/publish/`，同级 logs/ 和 symbols/ 分别保存日志/架构检查及符号。普通构建和独立发布通过文件链接收录到程序目录的 .migrator/<RID>/；NuGet 制包仅在 tools/.migrator/<RID>/ 保存一份，并移除包内各框架的重复副本。MigrationBundle 先检查程序目录的 .migrator/，该目录不存在时定位 tools/<TFM>/any/ 上两级的共享目录。不向源码目录写入原生产物。第三方 AOT 警告保留并审查，不屏蔽。
+Linux 需要匹配的 CPU 架构、允许执行程序的临时目录、POSIX sh、tar/gzip 和基本命令行工具。Shell 命令替换会去掉末尾换行，因此 Linux 入口先用 `wc -c` 检查字节数，再用 `cat` 读取标记并比较指纹。TLS 使用目标环境的证书信任配置。涉及 Kerberos/GSSAPI 等额外原生库的认证方式需要单独验证。Windows 需要系统 PowerShell、tar.exe 和发行目录内的原生 DLL。目标机无需 .NET。AOT 不启用 invariant globalization，保留中英文资源；原生产物位于 `executor/src/bin/<配置>/net11.0/<RID>/publish/`，同级 logs/ 和 symbols/ 分别保存日志/架构检查及符号。普通构建和独立发布通过文件链接收录到程序目录的 .migrator/<RID>/；NuGet 制包仅在 tools/.migrator/<RID>/ 保存一份，并移除包内各框架的重复副本。MigrationBundle 先检查程序目录的 .migrator/，该目录不存在时定位 tools/<TFM>/any/ 上两级的共享目录。不向源码目录写入原生产物。第三方 AOT 警告保留并审查，不屏蔽。
 
 通用包版本由仓库根 Directory.Packages.props 管理；数据库驱动与 AWS SDK 在执行器项目通过 VersionOverride 维护。所有项目使用根 Directory.Packages.props 指定的 CodeAnalysis 版本，严格构建之外运行 IDE0049 verify。资源使用 ResXFileCodeGenerator；不编写本地化测试。普通构建不依赖 packager，也不启动容器。
 
@@ -46,18 +46,19 @@ MigrationPlan 使用 Name 保存规范升迁名称，状态文件对应 name；�
 
 构建脚本位于 executor/build：
 
-- `setup.sh`：仅在专用 Rocky Linux 9 x64 容器中准备环境；安装编译工具与开发库，下载并校验脚本中配置版本的 .NET SDK，解包 ARM64 RPM 到 /aot/sysroots/linux-arm64，提供交叉编译所需头文件、库及启动目标文件。缓存保留在 /aot，不执行 ARM64 软件包的安装脚本。
-- `clang-arm64.sh`：ARM64 交叉编译的 clang 包装入口；禁用宿主默认 clang 配置，指定 ARM64 sysroot 中的 GCC 目录，并透传编译参数。它由 publish.sh 配合 SysRoot 和 CppCompilerAndLinker 使用，避免链接到宿主 x64 工具链。
-- `publish.sh`：Linux x64/arm64 编译缓存保留在容器 /aot；校验完成后，将完整发布产物复制到工作区中 executor 对应的 publish/ 目录，符号单独存放。
+- [公共 Alpine 初始化脚本](../../.shared/setup-alpine.sh)校验 musl SDK，通过签名 APK 仓库准备 x64 构建工具和 ARM64 Sysroot。两个工具各自使用独立的 Pod 和缓存。[公共发布函数](../../.shared/native-aot.sh)将交付目录 `linux-x64`、`linux-arm64` 映射到 `linux-musl-*` 构建目标，每次使用新的中间目录并检查 ELF 文件。
+- [Migrator 发布脚本](../executor/build/publish.sh)选用 SQLite 的 musl 原生库，按托管包版本和目标架构选择 [DuckDB 官方 musl 归档](https://github.com/duckdb/duckdb/releases)，校验 SHA-256 后解压。Full 包自带的 Linux 二进制文件面向 glibc，不进入升迁包。
+- 每份 Linux 归档自带 `ld-musl`、C++ 运行库、zlib、OpenSSL、ICU 库及完整数据，第三方许可文件随包放入 `.library/licenses/`。发布时检查程序解释器、每个 ELF 文件的架构及各库的直接依赖是否齐备。libc 由加载器自身提供，符号文件单独存放。
+- 制作端检查加载器和执行器的 ELF 头，两者的权限均为 0755。内部 `migrate.sh` 将 `ICU_DATA` 和 `ld-musl` 的 `--library-path` 都指向解压目录下的 `.library/`，在 glibc 和 musl 主机上均保留数据库驱动的区域性支持和 `zh-Hans` 资源。运行时应保留完整目录，通过脚本启动。随包运行库更新后需重新构建并交付。
 - `publish.ps1`：在 Windows 本机使用 SDK 默认 publish/ 目录发布 win-x64 执行器，检查 PE 架构并分离符号文件。
 
 这些脚本只服务于构建，不随升迁包在目标机执行。
 
 ## Native AOT 验证
 
-原生发布后检查 ELF/PE 架构、依赖文件、全球化资源及 Linux 执行权限。使用无 .NET 的隔离目标验证 SQLite/DuckDB 的 apply/status/check、重复执行、失败重试、锁、临时目录清理及跨版本状态。ARM64 可只检查编译产物与架构。
+原生发布后检查 ELF/PE 架构、依赖文件、全球化资源及 Linux 执行权限。Linux x64 构建在 `C` 和 `zh_CN.UTF-8` 两种环境中无参数启动原生执行器，要求两次都返回 2 并以对应语言输出用法。使用无 .NET 和系统 ICU 的隔离 Linux 目标验证 SQLite/DuckDB 的 apply/status/check、重复执行、失败重试、锁、临时目录清理及跨版本状态。ARM64 的交叉编译、QEMU 模拟运行和真机验证分开记录。
 
-固定版本依赖包含裁剪和动态代码警告，涉及 SqlClient 的诊断载荷、反射配置、SQL CLR 类型及参数转换，ConfigurationManager 的反射，以及 DuckDB 的复杂集合/结构转换、MySqlConnector 的诊断路径。完整日志位于 `executor/src/bin/<Configuration>/net11.0/<RID>/logs/publish.log`。保留并逐项审查警告；普通构建成功或原生文件生成成功均不能证明驱动高级功能可用。网络认证、复杂数据类型及真实 Amazon S3 服务需按实际使用场景验证。
+Native AOT 的裁剪和动态代码警告涉及 SqlClient、ConfigurationManager、DuckDB 和 Zongsoft.Core 的反射调用。完整日志位于 `executor/src/bin/<Configuration>/net11.0/<RID>/logs/publish.log`。保留并逐项审查警告；普通构建成功或原生文件生成成功均不能证明驱动高级功能可用。网络认证、复杂数据类型及真实 Amazon S3 服务需按实际使用场景验证。
 
 生成端回归覆盖输入、SQL 批次、命名、覆盖恢复和进程交接；执行器回归覆盖计划校验、数据库执行、状态、Amazon S3 pending 及 TDengine 会话。命令见 [README](../README.zh-Hans.md#build-and-test)。
 
@@ -110,7 +111,7 @@ Steps 以数组位置标识，不保存独立 Id：数组位置决定执行顺�
 | `Databases[].Users[].Host` | 字符串? | MySQL 账号主机，默认 `%`；其他 provider 省略。 |
 | `Steps[].Scripts` | 数组 | 数据库任务的有序批次列表；Amazon S3 任务为 `[]`。 |
 | `Steps[].Scripts[].Path` | 字符串 | 相对于升迁归档解压根目录的批次路径，例如 `.artifacts/mysql/1.sql`。同类任务共享目录和连续编号。 |
-| `Steps[].Scripts[].Checksum` | 字符串 | 包内批次实际 UTF-8 字节的 SHA-256，使用大写十六进制；执行前校验内容完整性。 |
+| `Steps[].Scripts[].Checksum` | 字符串 | 包内批次实际 UTF-8 字节的 SHA-256，使用大写十六进制。执行器在执行前按流读取文件并校验。 |
 | `Steps[].Buckets` | 数组 | Amazon S3 任务的桶描述列表；数据库任务为 `[]`。 |
 | `Steps[].Buckets[].Name` | 字符串 | Bucket 名称，例如 hosting 的 `attachments`。 |
 | `Steps[].Buckets[].Public` | 布尔值 | `true` 表示配置公共读取策略；`false` 表示私有桶。 |

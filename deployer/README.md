@@ -220,7 +220,9 @@ Variable values may reference other values recursively, regardless of command-op
 
 NuGet-related parameters can be specified via command options, environment variables or `.env` files:
 - `NuGet_Server` indicates the NuGet server information, the default value is: `https://api.nuget.org/v3/index.json`.
-- `NuGet_Packages` indicates the directory of NuGet packages, the default value is: `%USERPROFILE%/.nuget/packages`.
+- `NuGet_Packages` sets the local package cache. It defaults to `%USERPROFILE%/.nuget/packages`.
+
+On Windows, `NUGET_PACKAGES`, `NuGet_Server` and `USERPROFILE` accept literal paths such as `C:\build\packages`. Deployer converts their separators to `/` before template evaluation. Use `/` in expressions such as `${USERPROFILE}/.nuget/packages`.
 
 ### Source paths, imports, and hosting
 

@@ -82,12 +82,17 @@ internal static class ManifestFactory
 
 			result["source"] = start.Replace('\\', '/');
 			result["output"] = Path.GetFullPath(string.IsNullOrEmpty(result["output"]) ? "." : result["output"], start).Replace('\\', '/');
-			result["architecture"] = string.IsNullOrEmpty(result["architecture"]) ? "x64" : result["architecture"].ToLowerInvariant();
-			result["distribution"] = Distribution.Normalize(result["distribution"]);
+			result["architecture"] = Normalize(result["architecture"], "x64");
+			result["engine"] = Normalize(result["engine"], ContainerEngine.AUTO);
+			result["imaging"] = Normalize(result["imaging"], "offline");
 
-			string[] acquisitionOptions = ["bootstrap", "imaging", "engine"];
-			foreach(var key in acquisitionOptions)
-				result[key] = string.IsNullOrEmpty(result[key]) ? key == "engine" ? ContainerEngine.AUTO : "offline" : result[key].ToLowerInvariant();
+			var hasDistribution = result["distribution"] != null;
+			result["bootstrap"] = Normalize(result["bootstrap"], hasDistribution ? "offline" : "existing");
+
+			if(hasDistribution || result["bootstrap"] != "existing")
+				result["distribution"] = result.GetDistribution(result["distribution"]).Id;
+			if(result["upstream"] != null)
+				result["upstream"] = result.GetDistribution(result["upstream"]).Id;
 
 			ContainerManifest.ValidateIdentity(result["name"]);
 
@@ -96,9 +101,11 @@ internal static class ManifestFactory
 
 			if(result["architecture"] is not ("x64" or "arm64") ||
 			   result["imaging"] is not ("online" or "offline") ||
-			   result["bootstrap"] is not ("online" or "offline") ||
+			   result["bootstrap"] is not ("online" or "offline" or "existing") ||
 			   result["engine"] is not (ContainerEngine.AUTO or ContainerEngine.DOCKER or ContainerEngine.PODMAN))
 				throw new ContainerizationException(2, Properties.Resources.Manifest_3_Message);
+
+			static string Normalize(string value, string fallback) => string.IsNullOrEmpty(value) ? fallback : value.ToLowerInvariant();
 		}
 
 		void SelectVersion()
@@ -130,8 +137,8 @@ internal static class ManifestFactory
 				}
 			}
 
-			for(int index = 0; index < result.Migrations.Count; index++)
-				result.Migrations[index] = result.ResolvePath(result.IsComplete ? result.Migrations[index] : ContainerManifest.Evaluate(result.Migrations[index], evaluator));
+			foreach(var migration in result.Migrations)
+				migration.Archive = result.ResolvePath(result.IsComplete ? migration.Archive : ContainerManifest.Evaluate(migration.Archive, evaluator));
 		}
 
 		void ReadArguments()
@@ -153,7 +160,7 @@ internal static class ManifestFactory
 					else
 					{
 						var input = result.ResolvePath(value);
-						var package = PackageReader.Select(input, result["name"], result["distribution"], result["architecture"]);
+						var package = PackageReader.Select(input, result["name"], result["upstream"] == null ? null : result.GetDistribution(result["upstream"]).Format, result["architecture"]);
 						component = new(package);
 					}
 
@@ -166,11 +173,14 @@ internal static class ManifestFactory
 		{
 			if(options.Contains("migration"))
 			{
+				if(result.Migrations.Any(item => item.IsExplicit))
+					throw new ContainerizationException(2, Properties.Resources.Dependency_Override_Message);
+
 				result.Migrations.Clear();
 				var migration = ContainerManifest.Evaluate(options.GetValue<string>("migration"), evaluator);
 
 				if(!string.IsNullOrEmpty(migration))
-					result.Migrations.AddRange(MigrationInput.Select(result.ResolvePath(migration), result["name"], result["architecture"]));
+					result.Migrations.AddRange(MigrationInput.Select(result.ResolvePath(migration), result["name"], result["architecture"]).Select(path => new ContainerBundlePlan.Migration { Archive = path }));
 			}
 		}
 	}

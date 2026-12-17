@@ -54,13 +54,15 @@ internal sealed partial class DockerHost(InstallationStore store, IProcessRunner
 		if(bundle.Plan.Architecture != target)
 			throw new ContainerizationException(3, Properties.Resources.DockerHost_3_Message);
 
-		var os = File.ReadLines("/etc/os-release").Where(line => line.Contains('=')).Select(line => line.Split('=', 2)).ToDictionary(pair => pair[0], pair => pair[1].Trim('"'), StringComparer.Ordinal);
-		var distribution = bundle.Plan.Distribution.Split('@');
+		if(bundle.Plan.Distribution != null)
+		{
+			var path = File.Exists("/etc/os-release") ? "/etc/os-release" : "/usr/lib/os-release";
+			if(!File.Exists(path))
+				throw new ContainerizationException(3, Properties.Resources.DockerHost_4_Message);
 
-		if(distribution.Length != 2 ||
-		   os.GetValueOrDefault("ID") != distribution[0] ||
-		   !(os.GetValueOrDefault("VERSION_ID") == distribution[1] || distribution[1] == "9" && os.GetValueOrDefault("VERSION_ID")?.StartsWith("9.", StringComparison.Ordinal) == true))
-			throw new ContainerizationException(3, Properties.Resources.DockerHost_4_Message);
+			if(!bundle.Plan.MatchesDistribution(ContainerBundlePlan.TargetSystem.ReadRelease(File.ReadLines(path))))
+				throw new ContainerizationException(3, Properties.Resources.DockerHost_4_Message);
+		}
 
 		var required = bundle.Plan.Files.Sum(file => file.Length) * 3;
 		if(new DriveInfo(Path.GetPathRoot(store.StateRoot)).AvailableFreeSpace < required)

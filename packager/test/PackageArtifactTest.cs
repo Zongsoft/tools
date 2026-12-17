@@ -228,6 +228,28 @@ public sealed class PackageArtifactTest
 	}
 
 	[Fact]
+	public void Tar_RootFileNamesRemainLiteralInBothScripts()
+	{
+		using var directory = new MigrationTestDirectory();
+		directory.Write("source/config/$HOME-`name`.conf", "settings");
+		var source = Path.Combine(directory.Path, "source");
+		var package = CreatePackage("tar", source);
+		package.Entries.Load(source, ["config:/etc/example"]);
+		var output = Directory.CreateDirectory(Path.Combine(directory.Path, "output")).FullName;
+
+		package.Pack(output, true);
+
+		var entries = ReadArchive(Path.Combine(output, package.FileName), "tar");
+		Assert.Contains(entries, entry => entry.Name == ".root/etc/example/$HOME-`name`.conf");
+
+		foreach(var name in new[] { "install.sh", "uninstall.sh" })
+		{
+			var script = Encoding.UTF8.GetString(Assert.Single(entries, entry => entry.Name == name).Content);
+			Assert.Contains(@"etc/example/\$HOME-\`name\`.conf", script);
+		}
+	}
+
+	[Fact]
 	public void Tar_RootDirectoryAlias_UsesNonrecursiveRemoval()
 	{
 		using var directory = new MigrationTestDirectory();

@@ -109,17 +109,8 @@
   <data name="ParameterUnknown.Message" xml:space="preserve">
     <value>Unknown parameter '{0}' for '{1}'.</value>
   </data>
-  <data name="TrustServerCertificateUnsupported.Message" xml:space="preserve">
-    <value>TrustServerCertificate is only supported by mssql.</value>
-  </data>
   <data name="S3ServerInvalid.Message" xml:space="preserve">
     <value>Invalid S3 Server URI.</value>
-  </data>
-  <data name="DatabasePathInvalid.Message" xml:space="preserve">
-    <value>Database must be an absolute path for the target operating system.</value>
-  </data>
-  <data name="DatabasePortInvalid.Message" xml:space="preserve">
-    <value>Invalid database Port.</value>
   </data>
   <data name="ParameterValueInvalid.Message" xml:space="preserve">
     <value>Invalid parameter '{0}'.</value>

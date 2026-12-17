@@ -1,75 +1,65 @@
 #!/usr/bin/env bash
 set -euo pipefail
+source /.shared/native-aot.sh
+prepare_native_aot "$@"
+project="$repository/executor/src/Zongsoft.Tools.Migrator.Executor.csproj"
 
-rid="${1:?Specify linux-x64 or linux-arm64}"
-configuration="${2:-Release}"
-case "$rid" in
-	linux-x64|linux-arm64) ;;
-	*) printf 'Unsupported runtime: %s\n' "$rid" >&2; exit 2 ;;
-esac
-
-case "$configuration" in
-	Debug|Release) ;;
-	*) printf 'Unsupported configuration: %s\n' "$configuration" >&2; exit 2 ;;
-esac
-
-test -f /aot/ready
-export DOTNET_ROOT=/aot/dotnet
-export PATH="$DOTNET_ROOT:$PATH"
-test -d "$DOTNET_ROOT/sdk/11.0.100"
-repository="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-artifacts="/aot/artifacts/executor/$configuration/$rid"
-output="$repository/executor/src/bin/$configuration/net11.0/$rid/publish"
-evidence="$repository/executor/src/bin/$configuration/net11.0/$rid/logs"
-mkdir -p "$evidence"
-log="$evidence/publish-$(date -u +%Y%m%dT%H%M%SZ).log"
-
-properties=(-p:ZongsoftGuidelinesSynchronization= -p:LinkerFlavor=lld -p:StripSymbols=true -p:TrimmerSingleWarn=false -p:IlcSingleWarn=false)
-if [[ "$rid" = linux-arm64 ]]; then
-	install -m 755 "$repository/executor/build/clang-arm64.sh" /aot/clang-arm64
-	properties+=(-p:SysRoot=/aot/sysroots/linux-arm64 -p:CppCompilerAndLinker=/aot/clang-arm64)
-fi
-
-# Limit compiler parallelism to keep the build usable in small Podman machines.
-export DOTNET_PROCESSOR_COUNT="${DOTNET_PROCESSOR_COUNT:-2}"
-mkdir -p "$artifacts/publish"
-find "$artifacts/publish" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
-dotnet publish "$repository/executor/src/Zongsoft.Tools.Migrator.Executor.csproj" \
-	--configuration "$configuration" --runtime "$rid" --self-contained \
-	--artifacts-path "$artifacts" --output "$artifacts/publish" \
-	"${properties[@]}" 2>&1 | tee "$log"
-cp "$log" "$evidence/publish.log"
-
-binary="$artifacts/publish/Zongsoft.Tools.Migrator.Executor"
-file "$binary" | tee "$evidence/elf.txt"
-for required in \
-	"$binary" \
-	"$artifacts/publish/libduckdb.so" \
-	"$artifacts/publish/libe_sqlite3.so"
-do
-	if [[ ! -s "$required" ]]; then
-		printf 'Required AOT output is missing: %s\n' "$required" >&2
-		find "$artifacts/publish" -maxdepth 3 -type f -printf '%P\n' | sort | head -n 80 >&2
-		exit 1
+# The Full package supplies glibc binaries on Linux. Use the matching upstream musl build.
+install_duckdb() {
+	local version arch digest archive
+	version=$(dotnet msbuild "$project" -nologo -getProperty:DuckDBVersion -p:Configuration="$configuration" -p:ZongsoftGuidelinesSynchronization=)
+	case "$rid" in
+		linux-x64)
+			arch=amd64
+			digest=424f275a84cd488eb65329d4b33265f9fae93212396ab40c8048fc2f3f07817f ;;
+		linux-arm64)
+			arch=arm64
+			digest=800fc0217600d10cd4a74215a19df5e998393877f2a91e2b998c1cabdf75ba80 ;;
+	esac
+	archive="/aot/duckdb/$version/libduckdb-linux-$arch-musl.zip"
+	if [[ ! -f "$archive" ]]; then
+		mkdir -p "${archive%/*}"
+		curl -fsSL --connect-timeout 30 --retry 3 -o "$artifacts/duckdb.zip" \
+			"https://github.com/duckdb/duckdb/releases/download/v$version/${archive##*/}"
+		printf '%s  %s\n' "$digest" "$artifacts/duckdb.zip" | sha256sum -c
+		mv "$artifacts/duckdb.zip" "$archive"
+	else
+		printf '%s  %s\n' "$digest" "$archive" | sha256sum -c
 	fi
-done
-architecture=x86-64
-[[ "$rid" != linux-arm64 ]] || architecture=aarch64
-: > "$evidence/dependencies.txt"
-while IFS= read -r -d '' native; do
-	file "$native" | grep -F "$architecture"
-	printf '\n%s\n' "$native" >> "$evidence/dependencies.txt"
-	readelf -h -d --version-info "$native" >> "$evidence/dependencies.txt"
-done < <(find "$artifacts/publish" -type f \( -name 'Zongsoft.Tools.Migrator.Executor' -o -name '*.so' \) -print0)
+	unzip -p "$archive" libduckdb.so > "$runtime/libduckdb.so"
+}
 
-# Publish must succeed before replacing this RID's complete publication.
-mkdir -p "$output"
-find "$output" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
-cp -a "$artifacts/publish/." "$output/"
-symbols="${output%/publish}/symbols"
-mkdir -p "$symbols"
-while IFS= read -r -d '' symbol; do
-	mv "$symbol" "$symbols/"
-done < <(find "$output" -type f \( -name '*.dbg' -o -name '*.pdb' \) -print0)
-chmod 755 "$output/Zongsoft.Tools.Migrator.Executor"
-test -x "$output/Zongsoft.Tools.Migrator.Executor"
+verify_runtime() {
+	local binary dependency
+	for binary in "$runtime/$runner" "$runtime/ld-musl" "$runtime"/*.so*; do
+		verify_elf "$binary"
+		# musl provides libc itself. Every other NEEDED entry must resolve inside the bundle.
+		while read -r dependency; do
+			case "$dependency" in
+				libc.so|"libc.musl-$cpu.so.1") ;;
+				*) [[ -f "$runtime/$dependency" ]] || {
+					printf 'Missing dependency %s for %s\n' "$dependency" "$binary" >&2
+					exit 1
+				} ;;
+			esac
+		done < <(awk -F '[][]' '/\(NEEDED\)/ {print $2}' "$artifacts/elf")
+	done
+	grep -F "Requesting program interpreter: /lib/ld-musl-$cpu.so.1" "$logs/dependencies.txt"
+	if [[ "$rid" = linux-x64 ]]; then
+		ICU_DATA="$runtime" verify_diagnostics "$logs/usage" "$runtime/ld-musl" --library-path "$runtime" "$runtime/$runner"
+	fi
+}
+
+publish_native_aot "$project"
+runtime="$artifacts/runtime"
+runner=Zongsoft.Tools.Migrator.Executor
+mkdir -p "$runtime"
+cp "$output/$runner" "$output/libe_sqlite3.so" "$runtime/"
+install_duckdb
+cp -L "$sysroot/lib/ld-musl-$cpu.so.1" "$runtime/ld-musl"
+cp -L "$sysroot/usr/lib/"{libstdc++.so.6,libgcc_s.so.1,libssl.so.3,libcrypto.so.3,libz.so.1} \
+	"$sysroot/usr/lib/"lib{icudata,icuuc,icui18n}.so.[0-9][0-9] "$sysroot/usr/share/icu/"*/icudt*l.dat "$runtime/"
+cp -R "$repository/executor/build/licenses" "$runtime/"
+chmod 755 "$runtime/ld-musl" "$runtime/$runner"
+verify_runtime
+install_native_aot "$runtime"

@@ -38,7 +38,7 @@ internal static partial class Utility
 
 	#region 路径处理
 	public static bool IsDirectory(string path) => !string.IsNullOrEmpty(path) && IsDirectorySeparator(path[^1]);
-	public static bool IsDirectorySeparator(char chr) => chr == Path.DirectorySeparatorChar || chr == Path.AltDirectorySeparatorChar;
+	private static bool IsDirectorySeparator(char character) => character == Path.DirectorySeparatorChar || character == Path.AltDirectorySeparatorChar;
 	#endregion
 
 	#region 框架匹配
@@ -66,7 +66,7 @@ internal static partial class Utility
 	/// <param name="evaluator">提供目标框架的模板评估器。</param>
 	/// <param name="targets">以逗号或分号分隔的框架条件。</param>
 	/// <returns>没有筛选条件或至少满足一项条件时为真。</returns>
-	public static bool IsTargetFramework(TemplateEvaluator evaluator, string targets)
+	private static bool IsTargetFramework(TemplateEvaluator evaluator, string targets)
 	{
 		if(string.IsNullOrEmpty(targets))
 			return true;
@@ -75,7 +75,7 @@ internal static partial class Utility
 			IsTargetFramework(framework, targets.Split(TARGET_SEPARATORS, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
 	}
 
-	public static bool IsTargetFramework(string value, params string[] targets)
+	private static bool IsTargetFramework(string value, params string[] targets)
 	{
 		if(targets == null || targets.Length == 0)
 			return true;

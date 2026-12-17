@@ -22,73 +22,57 @@ concurrency:
 
 jobs:
   native-linux:
-    if: github.ref == 'refs/heads/main' && inputs.project == 'migrator'
+    if: github.ref == 'refs/heads/main' && (inputs.project == 'migrator' || inputs.project == 'containerizer')
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
       contents: read
+    env:
+      BUILDER: zongsoft-${{ inputs.project }}-musl-builder
+    defaults:
+      run:
+        working-directory: ${{ inputs.project }}
     steps:
       - uses: actions/checkout@v7
       - name: Prepare Linux executor
-        working-directory: migrator
         run: |
           sudo apt-get update
           sudo apt-get install --yes podman
-          podman run --detach --name zongsoft-migrator-aot-builder \
-            --volume "$PWD:/workspace" --volume "$PWD/../.editorconfig:/.editorconfig:ro" \
-            --volume "$PWD/../Directory.Build.props:/Directory.Build.props:ro" \
-            --volume "$PWD/../Directory.Packages.props:/Directory.Packages.props:ro" \
-            --volume zongsoft-migrator-aot-cache:/aot \
-            --workdir /workspace docker.io/rockylinux/rockylinux:9.8 sleep infinity
-          podman exec zongsoft-migrator-aot-builder bash executor/build/setup.sh
-          podman exec zongsoft-migrator-aot-builder bash executor/build/publish.sh linux-x64 Release
-          podman exec zongsoft-migrator-aot-builder bash executor/build/publish.sh linux-arm64 Release
-      - uses: actions/upload-artifact@v6
-        with:
-          name: executor-linux
-          path: |
-            migrator/executor/src/bin/Release/net11.0/linux-x64/publish/
-            migrator/executor/src/bin/Release/net11.0/linux-arm64/publish/
-          include-hidden-files: true
-          if-no-files-found: error
-      - name: Remove build container
-        if: always()
-        run: podman rm --force --ignore zongsoft-migrator-aot-builder
-
-  native-containerizer-linux:
-    if: github.ref == 'refs/heads/main' && inputs.project == 'containerizer'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v7
-      - name: Prepare Linux executor
-        working-directory: containerizer
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes podman
-          podman run --detach --name zongsoft-containerizer-aot-builder \
+          podman run --detach --name "$BUILDER" \
             --volume "$PWD:/workspace" --volume "$PWD/../.editorconfig:/.editorconfig:ro" \
             --volume "$PWD/../Directory.Build.props:/Directory.Build.props:ro" \
             --volume "$PWD/../Directory.Packages.props:/Directory.Packages.props:ro" \
             --volume "$PWD/../.shared:/.shared:ro" \
-            --volume zongsoft-containerizer-aot-cache:/aot \
-            --workdir /workspace docker.io/rockylinux/rockylinux:9.8 sleep infinity
-          podman exec zongsoft-containerizer-aot-builder bash executor/build/setup.sh
-          podman exec zongsoft-containerizer-aot-builder bash executor/build/publish.sh linux-x64 Release
-          podman exec zongsoft-containerizer-aot-builder bash executor/build/publish.sh linux-arm64 Release
+            --volume "zongsoft-${{ inputs.project }}-musl-cache:/aot" \
+            --workdir /workspace docker.io/library/alpine:3.22 sleep infinity
+          podman exec "$BUILDER" sh executor/build/setup.sh
+          podman exec "$BUILDER" bash executor/build/publish.sh linux-x64 Release
+          podman exec "$BUILDER" bash executor/build/publish.sh linux-arm64 Release
+      - name: Check the same x64 executor on glibc
+        run: |
+          podman run --rm --network=none \
+            --volume "$PWD/executor/src/bin/Release/net11.0/linux-x64/publish:/probe:ro" \
+            docker.io/library/debian:13-slim sh -ec '
+              if [ "$1" = containerizer ]; then
+                /probe/containerizer --protocol
+                /probe/containerizer list
+              else
+                code=0
+                ICU_DATA=/probe /probe/ld-musl --library-path /probe /probe/Zongsoft.Tools.Migrator.Executor || code=$?
+                test "$code" = 2
+              fi
+            ' -- "${{ inputs.project }}"
       - uses: actions/upload-artifact@v6
         with:
-          name: containerizer-executor-linux
+          name: executor-linux
           path: |
-            containerizer/executor/src/bin/Release/net11.0/linux-x64/publish/
-            containerizer/executor/src/bin/Release/net11.0/linux-arm64/publish/
+            ${{ inputs.project }}/executor/src/bin/Release/net11.0/linux-x64/publish/
+            ${{ inputs.project }}/executor/src/bin/Release/net11.0/linux-arm64/publish/
           include-hidden-files: true
           if-no-files-found: error
       - name: Remove build container
         if: always()
-        run: podman rm --force --ignore zongsoft-containerizer-aot-builder
+        run: podman rm --force --ignore "$BUILDER"
 
   native-windows:
     if: github.ref == 'refs/heads/main' && inputs.project == 'migrator'
@@ -113,12 +97,12 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [native-linux, native-containerizer-linux, native-windows]
+    needs: [native-linux, native-windows]
     if: >-
       always() && github.ref == 'refs/heads/main' &&
       (inputs.project != 'migrator' ||
       (needs.native-linux.result == 'success' && needs.native-windows.result == 'success')) &&
-      (inputs.project != 'containerizer' || needs.native-containerizer-linux.result == 'success')
+      (inputs.project != 'containerizer' || needs.native-linux.result == 'success')
     runs-on: ${{ inputs.project == 'regular' && 'windows-latest' || 'ubuntu-24.04' }}
     environment: release
     timeout-minutes: 120
@@ -138,15 +122,10 @@ jobs:
       - name: Restore .NET tools
         run: dotnet tool restore
       - uses: actions/download-artifact@v7
-        if: inputs.project == 'containerizer'
-        with:
-          name: containerizer-executor-linux
-          path: containerizer/executor/src/bin/Release/net11.0/
-      - uses: actions/download-artifact@v7
-        if: inputs.project == 'migrator'
+        if: inputs.project == 'migrator' || inputs.project == 'containerizer'
         with:
           name: executor-linux
-          path: migrator/executor/src/bin/Release/net11.0/
+          path: ${{ inputs.project }}/executor/src/bin/Release/net11.0/
       - uses: actions/download-artifact@v7
         if: inputs.project == 'migrator'
         with:
@@ -155,7 +134,7 @@ jobs:
       - name: Build migrator package
         if: inputs.project == 'migrator'
         run: |
-          chmod 755 executor/src/bin/Release/net11.0/linux-*/publish/Zongsoft.Tools.Migrator.Executor
+          chmod 755 executor/src/bin/Release/net11.0/linux-*/publish/{Zongsoft.Tools.Migrator.Executor,ld-musl}
           dotnet cake --compilation Release --target compile
       - name: Build containerizer package
         if: inputs.project == 'containerizer'

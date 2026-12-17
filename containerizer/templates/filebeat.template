@@ -1,0 +1,29 @@
+version=1
+image=docker.elastic.co/beats/filebeat
+tag=9.6.0
+kind=infrastructure
+platforms=x64;arm64
+health=["CMD-SHELL","curl --noproxy '*' -fsS -o /dev/null http://127.0.0.1:5066/stats"]
+
+[data]
+data=/usr/share/filebeat/data
+
+[configuration]
+/usr/share/filebeat/filebeat.yml=elastic/filebeat.yml
+
+[settings logstash]
+reference=logstash
+port=default
+environment=LOGSTASH_HOST
+default=logstash
+
+[settings elasticsearch]
+reference=elasticsearch
+port=default
+format=https://${address}
+environment=ES_HOSTS
+
+[settings path]
+environment=LOG_PATH
+default=/logs/*.log
+required=true

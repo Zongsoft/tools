@@ -28,7 +28,10 @@ public sealed class ServiceDefaultsTest : IDisposable
 		Assert.Equal("quay.io/team/cache", component["repository"]);
 		Assert.Equal("", component.Settings["password"]);
 		Assert.Equal("persistent", component.Settings["storage"]);
-		Assert.Equal("latest", defaults.SelectTag(new ContainerManifest.Component { Name = "redis" }));
+
+		var redis = new ContainerManifest.Component { Name = "redis" };
+		defaults.Apply(redis, Utility.CreateEvaluator());
+		Assert.Null(redis["tag"]);
 	}
 
 	[Theory]

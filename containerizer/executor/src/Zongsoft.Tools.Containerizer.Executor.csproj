@@ -5,6 +5,8 @@
 		<IsPackable>false</IsPackable>
 		<UseAppHost>true</UseAppHost>
 		<PublishAot>true</PublishAot>
+		<InvariantGlobalization>true</InvariantGlobalization>
+		<PredefinedCulturesOnly>false</PredefinedCulturesOnly>
 		<IsAotCompatible>true</IsAotCompatible>
 		<AssemblyName>containerizer</AssemblyName>
 		<Version>1.0.0</Version>
@@ -15,4 +17,9 @@
 	</ItemGroup>
 
 	<Import Project="..\..\.shared\Containerization.props" />
+
+	<!-- Invariant globalization normalizes zh-Hans to zh-HANS. Use a stable culture name in the native executable. -->
+	<ItemGroup>
+		<EmbeddedResource Update="../../.shared/Properties/Resources.zh-Hans.resx" Culture="zh-CN" WithCulture="true" ManifestResourceName="Zongsoft.Tools.Containerizer.Properties.Resources.zh-CN" />
+	</ItemGroup>
 </Project>

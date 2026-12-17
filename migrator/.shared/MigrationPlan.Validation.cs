@@ -28,7 +28,7 @@ partial class MigrationPlan
 	#region 公共方法
 	public void Validate() => this.Validate(false);
 
-	internal void Validate(bool resolved)
+	private void Validate(bool resolved)
 	{
 		if(string.IsNullOrWhiteSpace(this.Name) || this.Steps == null || this.Steps.Count == 0 || this.Databases == null)
 			throw new InvalidDataException(MigrationResources.PlanInvalid_Message);

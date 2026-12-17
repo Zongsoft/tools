@@ -1,32 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
-rid="${1:?Specify linux-x64 or linux-arm64}"
-configuration="${2:-Release}"
-case "$rid" in linux-x64|linux-arm64) ;; *) exit 2 ;; esac
-case "$configuration" in Debug|Release) ;; *) exit 2 ;; esac
-test -f /aot/ready
-export DOTNET_ROOT=/aot/dotnet
-export PATH="$DOTNET_ROOT:$PATH"
-export DOTNET_PROCESSOR_COUNT="${DOTNET_PROCESSOR_COUNT:-2}"
-repository="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-output="$repository/executor/src/bin/$configuration/net11.0/$rid/publish"
-logs="$repository/executor/src/bin/$configuration/net11.0/$rid/logs"
-mkdir -p "$output" "$logs"
-properties=(-p:ZongsoftGuidelinesSynchronization= -p:ZongsoftCodeStyleStrict=true -p:LinkerFlavor=lld -p:StripSymbols=true -p:TrimmerSingleWarn=false -p:IlcSingleWarn=false)
-if [[ "$rid" = linux-arm64 ]]; then
-	install -m 755 "$repository/executor/build/clang-arm64.sh" /aot/containerizer-clang-arm64
-	properties+=(-p:SysRoot=/aot/sysroots/linux-arm64 -p:CppCompilerAndLinker=/aot/containerizer-clang-arm64)
+source /.shared/native-aot.sh
+prepare_native_aot "$@"
+
+export CMAKE_TOOLCHAIN_FILE="$repository/executor/build/openssl.cmake"
+unset PKG_CONFIG_SYSROOT_DIR PKG_CONFIG_LIBDIR
+if [[ -n "$sysroot" ]]; then
+	export PKG_CONFIG_SYSROOT_DIR="$sysroot" PKG_CONFIG_LIBDIR="$sysroot/usr/lib/pkgconfig"
 fi
-dotnet publish "$repository/executor/src/Zongsoft.Tools.Containerizer.Executor.csproj" \
-	-c "$configuration" -r "$rid" --self-contained --artifacts-path "/aot/artifacts/containerizer/$configuration/$rid" \
-	-o "$output" "${properties[@]}" 2>&1 | tee "$logs/publish.log"
-test -x "$output/containerizer"
-file "$output/containerizer" | tee "$logs/elf.txt"
-readelf -h -d --version-info "$output/containerizer" > "$logs/dependencies.txt"
+publish_native_aot "$repository/executor/src/Zongsoft.Tools.Containerizer.Executor.csproj" \
+	-p:StaticExecutable=true -p:StaticOpenSslLinking=true
+
+binary="$output/containerizer"
+test -x "$binary"
+verify_elf "$binary"
+if ! grep -Eq 'FLAGS_1.*PIE' "$logs/dependencies.txt" ||
+	grep -E 'INTERP|NEEDED|GLIBC_' "$logs/dependencies.txt"; then
+	printf 'Expected a static 64-bit PIE for %s. See %s/dependencies.txt\n' "$rid" "$logs" >&2
+	exit 1
+fi
 if [[ "$rid" = linux-x64 ]]; then
-	"$output/containerizer" --protocol
+	"$binary" --protocol
+	verify_diagnostics "$logs/diagnostic" "$binary" --invalid
 fi
-mkdir -p "${output%/publish}/symbols"
-if [[ -f "$output/containerizer.dbg" ]]; then
-	mv "$output/containerizer.dbg" "${output%/publish}/symbols/"
-fi
+
+install_native_aot "$output"

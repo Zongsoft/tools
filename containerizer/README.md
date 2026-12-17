@@ -13,7 +13,7 @@ Run `dotnet-containerize --help` or `-h` for commands; individual commands also 
 
 `dotnet-containerize` packs applications and infrastructure services into a **container bundle for one Linux host**: a single `.tar.gz` that carries its Compose configuration, its images and its own native executor. Installing, upgrading, stopping, recovering and uninstalling the whole stack on the target is then one command per step — and the host needs neither the .NET SDK nor this tool.
 
-The maker runs on Windows or Linux and uses Docker or Podman. A bundle targets Ubuntu 22.04, Debian 12/13 or RHEL-family 9, on x64 or ARM64.
+The maker runs on Windows or Linux and uses Docker or Podman. Bundles target x64 or ARM64 Linux hosts. With Docker and Compose already available, a bundle can span distributions.
 
 > 🚨 **Warning:** `dotnet-containerize` itself only writes local files. Running `install.sh` on a host installs the container engine, imports images, starts containers, executes migrations and can change databases. Rehearse with `run` and read the bundle README before touching a production host.
 
@@ -37,7 +37,7 @@ The maker runs on Windows or Linux and uses Docker or Podman. A bundle targets U
 
 - **One host, one archive:** applications, infrastructure services, ingress, migrations, bootstrap packages and images travel together as `name[-tag]@version-architecture.tar.gz`.
 - **Review before you build:** `plan` writes an editable `.container` manifest without connecting to an engine; `make` turns a reviewed manifest into a bundle.
-- **Thirty built-in services:** Redis, MySQL, MariaDB, PostgreSQL, MongoDB, Kafka, Nacos, RustFS, nginx and more, each configured with a one-line `settings` value; custom templates extend the set.
+- **Built-in services** include Redis, MySQL, MariaDB, PostgreSQL, MongoDB, Kafka, Nacos, RustFS and nginx. Configure them with a single `settings` line or add custom templates.
 - **Application sources** include Packager packages and existing container images. Both can ship together and share the same upgrade and recovery workflow.
 - **Automatic Web ingress:** an application that ships Packager's `.web/nginx` handoff assets gets a managed nginx ingress with rendered sites, ports and certificates; several applications can share it.
 - **Ordered migrations:** Migrator archives run in ascending version order during installation and preview, with per-version state and explicit retry instead of automatic re-execution.
@@ -83,8 +83,8 @@ A bundle is produced in this order:
 
 - **Maker:** the tool installed as a .NET global tool, plus the .NET 10 or .NET 11 runtime. Invoke it as `dotnet containerize` or `dotnet-containerize`.
 - `plan` needs only local inputs. `make`, direct builds and preview require a running Docker or Podman engine with a Compose provider; the first preparation of images, runtimes and system dependencies usually needs network access.
-- **Target host:** a Linux distribution and architecture matching the bundle, driven from a root session. Bootstrap prepares the container engine and its dependencies.
-- **Accepted targets:** Ubuntu 22.04, Debian 12/13 and RHEL/Rocky/AlmaLinux 9, on x64 or ARM64. RHEL requires an imported bootstrap dependency collection prepared for that system.
+- **Target host:** run as root on Linux with the matching architecture. If the manifest specifies a distribution, the host must meet its release conditions. Bootstrap can reuse Docker and the Compose plugin or provide engine packages from the bundle or a download.
+- See [built-in distributions](#built-in-distributions) for available versions, aliases and engine package preparation.
 
 These are the implemented target configurations; the observed runtime evidence is narrower. See [Platform and verification boundaries](docs/implementation.md#platform-and-verification-boundaries). A template declaration or a successful ARM64 compilation is not target acceptance.
 
@@ -149,7 +149,7 @@ Then create the migration archive from the hosting root with [migrate.cmd](https
 
 Containerizer never compiles hosts or generates migrations; it consumes these artifacts.
 
-For a container bundle, Containerizer runs migrations after infrastructure is ready. Do not embed the same migration through Packager's `--migration`: leave Migration empty in hosting's `pack.cmd` and select `.migration` in `containerize.cmd`. Use Packager-integrated migrations when installing the application package directly.
+For a container bundle, Containerizer runs each migration once its required infrastructure is ready. Do not embed the same migration through Packager's `--migration`: leave Migration empty in hosting's `pack.cmd` and select `.migration` in `containerize.cmd`. Use Packager-integrated migrations when installing the application package directly.
 
 ### Step 2: Declare shared service defaults
 
@@ -192,7 +192,7 @@ dotnet-containerize plan ^
 
 | Argument or option | Effect |
 | --- | --- |
-| `daemon`, `web/default` | Host directories; each is searched for a package matching the bundle name, distribution and architecture. |
+| `daemon`, `web/default` | Search each directory by bundle name prefix, architecture and the selected upstream. |
 | `redis mysql rustfs nginx` | Built-in infrastructure and ingress services. `nginx` is optional here: an application with complete `.web/nginx` handoff assets adds it automatically, and declaring it explicitly pins its tag and port mapping. |
 | `--name:zongsoft` | Installation identity; it also prefixes the package search and the migration archive name. |
 | `--version:1.0` | Release version of this bundle. Omitting it uses a date version, which is why the hosting project's own bundles are named like `zongsoft@26.10.6-x64.tar.gz`. |
@@ -302,7 +302,7 @@ Positional components are resolved in the order they are written:
 | --- | --- |
 | `service[@tag]` | A built-in service name (see [Built-in services](#built-in-services)), optionally with the image tag to pin. A value containing `/` or `\` is never a service name. |
 | Package file | An application package: `.deb`, `.rpm`, or `.tar.gz` together with its `.sh` launcher. |
-| Directory | Searched directly and in its `.packages/` subdirectory for a package matching the bundle's name prefix, distribution and architecture; several candidates prompt for selection, and file dates never pick a version. |
+| Directory | Search this directory and then `.packages/` by name prefix and architecture. At each level, try the upstream's package format (both DEB and RPM if omitted), then tar. Multiple matches require a selection. |
 | `FILE.container` | Must be the only argument; plans or builds that manifest instead of a component list. |
 
 ### Options
@@ -312,7 +312,8 @@ All options below belong to the component-list forms; with a `.container` input 
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `--name:<name>` | **Required** | Installation identity. It starts with an ASCII letter or digit, may continue with ASCII letters, digits, dots, underscores or hyphens, and cannot contain two consecutive dots. |
-| `--distribution:<dist[@version]>` | **Required** | Target distribution. `ubuntu` means `ubuntu@22.04` and `debian` means `debian@13`; `debian@12`, `rhel@9`, `rocky@9` and `almalinux@9` are also accepted, and `redhat` resolves to `rhel`. |
+| `--upstream:<dist[@version]>` | By package format | Build environment for application packages. DEB and TAR default to `debian@13`, RPM to `rocky@9`. |
+| `--distribution:<dist[@version]>` | Conditional | Target host distribution. Required unless `bootstrap=existing`. Choose a [built-in distribution](#built-in-distributions) or a [custom distribution](#custom-distributions). |
 | `--version:<version>` | Date version | Nonzero numeric release version with 2–4 parts. An omitted version uses the date and increments a fourth part when the output name is taken. |
 | `--tag:<tag>` | empty | Optional bundle label, following the name rules; it is independent of service image tags. |
 | `--architecture:<x64\|arm64>` | `x64` | Target architecture. |
@@ -320,7 +321,7 @@ All options below belong to the component-list forms; with a `.container` input 
 | `--output:<directory>` | final source | Directory receiving the manifest and the archive. |
 | `--engine:<auto\|docker\|podman>` | `auto` | Container engine used by the maker and by `run`. |
 | `--imaging:<offline\|online>` | `offline` | Infrastructure images: carried in the bundle, or fetched on the target from pinned digests. Application images are always carried. |
-| `--bootstrap:<offline\|online>` | `offline` | System dependencies: carried in the bundle, or downloaded on the target — both install the versions, sources and checksums recorded at build time. |
+| `--bootstrap:<offline\|online\|existing>` | `existing` without `distribution`, `offline` with it | `offline` includes engine packages, `online` downloads and verifies the recorded packages on the target, and `existing` requires Docker and the Compose plugin on the target. |
 | `--migration:<directory>` | none | Directory searched for Migrator archives and their launchers; omitting it adds no migrations. |
 | `--refresh[:boolean]` | `false` | Rebuild the shared application runtime environments needed by this build and resolve their operating-system bases again. |
 | `--title:<text>`, `--description:<text>` | empty | Descriptive manifest metadata. |
@@ -364,6 +365,125 @@ file!/etc/ssl/example/fullchain.pem=./certs/fullchain.pem
 file!/etc/ssl/example/key.pem=./certs/key.pem
 ```
 
+### Built-in distributions
+
+Use the same identifiers for `distribution` and `upstream`. Omitting `@version` selects the version in **bold**. For example, `--distribution:ol` selects `oracle@9` and `--upstream:ubuntu@24.04` selects the Ubuntu 24.04 build image.
+
+| Distribution | Identifier | Versions | Aliases | Engine packages |
+| --- | --- | --- | --- | --- |
+| Debian | `debian` | **13**, 12 | — | Automatic collection |
+| Ubuntu | `ubuntu` | **22.04**, 24.04, 26.04 | — | Automatic collection |
+| Rocky Linux | `rocky` | **9**, 10 | — | Automatic collection |
+| AlmaLinux | `almalinux` | **9**, 10 | — | Automatic collection |
+| CentOS Stream | `centos` | **9**, 10 | `centos-stream` | Automatic collection |
+| Red Hat Enterprise Linux | `rhel` | **9**, 10 | `redhat` | Import in advance |
+| Oracle Linux | `oracle` | **9**, 10 | `ol`, `oraclelinux` | Import in advance |
+| Alibaba Cloud Linux | `alinux` | **4** (4.0.x RPM), 3 (3.2104) | — | Import in advance |
+| Amazon Linux | `amazon` | **2023** | `amzn`, `amazonlinux` | Import in advance |
+| TencentOS Server | `tencentos` | **4** | — | Import in advance |
+| openEuler | `openeuler` | **24.03**, 22.03 | — | Import in advance |
+| Anolis OS | `anolis` | **23**, 8 | `anolisos` | Import in advance |
+| Fedora | `fedora` | **45**, 44 | — | Import in advance |
+
+- All listed profiles accept `bootstrap=existing`, which skips engine package preparation. Setting only `upstream` does not require engine packages.
+- Both `offline` and `online` use a collection for the target distribution and architecture. For rows marked “Import in advance”, follow the [import example](#alibaba-cloud-linux-4). Use the canonical identifier in paths and import arguments, for example `amazon@2023_x64`. If the host has Docker and Compose, use `dotnet-containerize redis --name:example --distribution:amzn --bootstrap:existing`.
+- Linux x64 and ARM64 each ship one static executor. Hosts using glibc and musl on the same architecture run the same file. The executor needs no system libc, OpenSSL or ICU. HTTPS downloads still require trusted CA certificates. Applications and migration bundles retain their own dependencies. Alpine testing covers the executor only. There is no Alpine profile, APK installation or OpenRC integration. See [platform and verification boundaries](docs/implementation.md#platform-and-verification-boundaries).
+
+### Delivery across distributions
+
+When the target already has Docker and the Compose plugin, you can omit both `distribution` and `bootstrap`. For example, `dotnet-containerize redis --name:example` defaults to `existing`, skips engine package collection and leaves the host distribution unrestricted.
+
+Specifying `distribution` changes the default to `offline`. For example, `dotnet-containerize redis --name:example --distribution:debian` prepares offline engine packages for Debian. To constrain the host and use its existing engine, also specify `--bootstrap:existing`. Explicit `offline` and `online` modes require `distribution`.
+
+The manifest below combines two package formats and an existing image. Packages are installed into their respective images during the build. The host can use a different package manager. Replace the image name and health command to match your application.
+
+```ini
+name=example
+version=1.0
+architecture=x64
+upstream=debian@13
+
+[orders]
+package=./packages/orders.deb
+
+[payment]
+package=./packages/payment.rpm
+upstream=rocky@9
+
+[worker]
+image=registry.example.com/team/worker:stable
+health=["CMD","/app/probe"]
+```
+
+The component's `upstream` takes precedence over the root value, followed by the package format default. DEB requires APT, RPM requires DNF and TAR uses the companion script. The build environment must provide all required application dependencies. To limit delivery to Alibaba Cloud Linux 4.0.x, for example, set both `distribution=alinux@4` and `bootstrap=existing` at the root to keep using the existing engine without changing either application's base image.
+
+### Custom distributions
+
+Use one file per distribution. Save this example under the working source directory as `.containerizer/distributions/lab.profile`. Adjust the image and release fields to match your system. The file stem `lab` identifies the distribution. The optional `aliases` field accepts a comma-separated list. Keep names and aliases distinct across [built-in profiles](templates/distributions) and project profiles.
+
+```ini
+name=Lab Linux
+versions=42,41
+aliases=lablinux
+format=rpm
+manager=dnf
+image=registry.example.com/lab/linux:${version}
+runtime=system
+
+[release]
+ID=lablinux
+VERSION_ID=${version}.*
+VARIANT_ID=server
+
+[bootstrap]
+collection=import
+engine=moby,docker-ce
+compose=docker-compose-plugin
+
+[versions 41]
+image=registry.example.com/legacy/linux:${version}
+
+[versions 41 bootstrap]
+engine=docker-ce
+```
+
+`versions` lists the available versions. The first is the default. Both `distribution=lab` and `distribution=lablinux@42` select `lab@42`. Set `upstream=lab@41` in the same manifest to build applications on `registry.example.com/legacy/linux:41`. The maker rejects unlisted versions before building.
+
+`${version}` refers only to the selected distribution version. Separate section levels with spaces. Versions share the root, `[release]` and `[bootstrap]` fields. Override individual fields in `[versions 41]`, `[versions 41 release]` or `[versions 41 bootstrap]`. In this example, version 41 keeps the common Compose package name and accepts only `docker-ce` as the engine package.
+
+All `[release]` fields must match the host's `os-release`. Selecting `lab@42` accepts version 42 or 42.x of the server variant. With `collection=import`, import matching packages in advance when supplying the engine. Pass `-Engine` and `-Compose` to the import script if package names differ from its defaults. See [distribution profiles](docs/implementation.md#distribution-profiles).
+
+### Alibaba Cloud Linux 4
+
+For Alibaba Cloud Linux 3.2104 or Anolis OS 8 hosts with Docker and Compose, use the example below with `distribution=alinux@3` or `distribution=anolis@8` and keep `bootstrap=existing`. To supply engine packages, import a separate collection for the selected distribution, version and architecture.
+
+Use `alinux@4` for the [Alibaba Cloud Linux 4.0.x RPM edition](https://help.aliyun.com/zh/alinux/getting-started/differences-between-alinux-4-and-3). The 4.2404.x DEB edition is outside this profile. If `docker version` and `docker compose version` work on the target, save the following as `example.container`, substitute your image and its health command, and run `dotnet-containerize make example.container`.
+
+```ini
+name=example
+version=1.0
+distribution=alinux@4
+architecture=x64
+bootstrap=existing
+
+[worker]
+image=registry.example.com/team/worker:stable
+health=["CMD","/app/probe"]
+```
+
+`bootstrap=existing` works across all target distributions. The maker skips engine package collection. The executor checks the Docker daemon, Compose plugin and `compose up` command. If a check fails, it stops without installing packages or starting Docker. The maker still needs Docker or Podman to handle application images. On the target host, deleting managed directories requires `findmnt` with JSON support. If the bundle includes migrations, provide `sh`, `tar`, `gzip`, `mktemp`, `dirname`, `wc` and `cat` as well.
+
+To supply the engine, choose `bootstrap=offline` (the default with a target distribution) or `online`. Both require a matching RPM import. A missing collection fails the build. The maker never selects RHEL 9 repositories for this profile. If the base image repositories lack the .NET runtime your application needs, use an application image that includes the runtime.
+
+Collect the RPMs and dependencies for the target architecture, `metadata.tsv`, `requirements.txt` and `repodata/` as described in the [collection format](docs/implementation.md#bootstrap-and-bundle-protocol). Run this example from the tool's `containerizer` source directory. Set `$resolver` to the local image reference used for collection, and `$collection` and `$source` to the absolute paths of the collection and the manifest's working source directory. Use `alinux@4_arm64` for ARM64. The import destination must be new.
+
+```powershell
+$profileName = 'alinux@4_x64'
+$reference = podman image inspect $resolver --format '{{index .RepoDigests 0}}'
+& ./build/Import-Bootstrap.ps1 -Collection $collection -Profile $profileName `
+	-BaseImageReference $reference -Destination "$source/.containerizer/bootstrap/$profileName"
+```
+
 ## Configuration
 
 ### Service defaults and variables
@@ -376,7 +496,6 @@ Core `Variables.Environments()` reads the default namespace live without rewriti
 
 ```ini
 [redis]
-tag=latest
 settings=port=16379;storage=persistent;persistence=both;password=${redis:password}
 
 [mysql]
@@ -387,11 +506,19 @@ settings=root-password=${mysql:root_password};database=example
 template=.containerized/templates/prometheus.template
 ```
 
-A section never selects its service; only the component list or the manifest does that. Values merge per parameter, and explicit component values win over `.settings`, which wins over template defaults. A default image tag is the literal `latest` — the tool does not search for the newest stable release.
+The component list or manifest selects the services. `.settings` provides per-parameter defaults. Explicit component values take precedence.
 
-`template` selects a built-in template name or a custom template path for a selected service. A custom path resolves against the final `source`, including `./` and `../`; absolute paths keep their meaning. Its `${...}` references are evaluated when selecting the template, including during `plan`. An omitted template uses the service name; an empty value or a missing/invalid selected template is an error. Companion configuration files still resolve relative to the template directory.
+For a component list, the image tag comes from `service@tag`, then the service’s `tag` in `.settings`, then the [service template](docs/templates.md#root-fields) root `tag`. With a `.container` file, the service section’s `tag` takes precedence over the template’s `tag`. If all applicable values are absent, the tool uses the literal `latest`. In the example above, Redis inherits the template default and MySQL explicitly selects `latest`. An existing `tag=latest` in `.settings` also overrides the template. Remove that line to use the template default again. The tool never searches the registry for the newest stable release. The command-line `--tag` only affects the release name.
 
-These defaults apply only to component-list commands. The selected template is recorded in the generated `.container`; handwritten manifests and saved-manifest replay never merge `.settings`. Edit the manifest or generate a new plan to change an existing selection. Both application sources bypass service template defaults. A managed Web ingress must retain the built-in `nginx` template.
+Built-in services take their case-insensitive names from `.template` files directly under the tool’s [templates](templates) directory. For example, `redis.template` provides `redis`. Use `template=redis` to select it for a differently named service.
+
+Select a project template explicitly with `template=PATH`. Relative paths, including `./` and `../`, resolve against the final `source`. Absolute paths keep their meaning. The tool evaluates `${...}` in template paths during selection, including during `plan`. An omitted template uses the service name; an empty value or a missing/invalid selected template is an error. Companion configuration files still resolve relative to the template directory.
+
+A template parameter can [reference a service on the same node](docs/templates.md#service-references). Suppose the `cache` parameter declares `reference=redis` and `port=default`, and the manifest names a Redis service `store`. Setting `settings=cache=store` adds a startup dependency on `store` and passes `store:6379` to the mapped environment variable or command argument. This address stays the same even if `store` sets `port=none`. Omitting the parameter’s `port` field passes only `store`.
+
+If the client requires a connection URL, add [`format=redis://${address}/1`](docs/templates.md#formatting-a-service-reference) to the same reference parameter. The client receives `redis://store:6379/1` and the manifest keeps `cache=store`.
+
+Only component-list commands read `.settings`. The generated `.container` records the selected template and image tag. On replay the recorded tag takes precedence even if the template default changes. Edit the manifest or generate a new plan to change an existing selection. Both application sources bypass service template defaults. A managed Web ingress must retain the built-in `nginx` template.
 
 `plan`, failed builds and manifest replay never rewrite `.settings`. Only a **successful complete build from a component list** fills in missing service tags; existing tags, repositories, templates and settings are left alone.
 
@@ -425,7 +552,7 @@ tag=latest
 settings=port=16379;storage=persistent;persistence=both
 ```
 
-Root fields are `name`, `tag`, `version`, `engine`, `distribution`, `architecture`, `bootstrap`, `imaging`, `source`, `output`, `title` and `description`, plus the tool-maintained `stage=plan|complete` and the ordered `migration#1`, `migration#2`, … archive paths. A handwritten manifest may omit `stage`.
+Root fields are `name`, `tag`, `version`, `engine`, `distribution`, `upstream`, `architecture`, `bootstrap`, `imaging`, `source`, `output`, `title` and `description`, plus the tool-maintained `stage=plan|complete` and the ordered `migration#1`, `migration#2`, … archive paths. A handwritten manifest may omit `stage`.
 
 | Component field | Use |
 | --- | --- |
@@ -436,10 +563,13 @@ Root fields are `name`, `tag`, `version`, `engine`, `distribution`, `architectur
 | `tag`, `repository`, `imaging` | Infrastructure image selection and an optional per-service bundle mode. |
 | `settings` | Infrastructure parameters, listed under [Built-in services](#built-in-services). |
 | `template` | Built-in template name or custom template path; defaults to the component name. See the [template reference](docs/templates.md). |
+| `upstream` | Overrides the root build environment for a `package` component only. |
 | `environment!NAME` | Explicit container environment value. An application may override package service values; an infrastructure component must not contradict a parameter mapping. |
+| `dependencies` | Semicolon-separated infrastructure dependencies. Entries accept `service`, `service:healthy` or `service:initialized`. See [Migrations](#migrations). |
 | `dependences` | Application declarations of `nginx[@tag]` or `runtime-*`; runtimes must match the package metadata. This is not a general service dependency list. |
 | `probe-host!SITE` | Concrete probe hostname for a Web site that declares only wildcard names. |
-| `file!/absolute/container/path` | Maker-side path to a read-only configuration file for an image application or an extra nginx resource. |
+| `file!/absolute/container/path` | Mount a maker-side file read-only for an infrastructure service, managed nginx or an image application. An exact target match replaces a template configuration file. |
+| `data!/absolute/container/path` | An infrastructure service or managed nginx declares a shared directory with `name`. Readers use `service:name`. See [Shared data directories](docs/templates.md#shared-data-directories). |
 | `digest`, `identity`, `timestamp`, `size` | Image identity recorded by the tool, plus optional display metadata, as described in [Image identities and caches](docs/implementation.md#image-identities-and-caches). |
 
 
@@ -500,22 +630,60 @@ Building only collects the files; target installation and local preview execute 
 
 Migration connections must use addresses and published ports reachable from the installation host. For databases or object storage included in the bundle, use the host loopback address. Application-container service names are not migration connection addresses. During local preview, the installation host is the isolated validation container, whose network differs from the maker machine.
 
+#### Waiting for database initialization
+
+Suppose `client` needs tables in MySQL and a healthy Redis instance. The custom `client.template` supplies the connection settings. The migration package connects to MySQL at `127.0.0.1:13306` on the installation host.
+
+```ini
+name=demo
+version=1.0
+migration#1=.migration/demo(migrate)@1.0_linux-x64.tar.gz
+migration#1.dependencies=store:healthy
+migration#1.provides=store:initialized
+
+[store]
+template=mysql
+settings=root-password=${mysql:root_password};port=127.0.0.1:13306
+
+[client]
+template=./client.template
+dependencies=store:initialized;redis
+
+[redis]
+```
+
+1. Start `store` and `redis`. Both `store:healthy` and `store` require the container health check to pass.
+2. Run the first migration once `store` is healthy. Success followed by a passing `check` satisfies `store:initialized`.
+3. Recheck the health of both `store` and `redis` before starting `client`. Use `dependencies` for ordering and [service references](docs/templates.md#service-references) for addresses and ports.
+
+`migration#N.dependencies` lists the infrastructure required by a migration and can request `initialized` from earlier migrations. Each `migration#N.provides` entry must have the form `service:initialized`. Its target automatically joins the health checks for that migration. Both fields accept semicolon-separated lists and can be used independently. Only one migration may provide each initialization state. Use manifest section names, including aliases. A component can override the state for a given template dependency in its own `dependencies` field.
+
+Omitting both fields preserves the requirement that all infrastructure be healthy before the migration. Check for cycles when combining both forms. Edit explicitly scheduled archives and dependencies in the manifest. The `--migration` option cannot replace them. Missing providers, unknown services, invalid states and cycles fail the build. For a database initialized outside the bundle, specify `store:healthy` on the component.
+
+`initialized` uses the migration success record and local `check`. It does not query tables or accounts. After replacing, restoring or clearing a database, verify the actual data and its corresponding migration state separately.
+
 ## Built-in services
 
-Every service provides `port`; services with data mounts also provide `storage=persistent|temporary`, defaulting to persistent. Ports bind to `127.0.0.1` by default. An asterisk marks a required parameter; parameters without a stated default are optional.
+Services with a default listener provide `port`. Services with writable data mounts also provide `storage=persistent|temporary`, defaulting to persistent. Ports bind to `127.0.0.1` by default. An asterisk marks a required parameter; parameters without a stated default are optional.
 
 | Service | Default host ports | Specific settings |
 | --- | --- | --- |
 | caddy | 80 | — |
+| canal-server | 11111 | `mysql*=mysql`, `destination*=example`, `user*=canal`, `password*`, `server-id`, `filter`, `exclude`, `metrics-port` |
 | clickhouse | 8123 | `native-port` |
-| consul | 8500 | — |
+| consul | 8500 | Standalone development mode |
+| consul-client | 8500 | `server*=consul-server`, `datacenter*=dc1`, `node` |
+| consul-server | Unpublished | `datacenter*=dc1`, `node` |
 | elasticsearch | 9200 | `password*` |
 | emqx | 1883 | `dashboard-port`, `websocket-port` |
 | etcd | 2379 | — |
+| filebeat | Unpublished | `logstash=logstash`, `elasticsearch`, `path*=/logs/*.log` |
 | grafana | 3000 | `admin-password*` |
 | haproxy | 80 | — |
 | influxdb | 8086 | — |
 | kafka | 9092 | — |
+| kibana | 5601 | `elasticsearch*=elasticsearch`, `user*=kibana_system`, `password*`, `language=en` |
+| logstash | 5044 | `elasticsearch*=elasticsearch`, `user*`, `password*`, `api-port` |
 | loki | 3100 | — |
 | mariadb | 3306 | `root-password*`, `database`, `user`, `password` |
 | memcached | 11211 | — |
@@ -531,21 +699,38 @@ Every service provides `port`; services with data mounts also provide `storage=p
 | prometheus | 9090 | — |
 | rabbitmq | 5672 | `user*`, `password*`, `management-port` |
 | redis | 6379 | `persistence=both`, `password`, `maxmemory`, `maxmemory-policy` |
+| rocketmq-broker | 10911 | `namesrv*=rocketmq-namesrv`, `remoting-port`, `grpc-port` |
+| rocketmq-dashboard | 8082 | `namesrv*=rocketmq-namesrv`, `proxy=rocketmq-broker` |
+| rocketmq-namesrv | 9876 | — |
 | rustfs | 9000, 9001 | `access-key*`, `secret-key*`, `console-port=127.0.0.1:9001` |
 | sqlserver | 1433 | `password*`, `accept-eula*`; x64 only |
 | tdengine | 6041, 6060 | `console-port=127.0.0.1:6060` |
 | valkey | 6379 | Same as Redis |
+| xxl-job-admin | 8080 | `mysql*=mysql`, `database*=xxl_job`, `user*`, `password*`, `language=zh_CN`, `retention=30` (x64 only) |
+| zipkin | 9411 | `sampling=1.0` |
 | zookeeper | 2181 | — |
 
-Except for nginx mapping lists, a port parameter accepts `16379` (loopback), `192.0.2.10:16379`, `[::1]:16379` or `none`. It changes host publication only, never the container listener; `none` keeps the port reachable from inside the bundle only. Auxiliary ports stay unpublished by default, except the RustFS and TDengine consoles. nginx, haproxy, memcached and otel have no data mounts and reject `storage`.
+Except for nginx mapping lists, a port parameter accepts `16379` (loopback), `192.0.2.10:16379`, `[::1]:16379` or `none`. It changes host publication only, never the container listener; `none` keeps the port reachable from inside the bundle only. Auxiliary ports stay unpublished by default, except the RustFS and TDengine consoles. Services without writable data directories reject `storage`. Filebeat collects files without publishing a port.
+
+[Canal and XXL-JOB](docs/templates.md#canal-and-xxl-job) wait for MySQL initialization by default. [Elastic log collection](docs/templates.md#elastic-log-collection) covers HTTPS certificates, service accounts, shared nginx logs, pipeline replacement and direct Filebeat output. [Zipkin](docs/templates.md#zipkin) uses in-memory storage by default.
 
 `temporary` storage uses anonymous volumes: data survives stopping, starting or restarting the same container and is removed when the tool deletes that container. Starting infrastructure never implicitly recreates existing containers. Persistent directories survive an ordinary uninstall and require an explicit purge; changing settings does not migrate old data.
 
 Redis and Valkey accept `both`, `rdb`, `aof` or `none` for `persistence`; AOF syncs every second and RDB uses the default snapshot schedule. `password` defaults to empty and, when set, configures both authentication and the matching health check. `maxmemory` and `maxmemory-policy` use the syntax accepted by the selected image, and storage is independent of persistence.
 
+Run `dotnet-containerize plan consul-server consul-client --name:example --version:1.0` for a single-node Consul deployment. The Server stays on the container network by default. Once the Client joins it, applications use `consul-client:8500` and the host uses `127.0.0.1:8500`. For a Server alone, declare `consul-server` and set `settings=port=8500` to publish its HTTP API. See the [Consul example](docs/templates.md#consul) for custom service names.
+
+`consul` retains standalone development mode. Its in-memory key/value data and service catalog disappear on restart, even with `storage=persistent`. Use `consul-server` for durable state.
+
+For a single-node RocketMQ setup, run `dotnet-containerize plan rocketmq-namesrv rocketmq-broker --name:example --version:1.0`. Declare both services. The Broker waits for the NameServer’s health check and starts with the embedded Proxy. In the bundle network, use `rocketmq-namesrv:9876` for name resolution or `rocketmq-broker:8081` for gRPC. See the [RocketMQ example](docs/templates.md#rocketmq) for custom service names and host access.
+
+To generate a plan with the optional console, run `dotnet-containerize plan rocketmq-namesrv rocketmq-broker rocketmq-dashboard --name:example --version:1.0`. Once deployed, Dashboard connects to the NameServer and the Broker’s embedded Proxy over the container network. Open `http://127.0.0.1:8082` on the host. The template leaves login disabled by default. Restrict access to trusted users.
+
 Parameters do not activate management features that an image lacks, and they never rewrite credentials in an existing database. SQL Server's `accept-eula` must be set by the operator according to its license. Caddy and haproxy are standalone ingress templates that do not consume applications' nginx assets, so their configuration must come from the selected image or a custom template. See the [template reference](docs/templates.md) for repositories, auxiliary ports and parameter mappings.
 
 ## Local preview
+
+`run` starts with a clean system and rejects `bootstrap=existing` bundles. Build a preview bundle with `offline` or `online`.
 
 `run` validates a bundle and executes its original `install.sh` inside an isolated Linux container, covering bootstrap, image import, migrations, application startup and health checks. The selected Docker or Podman runs the outer container, an independent Docker runs inside it, and the bundle must match the outer engine's native architecture. Outer Compose is not required.
 
@@ -591,12 +776,16 @@ Target options are space-separated, and `BUNDLE` means a bundle archive or an ex
 
 `--no-start` still starts infrastructure and runs migrations, leaving applications and ingress at `ReadyToStart`. Being in maintenance before the command also suppresses automatic application startup.
 
+On first installation or reinstallation after ordinary uninstall, the executor starts infrastructure services in dependency order. If `client` depends on `store` through a [service reference](docs/templates.md#service-references) or `dependencies`, the executor waits for the container health check on `store` to pass before starting `client`. An explicit `containerizer restart client --name example` also checks the infrastructure service’s direct dependencies first. Upgrades reuse running infrastructure.
+
+The executor checks the prerequisites of each explicitly scheduled migration and checks all infrastructure before starting applications. An infrastructure health failure or timeout during installation returns exit code `6` and preserves maintenance mode and the original transaction. After fixing the cause, run `containerizer recover --name example`, then `containerizer start --name example` to start applications and ingress.
+
 ### What the archive contains
 
 | Path | Content |
 | --- | --- |
 | `install.sh`, `uninstall.sh` | Thin root launchers for the bundled executor. |
-| `containerizer`, `zh-Hans/` | Native AOT executor and its localized resources. |
+| `containerizer` | Native AOT executor with embedded English and Simplified Chinese resources. |
 | `name[-tag]@version-arch.container` | The completed manifest identical to the external copy. |
 | `containerizer.json`, `checksums.sha256` | Execution plan and file checksums; the plan's hash identifies the release content. |
 | `compose.yaml`, `config/` | Generated runtime configuration and read-only runtime assets. |
@@ -616,7 +805,7 @@ An ordinary uninstall removes this application's containers, anonymous volumes a
 
 ### Upgrades and migrations
 
-An upgrade accepts application, application-configuration and ingress changes. It rejects changes to infrastructure image identities, effective configuration or the bootstrap package set — an ordinary uninstall followed by a reinstall cannot bypass those checks.
+Upgrades allow changes to applications, application configuration and ingress. Keep the target system constraints, infrastructure image identities, effective infrastructure configuration and bootstrap package set unchanged. Upgrades cannot switch into or out of `bootstrap=existing`. An ordinary uninstall followed by a reinstall still runs these checks.
 
 A failure keeps the maintenance state and the diagnostics without automatically starting the previous release or re-running failed SQL. Investigate, then run `recover`; specify a failed migration version from the current transaction only when a retry is genuinely appropriate, and finally start explicitly.
 

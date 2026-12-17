@@ -9,6 +9,7 @@
 		<PublishAot>true</PublishAot>
 		<IsAotCompatible>true</IsAotCompatible>
 		<AssemblyName>Zongsoft.Tools.Migrator.Executor</AssemblyName>
+		<DuckDBVersion>1.5.5</DuckDBVersion>
 		<RollForward>Major</RollForward>
 	</PropertyGroup>
 
@@ -28,13 +29,15 @@
 	</Choose>
 
 	<ItemGroup>
+		<PackageReference Include="AWSSDK.S3" VersionOverride="4.0.25.2" />
+		<PackageReference Include="Npgsql" VersionOverride="8.0.9" />
+		<PackageReference Include="MySqlConnector" VersionOverride="2.6.1" />
+		<PackageReference Include="DuckDB.NET.Data.Full" VersionOverride="$(DuckDBVersion)" />
 		<PackageReference Include="Microsoft.Data.SqlClient" VersionOverride="6.1.2" />
-		<PackageReference Include="MySqlConnector" VersionOverride="2.4.0" />
+		<!-- SqlClient depends on an older Pkcs build. Keep the patched 9.x dependency until that lower bound changes. -->
+		<PackageReference Include="System.Security.Cryptography.Pkcs" VersionOverride="9.0.21" />
 		<PackageReference Include="Microsoft.Data.Sqlite" VersionOverride="11.0.0" />
 		<PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" VersionOverride="3.0.5" />
-		<PackageReference Include="DuckDB.NET.Data.Full" VersionOverride="1.5.5" />
-		<PackageReference Include="Npgsql" VersionOverride="8.0.9" />
-		<PackageReference Include="AWSSDK.S3" VersionOverride="4.0.25.2" />
 	</ItemGroup>
 
 	<ItemGroup>

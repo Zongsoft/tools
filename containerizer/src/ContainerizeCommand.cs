@@ -30,6 +30,7 @@ namespace Zongsoft.Tools.Containerizer;
 [CommandOption("tag", typeof(string))]
 [CommandOption("version", typeof(string))]
 [CommandOption("distribution", typeof(string))]
+[CommandOption("upstream", typeof(string))]
 [CommandOption("architecture", typeof(string))]
 [CommandOption("source", typeof(string))]
 [CommandOption("output", typeof(string))]
@@ -48,7 +49,7 @@ public partial class ContainerizeCommand : CommandBase<CommandContext>
 		var manifest = this.CreateManifest(context);
 		var refresh = context.Options.Switch("refresh", manifest.Evaluator.GetOption);
 		context.Output.WriteLine(Utility.FormatOutput("{0}@{1} ({2})", manifest["name"], manifest["version"], manifest["architecture"]));
-		context.Output.WriteLine(Utility.FormatOutput("  distribution={0}  engine={1}  bootstrap={2}  imaging={3}", manifest["distribution"], manifest["engine"], manifest["bootstrap"], manifest["imaging"]));
+		context.Output.WriteLine(Utility.FormatOutput("  distribution={0}  engine={1}  bootstrap={2}  imaging={3}", manifest["distribution"] ?? "*", manifest["engine"], manifest["bootstrap"], manifest["imaging"]));
 		var builder = new ContainerBundleBuilder(new ProcessRunner(), refresh: refresh, output: context.Output.WriteLine, error: content => Utility.WriteOutput(context.Error, content));
 		var path = await this.BuildAsync(builder, manifest, cancellation);
 

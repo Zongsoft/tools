@@ -822,11 +822,11 @@ Matching rules:
 
 ### Packaging and installation behavior
 
-- Both files are copied unchanged into the install root's `.migration/`; the archive is not unpacked while packaging. When run, the migrator launcher extracts the archive into a separate temporary directory, whose root directly contains the plan and executor; it does not create an additional `.migration/` layer inside the installation directory. The script has mode `0755` and the archive `0600`. Payload collisions fail packaging.
+- Both files are copied unchanged into the install root's `.migration/`; the archive is not unpacked while packaging. At runtime the launcher extracts the archive into a temporary directory. The plan is at its root and the executor and native libraries are in `.library/`. The script has mode `0755` and the archive `0600`. Payload collisions fail packaging.
 - At installation, the generated hook runs `apply` with `/var/lib/<package-name>/packager` as the state directory; a failed migration prevents the service from starting.
 - systemd `ExecStartPre` runs `check`, which compares the package plan fingerprint with the local `ready` completion marker; it does not inspect live database or bucket state.
 - Migration also runs without a daemon; DESTDIR staging skips lifecycle hooks; uninstallation preserves migration state, databases, and buckets.
-- Targets require POSIX sh, tar/gzip, cmp, and the system libraries the executor needs; see the migrator's migration guide.
+- For the shell utilities and runtime requirements on Linux, see the [Migrator guide](../migrator/README.md).
 
 > 🚨 **Warning:** Installing a package with migration artifacts runs `apply` and may create or change databases, users, permissions, and Amazon S3 buckets. Back up production data and validate the package in staging before installation.
 

@@ -13,7 +13,7 @@
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms</value>
   </resheader>
   <data name="ApplicationBuilder.1.Message" xml:space="preserve">
-    <value>The installation package requires a matching distribution family.</value>
+    <value>The application package format must match its upstream profile.</value>
   </data>
   <data name="ApplicationBuilder.10.Message" xml:space="preserve">
     <value>The explicit runtime constraint conflicts with runtimeconfig.json.</value>
@@ -32,12 +32,6 @@
   </data>
   <data name="ApplicationBuilder.6.Message" xml:space="preserve">
     <value>The package has an unsupported systemd environment declaration.</value>
-  </data>
-  <data name="ApplicationBuilder.7.Message" xml:space="preserve">
-    <value>The package listener cannot be converted into a container binding.</value>
-  </data>
-  <data name="ApplicationBuilder.8.Message" xml:space="preserve">
-    <value>The application healthcheck could not be inferred from package metadata.</value>
   </data>
   <data name="ApplicationBuilder.9.Message" xml:space="preserve">
     <value>The entry runtimeconfig.json is missing or ambiguous.</value>
@@ -74,12 +68,6 @@
   </data>
   <data name="Arguments.9.Message" xml:space="preserve">
     <value>This command has no positional arguments.</value>
-  </data>
-  <data name="BootstrapBuilder.1.Message" xml:space="preserve">
-    <value>No base image profile is available.</value>
-  </data>
-  <data name="BootstrapBuilder.2.Message" xml:space="preserve">
-    <value>RHEL bootstrap requires an entitled BaseOS/AppStream resolver profile; UBI/Rocky packages are not substitutes. Configure and validate the RHEL repository profile before building.</value>
   </data>
   <data name="BootstrapBuilder.3.Message" xml:space="preserve">
     <value>Bootstrap package metadata is incomplete.</value>
@@ -420,9 +408,6 @@ Probe details:
   <data name="Manifest.11.Message" xml:space="preserve">
     <value>The nginx shorthand conflicts with an explicit component.</value>
   </data>
-  <data name="Manifest.12.Message" xml:space="preserve">
-    <value>The existing manifest has different effective content: {0}</value>
-  </data>
   <data name="Manifest.13.Message" xml:space="preserve">
     <value>Variable evaluation failed: {0} ({1}).</value>
   </data>
@@ -609,6 +594,15 @@ Probe details:
   <data name="Selection.PackagePrompt" xml:space="preserve">
     <value>Select one package number: </value>
   </data>
+  <data name="ServiceReference.Missing.Message" xml:space="preserve">
+    <value>Setting {0}.{1} refers to service {2}, which is missing from the manifest.</value>
+  </data>
+  <data name="ServiceReference.Port.Message" xml:space="preserve">
+    <value>Setting {0}.{1} refers to port {3}, which service {2} does not declare.</value>
+  </data>
+  <data name="ServiceReference.Template.Message" xml:space="preserve">
+    <value>Setting {0}.{1} requires service {2} to use template {3}.</value>
+  </data>
   <data name="ServiceSource.1.Message" xml:space="preserve">
     <value>An explicit supported template is required for {0}: {1}</value>
   </data>
@@ -623,9 +617,6 @@ Probe details:
   </data>
   <data name="ServiceSource.13.Message" xml:space="preserve">
     <value>Unsupported template protocol version.</value>
-  </data>
-  <data name="ServiceSource.14.Message" xml:space="preserve">
-    <value>Application configuration must come from its installation package.</value>
   </data>
   <data name="ServiceSource.2.Message" xml:space="preserve">
     <value>{0}: unknown template key {1}.</value>
@@ -655,7 +646,7 @@ Probe details:
     <value>{0}: invalid application binding, publication or health configuration ({1}).</value>
   </data>
   <data name="Manifest.19.Message" xml:space="preserve">
-    <value>Invalid or unvalidated Linux distribution profile.</value>
+    <value>Specify a target distribution unless bootstrap=existing.</value>
   </data>
   <data name="NodeBuilder.Readme" xml:space="preserve">
     <value># {0} {1}
@@ -753,9 +744,6 @@ The environment {1} is retained for inspection. Press Ctrl+C to remove it. Insta
   </data>
   <data name="Run.Daemon" xml:space="preserve">
     <value>  {0}: internal health check passed; verify its business behavior through its logs.</value>
-  </data>
-  <data name="Run.WebMetadata.Message" xml:space="preserve">
-    <value>Web entry metadata is missing for {0}; regenerate the container bundle before reporting local Web readiness.</value>
   </data>
   <data name="Run.TooManyPorts.Message" xml:space="preserve">
     <value>Too many published ports for the verification environment.</value>
@@ -861,4 +849,31 @@ The environment {1} is retained for inspection. Press Ctrl+C to remove it. Insta
   <data name="Web.Plan" xml:space="preserve"><value>  {0} / {1}: {2}; hosts={3}; publication={4}</value></data>
   <data name="Run.WebInterfaces" xml:space="preserve"><value>  Local interfaces/port (LAN reachability not probed; named sites still require Host/SNI): {0}</value></data>
   <data name="BindingsInvalid.Message" xml:space="preserve"><value>Invalid bindings document at "{0}" (rule: {1}).</value></data>
+  <data name="BootstrapBuilder.Import.Message" xml:space="preserve">
+    <value>Import the matching {1} package collection into {0} or select bootstrap=existing for a host with Docker and Compose.</value>
+  </data>
+  <data name="DockerHost.ExistingEngine.Message" xml:space="preserve">
+    <value>This bundle requires Docker and the Compose plugin on the target host (bootstrap=existing).</value>
+  </data>
+  <data name="Run.ExistingEngine.Message" xml:space="preserve">
+    <value>Local preview starts with a clean host. Build a bundle with bootstrap=offline or online to supply the engine packages.</value>
+  </data>
+  <data name="Distribution.Invalid.Message" xml:space="preserve">
+    <value>Missing or invalid Linux distribution profile '{0}' (field: {1}).</value>
+  </data>
+  <data name="Distribution.Help" xml:space="preserve">
+    <value>bootstrap defaults to existing without distribution and offline with distribution. Both offline and online require a target distribution. upstream selects the build environment for application packages and defaults by package format.</value>
+  </data>
+  <data name="Dependency.Invalid.Message" xml:space="preserve">
+    <value>Invalid service dependency or initialization declaration '{0}'.</value>
+  </data>
+  <data name="Dependency.Duplicate.Message" xml:space="preserve">
+    <value>More than one provider declares '{0}'.</value>
+  </data>
+  <data name="Dependency.Missing.Message" xml:space="preserve">
+    <value>No migration provides '{0}'.</value>
+  </data>
+  <data name="Dependency.Override.Message" xml:space="preserve">
+    <value>The --migration option cannot replace migrations with explicit dependencies or provided states.</value>
+  </data>
 </root>

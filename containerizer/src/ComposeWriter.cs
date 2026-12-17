@@ -85,7 +85,7 @@ internal static class ComposeWriter
 					continue;
 				}
 
-				var origin = mount.ReadOnly ? $"./{mount.Source}" : mount.Source;
+				var origin = mount.IsConfiguration ? $"./{mount.Source}" : mount.Source;
 				var bind = new JsonObject { ["create_host_path"] = false };
 
 				if(mount.Selinux != null)

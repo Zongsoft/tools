@@ -95,6 +95,9 @@ internal static class ServiceOptions
 			if(!(manifest.IsPlanning && ContainerManifest.HasVariables(storage)) && storage is not ("persistent" or "temporary"))
 				throw new ContainerizationException(2, string.Format(Properties.Resources.ServiceSource_5_Message, component.Name, "storage"));
 
+			if(storage == "temporary" && source.Plan.Mounts.Exists(mount => mount.Shared && mount.Owned))
+				throw new ContainerizationException(2, string.Format(Properties.Resources.ServiceSource_5_Message, component.Name, "storage"));
+
 			foreach(var mount in source.Plan.Mounts.Where(mount => !mount.ReadOnly))
 				mount.Temporary = storage == "temporary";
 		}

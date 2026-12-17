@@ -111,22 +111,7 @@ partial class InstallationManager
 
 			await this.EnterMaintenanceAsync(installation, cancellation);
 
-			await this.ExecutePhaseAsync(installation, "StartInfrastructure", async () =>
-			{
-				foreach(var service in GetServicesInDependencyOrder(bundle.Plan).Where(service => service.Kind == "infrastructure"))
-				{
-					if(installation.Current == null || installation.Pending.IsReinstall)
-						await host.StartServiceAsync(bundle, service, cancellation);
-				}
-			});
-
-			await this.ExecutePhaseAsync(installation, "CheckLocalInfrastructure", async () =>
-			{
-				foreach(var service in GetServicesInDependencyOrder(bundle.Plan).Where(service => service.Kind == "infrastructure"))
-					await host.WaitForHealthAsync(bundle, service, cancellation);
-			});
-
-			await this.ExecutePhaseAsync(installation, "ApplyMigration", () => this.ApplyMigrationsAsync(installation, bundle, retryMigrationVersion, cancellation));
+			await this.PrepareInfrastructureAsync(installation, bundle, retryMigrationVersion, cancellation);
 			await this.ExecutePhaseAsync(installation, "ReadyToStart", () => Task.CompletedTask);
 
 			installation.Status = "ReadyToStart";
@@ -140,6 +125,69 @@ partial class InstallationManager
 			await this.FailAsync(installation, exception, requiresMaintenance);
 			throw;
 		}
+	}
+
+	private async Task PrepareInfrastructureAsync(Installation installation, ContainerBundle bundle, string retry, CancellationToken cancellation)
+	{
+		var migrations = bundle.Plan.Migrations;
+		var schedule = bundle.Schedule;
+		var install = installation.Current == null || installation.Pending.IsReinstall;
+
+		// 保持普通升迁的全量健康检查和事务阶段不变。
+		await StartAsync(schedule.Groups[0]);
+		if(!migrations.Any(migration => migration.IsExplicit))
+		{
+			await CheckAsync();
+			await this.ExecutePhaseAsync(installation, "ApplyMigration", async () =>
+			{
+				foreach(var migration in migrations)
+					await this.ApplyMigrationAsync(installation, bundle, migration, retry, cancellation);
+			});
+			return;
+		}
+
+		if(!install)
+			await CheckAsync();
+
+		for(int index = 0; index < migrations.Count; index++)
+		{
+			var migration = migrations[index];
+			await CheckAsync(migration.IsExplicit ? schedule.Requirements[index] : null);
+			await this.ExecutePhaseAsync(installation, "ApplyMigration", () => this.ApplyMigrationAsync(installation, bundle, migration, retry, cancellation));
+
+			var group = schedule.Groups[index + 1];
+			if(install && group.Count > 0)
+				await StartAsync(group);
+		}
+
+		await CheckAsync();
+
+		Task CheckAsync(IEnumerable<ServicePlan> services = null) => this.ExecutePhaseAsync(installation, "CheckLocalInfrastructure",
+			() => this.WaitForInfrastructureHealthAsync(bundle, cancellation, services));
+		Task StartAsync(List<ServicePlan> services) => this.ExecutePhaseAsync(installation, "StartInfrastructure", async () =>
+		{
+			if(!install)
+				return;
+
+			foreach(var service in services)
+			{
+				await this.WaitForDependenciesAsync(bundle, service, cancellation);
+				await host.StartServiceAsync(bundle, service, cancellation);
+			}
+		});
+	}
+
+	private async Task WaitForDependenciesAsync(ContainerBundle bundle, ServicePlan service, CancellationToken cancellation)
+	{
+		// 每次启动前重新确认直接依赖，避免沿用其他服务启动时的健康状态。
+		foreach(var dependency in service.Dependencies.Select(value => ServicePlan.Dependency.Parse(value, 4).Name).Distinct(StringComparer.Ordinal))
+			await host.WaitForHealthAsync(bundle, bundle.Schedule.Services[dependency], cancellation);
+	}
+
+	private async Task WaitForInfrastructureHealthAsync(ContainerBundle bundle, CancellationToken cancellation, IEnumerable<ServicePlan> services = null)
+	{
+		foreach(var service in services ?? bundle.Schedule.Services.Values.Where(service => service.Kind == "infrastructure"))
+			await host.WaitForHealthAsync(bundle, service, cancellation);
 	}
 	#endregion
 }

@@ -4,6 +4,7 @@
 		<TargetFrameworks>net10.0;net11.0</TargetFrameworks>
 		<DefineConstants>$(DefineConstants);MIGRATOR</DefineConstants>
 		<Version>2.1.0</Version>
+		<ExecutorDirectory>../executor/src/bin/$(Configuration)/net11.0</ExecutorDirectory>
 		<PackAsTool>true</PackAsTool>
 		<ToolCommandName>dotnet-migrate</ToolCommandName>
 		<PackageDescription>The Zongsoft Migration .NET Tool.</PackageDescription>
@@ -15,6 +16,7 @@
 	</PropertyGroup>
 
 	<ItemGroup>
+		<Compile Include="..\..\.shared\ShellUtility.cs" Link="Shared\ShellUtility.cs" />
 		<Compile Include="..\..\.shared\Utility.cs" Link="Shared\Utility.cs" />
 		<Compile Include="..\..\.shared\Utility.Output.cs" Link="Shared\Utility.Output.cs" />
 		<Compile Include="..\..\.shared\ArtifactPublisher.cs" Link="Shared\ArtifactPublisher.cs" />
@@ -26,24 +28,24 @@
 		<None Include="..\README.md" Pack="true" PackagePath="\" />
 		<None Include="..\README.zh-Hans.md" Pack="true" PackagePath="\" />
 
-		<Content Include="../executor/src/bin/$(Configuration)/net11.0/linux-x64/publish/**/*"
+		<Content Include="$(ExecutorDirectory)/linux-x64/publish/**/*"
 			Link=".migrator/linux-x64/%(RecursiveDir)%(Filename)%(Extension)"
 			CopyToOutputDirectory="PreserveNewest"
 			CopyToPublishDirectory="PreserveNewest"
 			Pack="true"
-			PackagePath="tools/%(Link)" />
-		<Content Include="../executor/src/bin/$(Configuration)/net11.0/linux-arm64/publish/**/*"
+			PackagePath="tools/.migrator/linux-x64/" />
+		<Content Include="$(ExecutorDirectory)/linux-arm64/publish/**/*"
 			Link=".migrator/linux-arm64/%(RecursiveDir)%(Filename)%(Extension)"
 			CopyToOutputDirectory="PreserveNewest"
 			CopyToPublishDirectory="PreserveNewest"
 			Pack="true"
-			PackagePath="tools/%(Link)" />
-		<Content Include="../executor/src/bin/$(Configuration)/net11.0/win-x64/publish/**/*"
+			PackagePath="tools/.migrator/linux-arm64/" />
+		<Content Include="$(ExecutorDirectory)/win-x64/publish/**/*"
 			Link=".migrator/win-x64/%(RecursiveDir)%(Filename)%(Extension)"
 			CopyToOutputDirectory="PreserveNewest"
 			CopyToPublishDirectory="PreserveNewest"
 			Pack="true"
-			PackagePath="tools/%(Link)" />
+			PackagePath="tools/.migrator/win-x64/" />
 
 		<Content Remove="@(Content->WithMetadataValue('Extension', '.pdb'));
 			@(Content->WithMetadataValue('Extension', '.dbg'));

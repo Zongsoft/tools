@@ -21,7 +21,6 @@ using System;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 
 using Zongsoft.Terminals;
@@ -95,7 +94,7 @@ public sealed partial class MigrateCommand : CommandBase<CommandContext>
 		plan.Summary = options.Summary;
 		plan.Description = options.Description;
 		using var bundle = MigrationBundle.Build(plan, null);
-		Generator.Migrate(bundle, output, archive, launcher, migrationName, platform == "win", overwrite);
+		Generator.Migrate(bundle, output, archive, launcher, migrationName, overwrite);
 		Terminal.WriteLine(Utility.FormatOutput(Properties.Resources.MigrateGenerated, CommandOutletColor.DarkGreen, Path.Combine(output, archive), Path.Combine(output, launcher)));
 		return ValueTask.FromResult<object>(Path.Combine(output, archive));
 	}

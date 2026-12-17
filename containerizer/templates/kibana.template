@@ -1,0 +1,34 @@
+version=1
+image=docker.elastic.co/kibana/kibana
+tag=9.6.0
+kind=infrastructure
+platforms=x64;arm64
+health=["CMD-SHELL","curl --noproxy '*' -fsS -o /dev/null http://127.0.0.1:5601/api/status"]
+health-timeout=10
+
+[ports]
+default=127.0.0.1:5601:5601
+
+[data]
+data=/usr/share/kibana/data
+
+[settings elasticsearch]
+reference=elasticsearch
+port=default
+format=https://${address}
+environment=ELASTICSEARCH_HOSTS
+default=elasticsearch
+required=true
+
+[settings user]
+environment=ELASTICSEARCH_USERNAME
+default=kibana_system
+required=true
+
+[settings password]
+environment=ELASTICSEARCH_PASSWORD
+required=true
+
+[settings language]
+environment=I18N_LOCALE
+default=en

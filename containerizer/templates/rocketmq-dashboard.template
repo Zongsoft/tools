@@ -1,0 +1,25 @@
+version=1
+image=docker.io/apacherocketmq/rocketmq-dashboard
+tag=2.1.0
+kind=infrastructure
+platforms=x64;arm64
+health=["CMD-SHELL","curl -fsS -o /dev/null \"http://127.0.0.1:$$SERVER_PORT/\""]
+
+[ports]
+default=127.0.0.1:8082:8082
+
+[environment]
+SERVER_PORT=8082
+
+[settings namesrv]
+reference=rocketmq-namesrv
+port=default
+environment=ROCKETMQ_CONFIG_NAMESRVADDRS
+default=rocketmq-namesrv
+required=true
+
+[settings proxy]
+reference=rocketmq-broker
+port=remoting
+environment=ROCKETMQ_CONFIG_PROXYADDRS
+default=rocketmq-broker

@@ -59,7 +59,7 @@ internal class Program
 		try
 		{
 			//执行命令
-			return await Executor.ExecuteAsync(GetCommandLine(args)) == null || failed ? 1 : 0;
+			return await Executor.ExecuteAsync(Utility.FormatCommand("migrate", args)) == null || failed ? 1 : 0;
 		}
 		catch(Exception ex)
 		{
@@ -75,9 +75,5 @@ internal class Program
 			Utility.HandleFailure(e);
 		}
 	}
-	#endregion
-
-	#region 内部方法
-	internal static string GetCommandLine(string[] arguments) => Utility.FormatCommand("migrate", arguments);
 	#endregion
 }

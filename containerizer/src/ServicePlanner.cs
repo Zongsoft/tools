@@ -19,9 +19,12 @@
 
 using System;
 using System.Linq;
+using System.Globalization;
 using System.Collections.Generic;
 
+using Zongsoft.Common;
 using Zongsoft.Components;
+using Zongsoft.Text.Templating;
 using Zongsoft.Tools.Containerizer.Protocol;
 
 namespace Zongsoft.Tools.Containerizer;
@@ -48,8 +51,8 @@ internal static class ServicePlanner
 
 			if(!component.IsApplication)
 			{
-				component["tag"] = manifest.Defaults.SelectTag(component);
-				component["repository"] = source.ImageRepository;
+				component["tag"] = source.Plan.Image.SourceTag;
+				component["repository"] = source.Plan.Image.Repository;
 				component["settings"] = ServiceSettings.Format(source.Settings);
 			}
 
@@ -65,59 +68,120 @@ internal static class ServicePlanner
 			sources.Add(source);
 		}
 
-		WebIngress.Plan(manifest, sources);
-		Validate(sources);
-		return sources;
-	}
-
-	public static void Validate(IReadOnlyList<ServiceBuildContext> sources)
-	{
-		var names = sources.ToDictionary(source => source.Plan.Id, StringComparer.Ordinal);
+		// 清单保留服务名，待所有模板加载后再为运行环境和命令参数生成内部地址。
+		ResolveReferences(manifest, sources);
+		ServicePlan.Mount.ValidateShares(sources.Select(source => source.Plan), Installation.Paths.GetDataPath(manifest["name"]), 2);
 
 		foreach(var source in sources)
 		{
-			for(int index = 0; index < source.Plan.Dependencies.Count; index++)
-			{
-				var dependency = source.Plan.Dependencies[index];
+			if(source.Component["dependencies"] is not string dependencies)
+				continue;
 
-				if(!names.ContainsKey(dependency))
-					throw new ContainerizationException(2, string.Format(Properties.Resources.NodeBuilder_6_Message, dependency));
+			if(source.Plan.Kind != "infrastructure")
+				throw new ContainerizationException(2, string.Format(Properties.Resources.Manifest_8_Message, source.Plan.Id, "dependencies"));
+
+			foreach(var dependency in ContainerManifest.SplitDependencies(dependencies))
+				ServicePlan.Dependency.Add(source.Plan.Dependencies, dependency, true);
+		}
+
+		WebIngress.Plan(manifest, sources);
+		Validate(sources, manifest.Migrations);
+		return sources;
+	}
+
+	public static void Validate(IReadOnlyList<ServiceBuildContext> sources, IReadOnlyList<ContainerBundlePlan.Migration> migrations = null)
+	{
+		_ = new ContainerBundlePlan.Schedule(sources.Select(source => source.Plan), migrations ?? [], 2);
+
+		if(ServicePlan.PortMapping.Conflicts(sources.SelectMany(source => source.Plan.Ports).Where(port => port.Host > 0)))
+			throw new ContainerizationException(2, Properties.Resources.NodeBuilder_7_Message);
+	}
+	#endregion
+
+	#region 私有方法
+	private static void ResolveReferences(ContainerManifest manifest, List<ServiceBuildContext> sources)
+	{
+		Dictionary<string, ServiceBuildContext> services = null;
+
+		foreach(var source in sources)
+		{
+			ReferenceFormatter formatter = null;
+
+			foreach(var reference in source.References)
+			{
+				services ??= sources.ToDictionary(item => item.Plan.Id, StringComparer.OrdinalIgnoreCase);
+				var name = source.Settings[reference.Parameter];
+
+				if(!services.TryGetValue(name, out var target))
+					throw new ContainerizationException(2, string.Format(Properties.Resources.ServiceReference_Missing_Message, source.Plan.Id, reference.Parameter, name));
+				if(target.Component.IsApplication || !Matches(target.Plan.Template, reference.Template))
+					throw new ContainerizationException(2, string.Format(Properties.Resources.ServiceReference_Template_Message, source.Plan.Id, reference.Parameter, name, reference.Template));
+
+				ServicePlan.PortMapping port = null;
+				if(reference.Port != null)
+				{
+					var key = TemplateCatalog.GetPortName(reference.Port);
+					port = target.Plan.Ports.Find(item => string.Equals(item.Name, key, StringComparison.OrdinalIgnoreCase));
+					if(port == null)
+						throw new ContainerizationException(2, string.Format(Properties.Resources.ServiceReference_Port_Message, source.Plan.Id, reference.Parameter, name, reference.Port));
+				}
+
+				var value = port == null ? target.Plan.Id : $"{target.Plan.Id}:{port.Container}";
+				if(reference.Format != null)
+					value = (formatter ??= new(source)).Format(reference, target.Plan.Id, port?.Container, value);
+
+				ServicePlan.Dependency.Add(source.Plan.Dependencies, $"{target.Plan.Id}:{reference.State}");
+
+				if(reference.Environment != null)
+					source.Environment[reference.Environment] = value;
+				if(reference.ArgumentIndex is int index)
+					source.Plan.Command[index] = value;
 			}
 		}
 
-		var visited = new HashSet<string>(StringComparer.Ordinal);
-		var stack = new HashSet<string>(StringComparer.Ordinal);
-
-		foreach(var name in names.Keys)
-			Visit(name);
-
-		var ports = sources.SelectMany(source => source.Plan.Ports).Where(port => port.Host > 0).ToArray();
-		for(int index = 0; index < ports.Length; index++)
+		bool Matches(string template, string expected)
 		{
-			if(ports.Skip(index + 1).Any(port => ServicePlan.PortMapping.Conflicts(ports[index], port)))
-				throw new ContainerizationException(2, Properties.Resources.NodeBuilder_7_Message);
+			if(TemplateCatalog.Contains(template) || TemplateCatalog.Contains(expected))
+				return string.Equals(template, expected, StringComparison.OrdinalIgnoreCase);
+
+			return BuildStorage.IsSamePath(manifest.ResolvePath(template), manifest.ResolvePath(expected));
+		}
+	}
+	#endregion
+
+	#region 嵌套类型
+	private sealed class ReferenceFormatter
+	{
+		private readonly string _component;
+		private readonly Variables _variables = new();
+		private readonly TemplateEvaluator _evaluator = new(new() { Culture = CultureInfo.InvariantCulture });
+
+		public ReferenceFormatter(ServiceBuildContext source)
+		{
+			_component = source.Plan.Id;
+			_variables["settings"] = source.Settings;
+			foreach(var setting in source.Settings)
+				_variables[$"settings:{setting.Key}"] = setting.Value;
+
+			_evaluator.Providers.Add(_variables);
 		}
 
-		void Visit(string name)
+		public string Format(ServiceBuildContext.Reference reference, string host, int? port, string address)
 		{
-			if(visited.Contains(name))
-				return;
-			if(!stack.Add(name))
-				throw new ContainerizationException(2, Properties.Resources.NodeBuilder_8_Message);
+			_variables["host"] = host;
+			_variables["address"] = address;
 
-			foreach(var dependency in names[name].Plan.Dependencies)
-			{
-				if(GetRank(names[dependency].Plan.Kind) > GetRank(names[name].Plan.Kind))
-					throw new ContainerizationException(2, Properties.Resources.NodeBuilder_9_Message);
+			if(port.HasValue)
+				_variables["port"] = port.Value;
+			else
+				_variables.Remove("port");
 
-				Visit(dependency);
-			}
+			if(_evaluator.TryEvaluate(reference.Format, out var value, out var error))
+				return value;
 
-			stack.Remove(name);
-			visited.Add(name);
+			var message = string.Format(Properties.Resources.ServiceSource_5_Message, _component, $"{reference.Parameter}.format");
+			throw new ContainerizationException(2, $"{message} {error.Message}");
 		}
-
-		static int GetRank(string kind) => kind == "infrastructure" ? 0 : kind == "application" ? 1 : 2;
 	}
 	#endregion
 }

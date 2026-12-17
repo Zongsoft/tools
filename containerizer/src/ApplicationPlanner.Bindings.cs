@@ -18,8 +18,8 @@
  */
 
 using System;
-using System.Linq;
 using System.Net;
+using System.Linq;
 using System.Globalization;
 using System.Collections.Generic;
 
@@ -28,25 +28,28 @@ using Zongsoft.Tools.Containerizer.Protocol;
 
 namespace Zongsoft.Tools.Containerizer;
 
-internal static class ApplicationBindings
+partial class ApplicationPlanner
 {
-	internal static void Configure(ServiceBuildContext source, ContainerManifest manifest)
+	private static void ConfigureBindings(ServiceBuildContext source, ContainerManifest manifest)
 	{
 		var document = source.Package.Bindings;
 		var overrides = new Dictionary<string, string>(StringComparer.Ordinal);
+		var routes = document.Sites
+			.SelectMany(site => site.Routes)
+			.Where(route => route.Target.Kind == "binding")
+			.ToLookup(route => route.Target.Binding, StringComparer.Ordinal);
 
 		ReadOverrides();
 
 		foreach(var binding in document.Bindings)
 		{
-			var routes = document.Sites.SelectMany(site => site.Routes).Where(route => route.Target.Kind == "binding" && route.Target.Binding == binding.Id).ToArray();
 			var value = overrides.GetValueOrDefault(binding.Id, "auto");
 			var plan = new ServicePlan.Binding
 			{
 				Id = binding.Id,
 				Owner = binding.Owner,
 				Aliases = [.. binding.Aliases],
-				IsProxied = routes.Length > 0,
+				IsProxied = routes.Contains(binding.Id),
 				Publication = value == null ? "pending" : value is "auto" or "none" ? value : "explicit",
 				Endpoints = binding.Endpoints.Select(endpoint => new ServicePlan.Binding.Endpoint
 				{
@@ -61,7 +64,7 @@ internal static class ApplicationBindings
 			};
 			source.Plan.Bindings.Add(plan);
 
-			ConfigureConnections(binding, plan, routes);
+			ConfigureConnections(binding, plan);
 
 			if(binding.Owner != "application" || value == null || value == "none" || value == "auto" && plan.IsProxied)
 				continue;
@@ -88,13 +91,13 @@ internal static class ApplicationBindings
 					throw CreateException(source, pair.Key);
 
 				if(!manifest.IsPlanning)
-					source.Component[pair.Key] = overrides[matches[0].Id];
+					source.Component[pair.Key] = value;
 			}
 		}
 
-		void ConfigureConnections(BindingDocument.Binding binding, ServicePlan.Binding plan, BindingDocument.SiteRoute[] routes)
+		void ConfigureConnections(BindingDocument.Binding binding, ServicePlan.Binding plan)
 		{
-			foreach(var group in routes.GroupBy(route => route.Target.Endpoint))
+			foreach(var group in routes[binding.Id].GroupBy(route => route.Target.Endpoint))
 			{
 				var declared = binding.Endpoints.Single(endpoint => endpoint.Id == group.Key);
 				var selected = binding.Endpoints
@@ -123,7 +126,12 @@ internal static class ApplicationBindings
 			if(ports.Length != 1 || binding.Endpoints.Any(endpoint => endpoint.Transports.Length == 0))
 				throw CreateException(source, binding.Id + "/publication-target");
 
-			var transports = binding.Endpoints.SelectMany(endpoint => endpoint.Transports).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+			var transports = binding.Endpoints
+				.SelectMany(endpoint => endpoint.Transports)
+				.Distinct(StringComparer.Ordinal)
+				.Order(StringComparer.Ordinal)
+				.ToArray();
+
 			if(value == "auto")
 			{
 				foreach(var transport in transports)
@@ -155,9 +163,11 @@ internal static class ApplicationBindings
 	{
 		var expected = NetworkProtocol.Parse(value);
 		var protocols = endpoint.Protocols.Select(NetworkProtocol.Parse).Where(protocol => protocol.IsHttp).ToArray();
+
 		return endpoint.Transports.Contains("tcp", StringComparer.Ordinal) &&
 			protocols.Any(protocol => protocol.Name == expected.Name && protocol.HttpVersion == expected.HttpVersion) &&
-			protocols.Where(protocol => (protocol.Name == "grpc") == (expected.Name == "grpc")).GroupBy(protocol => protocol.Name)
+			protocols.Where(protocol => (protocol.Name == "grpc") == (expected.Name == "grpc"))
+				.GroupBy(protocol => protocol.Name)
 				.All(group => group.Any(protocol => protocol.HttpVersion == expected.HttpVersion));
 	}
 
@@ -165,6 +175,7 @@ internal static class ApplicationBindings
 	{
 		var endpoint = binding.Endpoints.Where(endpoint => endpoint.Host == "0.0.0.0" && endpoint.Transports.Contains(transport, StringComparer.Ordinal))
 			.OrderBy(endpoint => endpoint.Id, StringComparer.Ordinal).FirstOrDefault() ?? throw CreateException(source, binding.Id + "/container-ipv4");
+
 		var port = new ServicePlan.PortMapping
 		{
 			Name = "binding-" + source.Plan.Ports.Count.ToString(CultureInfo.InvariantCulture),
@@ -186,7 +197,4 @@ internal static class ApplicationBindings
 		else
 			source.Plan.Ports.Add(port);
 	}
-
-	private static ContainerizationException CreateException(ServiceBuildContext source, string field) =>
-		ApplicationHealth.CreateException(source.Plan.Id, field);
 }

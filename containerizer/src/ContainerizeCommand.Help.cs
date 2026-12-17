@@ -38,7 +38,8 @@ partial class ContainerizeCommand
 		string[] options =
 		[
 			"--name:<name>",
-			"--distribution:<distribution[@version]>",
+			"[--distribution:<distribution[@version]>]",
+			"[--upstream:<distribution[@version]>]",
 			"[--tag:<tag>]",
 			"[--version:<version>]",
 			"[--source:<directory>]",
@@ -46,7 +47,7 @@ partial class ContainerizeCommand
 			"[--architecture:x64|arm64]",
 			$"[--engine:{ContainerEngine.OPTIONS}]",
 			"[--imaging:offline|online]",
-			"[--bootstrap:offline|online]",
+			"[--bootstrap:offline|online|existing]",
 			"[--migration:<directory>]",
 			"[--title:<text>] [--description:<text>]",
 			"[--refresh[:true|false]]",
@@ -56,6 +57,7 @@ partial class ContainerizeCommand
 			Terminal.WriteLine(Utility.HighlightSyntax($"\t{option}"));
 
 		Terminal.WriteLine();
+		Terminal.WriteLine(Properties.Resources.Distribution_Help);
 		Terminal.WriteLine(Properties.Resources.Run_Help);
 		Terminal.WriteLine(Properties.Resources.RuntimeCache_Help);
 

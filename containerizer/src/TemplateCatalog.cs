@@ -32,25 +32,27 @@ namespace Zongsoft.Tools.Containerizer;
 internal static class TemplateCatalog
 {
 	#region 静态字段
-	private static readonly HashSet<string> _names = new(StringComparer.OrdinalIgnoreCase)
-	{
-		"mysql", "mariadb", "postgresql", "sqlserver", "mongodb", "clickhouse", "tdengine", "influxdb",
-		"redis", "valkey", "memcached", "rabbitmq", "kafka", "nats", "mosquitto", "emqx", "etcd", "consul", "zookeeper", "nacos", "rustfs",
-		"nginx", "caddy", "haproxy", "prometheus", "grafana", "loki", "otel", "opensearch", "elasticsearch",
-	};
+	private static readonly string[] _directories =
+	[
+		Path.Combine(AppContext.BaseDirectory, "templates"),
+		Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "templates")),
+	];
+	private static readonly Lazy<Dictionary<string, string>> _templates = new(LoadTemplates);
 	#endregion
 
 	#region 公共方法
-	public static bool Contains(string name) => _names.Contains(name);
+	public static bool Contains(string name) => !string.IsNullOrEmpty(name) && _templates.Value.ContainsKey(name);
+
 	public static ServiceBuildContext Read(ContainerManifest.Component component, ContainerManifest manifest)
 	{
 		if(component.IsApplication)
 			throw new ContainerizationException(2, string.Format(Properties.Resources.Manifest_8_Message, component.Name, "template"));
 
 		var template = component["template"] ?? component.Name;
-		if(Contains(template))
+		if(_templates.Value.TryGetValue(template, out var path))
 			template = template.ToLowerInvariant();
-		var path = Contains(template) ? Find($"{template.ToLowerInvariant()}.template") : manifest.ResolvePath(template);
+		else
+			path = manifest.ResolvePath(template);
 
 		if(!File.Exists(path))
 			throw new ContainerizationException(2, string.Format(Properties.Resources.ServiceSource_1_Message, component.Name, path));
@@ -58,17 +60,20 @@ internal static class TemplateCatalog
 		var profile = Profile.Load(path, new ProfileOptions { Directives = { ProfileDirectiveOptions.Import(ProfileDirectiveBehavior.Suppress) } });
 		var root = profile.Entries.ToDictionary(
 			entry => entry.Name,
-			entry => entry.Name.ToLowerInvariant() is "entrypoint" or "command" or "health" ? entry.Value : Resolve(entry.Value), StringComparer.OrdinalIgnoreCase);
+			entry => entry.Name.ToLowerInvariant() is "tag" or "entrypoint" or "command" or "health" ? entry.Value : Resolve(entry.Value), StringComparer.OrdinalIgnoreCase);
 
 		ValidateRoot();
 
 		var source = new ServiceBuildContext(component)
 		{
-			ImageRepository = manifest.Defaults.SelectRepository(component, root.GetValueOrDefault("image")),
-
 			Plan = new()
 			{
 				Id = component.Name.ToLowerInvariant(),
+				Image =
+				{
+					Repository = component["repository"] ?? root.GetValueOrDefault("image"),
+					SourceTag = component["tag"] ?? root.GetValueOrDefault("tag") ?? "latest",
+				},
 				User = root.GetValueOrDefault("user"),
 				Kind = root.GetValueOrDefault("kind") ?? "infrastructure",
 				Entrypoint = ParseArguments(root.GetValueOrDefault("entrypoint")),
@@ -84,11 +89,16 @@ internal static class TemplateCatalog
 						root.GetValueOrDefault("health"))?.Select(value => value.Replace("$$", "$", StringComparison.Ordinal)).ToArray(),
 					TimeoutSeconds = int.Parse(root.GetValueOrDefault("health-timeout") ?? "5", System.Globalization.CultureInfo.InvariantCulture)
 				},
-				Dependencies = [.. (root.GetValueOrDefault("dependencies") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)],
 			},
 		};
 
-		ImageReference.ValidateRepository(source.ImageRepository);
+		if(root.TryGetValue("dependencies", out var dependencies))
+		{
+			foreach(var dependency in dependencies.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+				ServicePlan.Dependency.Add(source.Plan.Dependencies, dependency);
+		}
+
+		ImageReference.ValidateRepository(source.Plan.Image.Repository);
 		var settings = component.Settings;
 		var declared = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -118,6 +128,10 @@ internal static class TemplateCatalog
 				throw new ContainerizationException(2, string.Format(Properties.Resources.ServiceSource_7_Message, section.Name));
 		}
 
+		source.ApplyData(Installation.Paths.GetDataPath(manifest["name"]), root.GetValueOrDefault("data-owner"));
+		if(template != "nginx")
+			source.ApplyFiles(manifest);
+
 		ServiceOptions.Apply(component, manifest, source, declared);
 
 		foreach(var key in settings.Keys)
@@ -136,9 +150,13 @@ internal static class TemplateCatalog
 			if(root.GetValueOrDefault("kind") == "application")
 				throw new ContainerizationException(2, string.Format(Properties.Resources.Manifest_8_Message, component.Name, "kind=application"));
 
+			if(profile.Entries.TryGetValue("tag", out var tag) && !ImageReference.IsValidTag(tag.Value))
+				throw new ContainerizationException(2, string.Format(Properties.Resources.Manifest_16_Message, path, tag.LineNumber + 1, Properties.Resources.Engine_8_Message));
+
 			string[] permitted =
 			[
 				"image",
+				"tag",
 				"kind",
 				"platforms",
 				"version",
@@ -184,15 +202,8 @@ internal static class TemplateCatalog
 			{
 				declared.Add(parameter.Name);
 
-				var fields = parameter.Entries.ToDictionary(
-					entry => entry.Name,
-					entry => entry.Name.Equals("default", StringComparison.OrdinalIgnoreCase) ? entry.Value : Resolve(entry.Value), StringComparer.OrdinalIgnoreCase);
-
-				foreach(var key in fields.Keys)
-				{
-					if(key is not ("environment" or "argument" or "variable" or "default" or "required" or "choices"))
-						throw new ContainerizationException(2, string.Format(Properties.Resources.ServiceSource_4_Message, key));
-				}
+				var fields = ReadFields(parameter);
+				var reference = fields.GetValueOrDefault("reference");
 
 				if(fields.TryGetValue("environment", out var managed))
 					source.ManagedEnvironment.Add(managed);
@@ -219,18 +230,33 @@ internal static class TemplateCatalog
 				}
 
 				source.Settings[parameter.Name] = value;
+				if(fields.TryGetValue("environment", out var environment))
+					source.Environment[environment] = value;
+
+				if(reference != null && value.Length == 0)
+					return;
+
 				var deferred = manifest.IsPlanning && ContainerManifest.HasVariables(value);
 				if(!deferred && fields.TryGetValue("choices", out var choices) && !choices.Split(';').Contains(value, StringComparer.Ordinal))
 					throw new ContainerizationException(2, string.Format(Properties.Resources.ServiceSource_5_Message, component.Name, parameter.Name));
 
-				if(fields.TryGetValue("environment", out var environment))
-				{
-					source.Environment[environment] = value;
-				}
-
+				int? argumentIndex = null;
 				if(fields.TryGetValue("argument", out var argument))
 				{
 					source.Plan.Command = [.. source.Plan.Command ?? [], argument, value];
+					argumentIndex = source.Plan.Command.Length - 1;
+				}
+
+				if(reference != null && !deferred)
+				{
+					source.References.Add(new(
+						parameter.Name,
+						reference,
+						fields.GetValueOrDefault("port"),
+						fields.GetValueOrDefault("state", "healthy"),
+						fields.GetValueOrDefault("format"),
+						environment,
+						argumentIndex));
 				}
 
 				string ResolveValue()
@@ -251,6 +277,35 @@ internal static class TemplateCatalog
 					return Resolve(fields.GetValueOrDefault("default"));
 				}
 			}
+
+			Dictionary<string, string> ReadFields(ProfileSection parameter)
+			{
+				var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+				foreach(var entry in parameter.Entries)
+				{
+					var key = entry.Name.ToLowerInvariant();
+					if(key is not ("environment" or "argument" or "variable" or "default" or "required" or "choices" or "reference" or "port" or "state" or "format"))
+						throw new ContainerizationException(2, string.Format(Properties.Resources.ServiceSource_4_Message, entry.Name));
+
+					var literal = key is "reference" or "port" or "state";
+					if(literal && (string.IsNullOrWhiteSpace(entry.Value) || ContainerManifest.HasVariables(entry.Value)))
+						throw new ContainerizationException(2, string.Format(Properties.Resources.ServiceSource_5_Message, component.Name, $"{parameter.Name}.{key}"));
+
+					fields.Add(key, literal || key is "default" or "format" ? entry.Value : Resolve(entry.Value));
+				}
+
+				if(fields.ContainsKey("port") && !fields.ContainsKey("reference"))
+					throw new ContainerizationException(2, string.Format(Properties.Resources.ServiceSource_5_Message, component.Name, $"{parameter.Name}.port"));
+
+				if(fields.TryGetValue("state", out var state) && (!fields.ContainsKey("reference") || state is not ("healthy" or "initialized")))
+					throw new ContainerizationException(2, string.Format(Properties.Resources.ServiceSource_5_Message, component.Name, $"{parameter.Name}.state"));
+
+				if(fields.TryGetValue("format", out var format) && (!fields.ContainsKey("reference") || string.IsNullOrWhiteSpace(format)))
+					throw new ContainerizationException(2, string.Format(Properties.Resources.ServiceSource_5_Message, component.Name, $"{parameter.Name}.format"));
+
+				return fields;
+			}
 		}
 
 		void ReadPorts(ProfileSection section)
@@ -258,8 +313,8 @@ internal static class TemplateCatalog
 			foreach(var entry in section.Entries)
 			{
 				var port = ParsePort(Resolve(entry.Value));
-				port.Name = entry.Name == "default" ? "port" : $"{entry.Name}-port";
-				if(entry.Name != "default")
+				port.Name = GetPortName(entry.Name);
+				if(port.Name != "port")
 					port.Host = 0;
 				source.Plan.Ports.Add(port);
 			}
@@ -292,7 +347,7 @@ internal static class TemplateCatalog
 				if(!File.Exists(input))
 					throw new ContainerizationException(2, string.Format(Properties.Resources.ServiceSource_6_Message, input));
 
-				source.Configuration.Add(Files.NormalizeLinuxPath(entry.Name), (input, null));
+				source.AddFile(Files.NormalizeLinuxPath(entry.Name), input);
 			}
 		}
 
@@ -300,16 +355,44 @@ internal static class TemplateCatalog
 		string[] ParseArguments(string value) => ParseArray(value)?.Select(Resolve).ToArray();
 	}
 
-	public static string Find(string name)
+	public static string GetPortName(string name) => name == "default" ? "port" : $"{name}-port";
+
+	public static string Find(string name, bool directory = false)
 	{
-		string[] roots = [Path.Combine(AppContext.BaseDirectory, "templates"), Path.Combine(AppContext.BaseDirectory, "..", "..", "templates")];
-		foreach(var root in roots)
+		foreach(var root in _directories)
 		{
-			if(File.Exists(Path.Combine(root, name)))
-				return Path.GetFullPath(Path.Combine(root, name));
+			var path = Path.Combine(root, name);
+			if(directory ? Directory.Exists(path) : File.Exists(path))
+				return Path.GetFullPath(path);
 		}
 
 		throw new ContainerizationException(3, string.Format(Properties.Resources.ServiceSource_9_Message, name));
+	}
+	#endregion
+
+	#region 私有方法
+	private static Dictionary<string, string> LoadTemplates()
+	{
+		var templates = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+		var directory = Array.Find(_directories, Directory.Exists);
+		if(directory == null)
+			return templates;
+
+		var options = new EnumerationOptions
+		{
+			MatchCasing = MatchCasing.CaseInsensitive,
+			AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint,
+			IgnoreInaccessible = false,
+		};
+
+		foreach(var path in Directory.EnumerateFiles(directory, "*.template", options))
+		{
+			var name = Path.GetFileNameWithoutExtension(path);
+			if(ContainerBundle.IsValidIdentity(name) && !templates.TryAdd(name, path))
+				throw new ContainerizationException(3, string.Format(Properties.Resources.Manifest_6_Message, Path.GetFileName(path)));
+		}
+
+		return templates;
 	}
 
 	private static string[] ParseArray(string value)

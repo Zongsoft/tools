@@ -42,7 +42,6 @@ internal sealed class InstallationStore(string stateRoot = Installation.Paths.St
 		return Files.ResolveRelativePath(this.StateRoot, $"apps/{name}");
 	}
 
-	public string GetStatePath(string name) => Path.Combine(this.GetApplicationPath(name), "installation.json");
 	public string GetMigrationPath(string name, string version) => Files.ResolveRelativePath(this.GetApplicationPath(name), $"migrations/{version}");
 	public string GetLogPath(string name) => this.GetOwnedPath(this.LogRoot, name);
 	public string GetCachePath(string name) => this.GetOwnedPath(this.CacheRoot, name);
@@ -72,10 +71,11 @@ internal sealed class InstallationStore(string stateRoot = Installation.Paths.St
 	public void DeleteAssets(string name)
 	{
 		var root = this.GetApplicationPath(name);
+		var state = this.GetStatePath(name);
 		Files.EnsureNoLinks(root);
 
 		// Keep the registry until every asset has been removed; the lock lives outside this directory.
-		foreach(var path in Directory.EnumerateFileSystemEntries(root).Where(path => path != this.GetStatePath(name)))
+		foreach(var path in Directory.EnumerateFileSystemEntries(root).Where(path => path != state))
 		{
 			Files.EnsureNoLinks(path);
 
@@ -151,6 +151,8 @@ internal sealed class InstallationStore(string stateRoot = Installation.Paths.St
 	#endregion
 
 	#region 私有方法
+	private string GetStatePath(string name) => Path.Combine(this.GetApplicationPath(name), "installation.json");
+
 	private string GetOwnedPath(string root, string name)
 	{
 		ContainerBundle.ValidateIdentity(name);
@@ -162,7 +164,7 @@ internal sealed class InstallationStore(string stateRoot = Installation.Paths.St
 		if(OperatingSystem.IsWindows())
 			return;
 
-		foreach(var mount in bundle.Plan.Services.SelectMany(service => service.Mounts).Where(mount => mount.ReadOnly))
+		foreach(var mount in bundle.Plan.Services.SelectMany(service => service.Mounts).Where(mount => mount.IsConfiguration))
 		{
 			var path = Files.ResolveRelativePath(bundle.Directory, mount.Source);
 			foreach(var file in Directory.Exists(path) ? Files.EnumerateFiles(path) : [path])

@@ -69,8 +69,9 @@ internal sealed partial class ContainerBundleBuilder(IProcessRunner runner, stri
 		}
 
 		using var publishLock = BuildStorage.AcquireLock(manifest["output"], cacheRoot);
-		using var publisher = new ArtifactPublisher(manifest["output"], false, Path.GetFileName(manifest.ManifestPath));
-		manifest.Prepare(Path.GetDirectoryName(publisher.StagePath(Path.GetFileName(manifest.ManifestPath))), true);
+		var filename = Path.GetFileName(manifest.ManifestPath);
+		using var publisher = new ArtifactPublisher(manifest["output"], false, filename);
+		manifest.Prepare(Path.GetDirectoryName(publisher.StagePath(filename)), true);
 		publisher.Commit();
 
 		return manifest.ManifestPath;
@@ -90,14 +91,16 @@ internal sealed partial class ContainerBundleBuilder(IProcessRunner runner, stri
 		var buildResources = new BuildResources(engine, _error);
 		var environments = new RuntimeEnvironmentCache(engine, cacheRoot, refresh, _output, _error);
 
+		var distribution = manifest["distribution"] == null ? null : manifest.GetDistribution(manifest["distribution"]);
 		var node = new ContainerBundlePlan
 		{
 			Name = manifest["name"],
 			Tag = manifest["tag"],
 			Version = manifest["version"],
-			Distribution = manifest["distribution"],
+			Distribution = distribution?.Id,
+			Target = distribution?.Target,
 			Architecture = manifest["architecture"],
-			Project = $"containerizer-{manifest["name"].ToLowerInvariant().Replace('.', '-').Replace('_', '-')}-{Files.HashText(manifest["name"])[..8]}",
+			Project = ContainerBundle.GetProjectName(manifest["name"]),
 			DataRoot = Installation.Paths.GetDataPath(manifest["name"]),
 			ToolVersion = typeof(ContainerBundleBuilder).Assembly.GetName().Version?.ToString(),
 			Services = sources.Select(source => source.Plan).ToList(),
@@ -112,7 +115,7 @@ internal sealed partial class ContainerBundleBuilder(IProcessRunner runner, stri
 			await ResolveImagesAsync();
 			await PrepareImagesAsync();
 
-			ServicePlanner.Validate(sources);
+			ServicePlanner.Validate(sources, manifest.Migrations);
 
 			PrepareConfiguration();
 
@@ -122,7 +125,7 @@ internal sealed partial class ContainerBundleBuilder(IProcessRunner runner, stri
 				node.Bootstrap = await new BootstrapPackageBuilder(engine, cacheRoot, _error).BuildAsync(manifest, workspace, delivery, cancellation);
 
 			CollectMigrations();
-			CollectExecutor();
+			File.Copy(executor, Path.Combine(delivery, "containerizer"));
 
 			Files.Write(Path.Combine(delivery, "install.sh"), CreateLauncher("install"), true);
 			Files.Write(Path.Combine(delivery, "uninstall.sh"), CreateLauncher("uninstall"), true);
@@ -186,7 +189,7 @@ internal sealed partial class ContainerBundleBuilder(IProcessRunner runner, stri
 				}
 
 				var pinned = component["digest"] != null;
-				source.Plan.Image = await engine.ResolveAsync(source.ImageRepository, component["digest"], manifest.Defaults.SelectTag(component), node.Architecture, cancellation);
+				source.Plan.Image = await engine.ResolveAsync(source.Plan.Image.Repository, component["digest"], source.Plan.Image.SourceTag, node.Architecture, cancellation);
 				source.Plan.Image.Reference = reference;
 				source.Plan.Image.Mode = component["imaging"] ?? manifest["imaging"];
 
@@ -214,14 +217,17 @@ internal sealed partial class ContainerBundleBuilder(IProcessRunner runner, stri
 
 		async Task PrepareImagesAsync()
 		{
+			var builder = new ApplicationImageBuilder(engine, buildResources, environments, _output, _error);
+			var preparer = new ServiceImagePreparer(engine, _error);
+
 			foreach(var source in sources)
 			{
 				_output(Utility.FormatOutput(Properties.Resources.NodeBuilder_PrepareImage, source.Plan.Id));
 
 				if(source.Component.IsPackage)
-					await new ApplicationImageBuilder(engine, buildResources, environments, _output, _error).BuildAsync(source, manifest, workspace, delivery, CreateImageReference(node, source.Plan.Id), cancellation);
+					await builder.BuildAsync(source, manifest, workspace, delivery, CreateImageReference(node, source.Plan.Id), cancellation);
 
-				await new ServiceImagePreparer(engine, _error).PrepareAsync(source, workspace, cancellation);
+				await preparer.PrepareAsync(source, workspace, cancellation);
 
 				if(!source.Component.IsPackage && source.Plan.Image.Mode == "offline")
 				{
@@ -236,12 +242,15 @@ internal sealed partial class ContainerBundleBuilder(IProcessRunner runner, stri
 		{
 			foreach(var source in sources)
 			{
+				// 未发布的容器端口仅用于解析服务引用，交付清单只记录实际的宿主映射。
+				source.Plan.Ports.RemoveAll(port => port.Host == 0);
 				CollectConfiguration(source, delivery);
 
-				if(node.Distribution.StartsWith("rhel", StringComparison.Ordinal) || node.Distribution.StartsWith("rocky", StringComparison.Ordinal) || node.Distribution.StartsWith("almalinux", StringComparison.Ordinal))
+				// 共享目录的写入方与只读挂载方使用同一个 SELinux 共享标签。
+				if(distribution?.Relabel != false)
 				{
-					foreach(var mount in source.Plan.Mounts)
-						mount.Selinux = "Z";
+					foreach(var mount in source.Plan.Mounts.Where(mount => (mount.Owned || mount.Shared) && !mount.Temporary))
+						mount.Selinux = mount.Shared ? "z" : "Z";
 				}
 
 				UpdateConfigurationHash(source, delivery);
@@ -250,8 +259,9 @@ internal sealed partial class ContainerBundleBuilder(IProcessRunner runner, stri
 
 		void CollectMigrations()
 		{
-			foreach(var path in manifest.Migrations)
+			foreach(var migration in manifest.Migrations)
 			{
+				var path = migration.Archive;
 				var input = MigrationInput.Parse(path);
 				var archive = $"migration/{Path.GetFileName(path)}";
 				var script = $"migration/{Path.GetFileName(input.Script)}";
@@ -259,21 +269,16 @@ internal sealed partial class ContainerBundleBuilder(IProcessRunner runner, stri
 				Directory.CreateDirectory(Path.Combine(delivery, "migration"));
 				File.Copy(path, Path.Combine(delivery, archive));
 				File.Copy(input.Script, Path.Combine(delivery, script));
-				node.Migrations.Add(new() { Version = input.VersionText, Archive = archive, Script = script, Identity = Files.HashText($"{Files.Hash(path)}{Files.Hash(input.Script)}") });
+				node.Migrations.Add(new()
+				{
+					Version = input.VersionText,
+					Archive = archive,
+					Script = script,
+					Identity = Files.HashText($"{Files.Hash(path)}{Files.Hash(input.Script)}"),
+					Dependencies = migration.Dependencies,
+					Provides = migration.Provides,
+				});
 			}
-		}
-
-		void CollectExecutor()
-		{
-			File.Copy(executor, Path.Combine(delivery, "containerizer"));
-			var resources = Path.Combine(Path.GetDirectoryName(executor), "zh-Hans");
-			var nestedResources = Path.Combine(resources, "zh-Hans");
-
-			if(Directory.Exists(nestedResources))
-				resources = nestedResources;
-
-			if(Directory.Exists(resources))
-				Files.CopyTree(resources, Path.Combine(delivery, "zh-Hans"));
 		}
 
 		void SavePlan()

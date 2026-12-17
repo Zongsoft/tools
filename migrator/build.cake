@@ -1,7 +1,35 @@
+#load "../.shared/native-aot.cake"
+
 var target = Argument("target", "default");
 var compilation = Argument("compilation", "Debug");
 
 var solutionFile = "Zongsoft.Tools.Migrator.slnx";
+
+string GetPackagePath()
+{
+	var version = XmlPeek("src/Zongsoft.Tools.Migrator.csproj", "/Project/PropertyGroup/Version");
+	return $"src/bin/{compilation}/Zongsoft.Tools.Migrator.{version}.nupkg";
+}
+
+void ValidateExecutors(System.IO.Compression.ZipArchive package = null)
+{
+	foreach(var runtime in new[] { "linux-x64", "linux-arm64", "win-x64" })
+	{
+		var files = runtime == "win-x64" ?
+			new[] { "Zongsoft.Tools.Migrator.Executor.exe", "duckdb.dll", "e_sqlite3.dll" } :
+			new[] { "Zongsoft.Tools.Migrator.Executor", "ld-musl", "libduckdb.so", "libe_sqlite3.so" };
+
+		foreach(var file in files)
+		{
+			var path = package == null ?
+				$"executor/src/bin/{compilation}/net11.0/{runtime}/publish/{file}" :
+				$"tools/.migrator/{runtime}/{file}";
+
+			if(package == null ? !FileExists(path) : package.GetEntry(path) == null)
+				throw new Exception($"Missing Native AOT file: {path}");
+		}
+	}
+}
 
 Task("clean")
 	.Description("清理解决方案")
@@ -25,28 +53,8 @@ Task("executor")
 	.Description("发布 Linux 双架构和 Windows x64 原生升迁运行器")
 	.Does(() =>
 {
-	const string container = "zongsoft-migrator-aot-builder";
-	if(StartProcess("podman", $"container exists {container}") != 0)
-	{
-		//使用相对路径，避免 Windows 盘符被 Podman 识别为 URL 协议。
-		var arguments = new ProcessArgumentBuilder().Append("kube play")
-			.AppendQuoted("executor/build/migrator.linux-x64.yaml");
-		if(StartProcess("podman", new ProcessSettings { Arguments = arguments }) != 0)
-			throw new Exception("Unable to create the migrator Native AOT build environment.");
-	}
-	else if(StartProcess("podman", $"start {container}") != 0)
-		throw new Exception("Unable to start the migrator Native AOT build environment.");
+	PublishLinuxExecutors("migrator", compilation);
 
-	if(StartProcess("podman", $"exec {container} bash executor/build/setup.sh") != 0)
-		throw new Exception("Unable to prepare the migrator Native AOT toolchain.");
-
-	foreach(var runtime in new[] { "linux-x64", "linux-arm64" })
-	{
-		var arguments = new ProcessArgumentBuilder().Append($"exec {container} bash executor/build/publish.sh")
-			.Append(runtime).AppendQuoted(compilation);
-		if(StartProcess("podman", new ProcessSettings { Arguments = arguments }) != 0)
-			throw new Exception($"Native AOT publishing failed for {runtime}.");
-	}
 	if(IsRunningOnWindows())
 	{
 		var arguments = new ProcessArgumentBuilder().Append("-NoProfile -File")
@@ -55,12 +63,7 @@ Task("executor")
 			throw new Exception("Native AOT publishing failed for win-x64.");
 	}
 
-	foreach(var runtime in new[] { "linux-x64", "linux-arm64", "win-x64" })
-	{
-		var executable = runtime == "win-x64" ? "Zongsoft.Tools.Migrator.Executor.exe" : "Zongsoft.Tools.Migrator.Executor";
-		if(!FileExists($"executor/src/bin/{compilation}/net11.0/{runtime}/publish/{executable}"))
-			throw new Exception($"Prepare the complete Native AOT publication for {runtime} before packaging the tool.");
-	}
+	ValidateExecutors();
 });
 
 Task("compile")
@@ -68,12 +71,7 @@ Task("compile")
 	.IsDependentOn("restore")
 	.Does(() =>
 {
-	foreach(var runtime in new[] { "linux-x64", "linux-arm64", "win-x64" })
-	{
-		var executable = runtime == "win-x64" ? "Zongsoft.Tools.Migrator.Executor.exe" : "Zongsoft.Tools.Migrator.Executor";
-		if(!FileExists($"executor/src/bin/{compilation}/net11.0/{runtime}/publish/{executable}"))
-			throw new Exception($"Prepare the complete Native AOT publication for {runtime} before packaging the tool.");
-	}
+	ValidateExecutors();
 
 	var settings = new DotNetBuildSettings
 	{
@@ -87,6 +85,10 @@ Task("compile")
 		NoBuild = true,
 		NoRestore = true,
 	});
+
+	// NuGet can treat an extensionless file name as a package directory.
+	using var package = System.IO.Compression.ZipFile.OpenRead(GetPackagePath());
+	ValidateExecutors(package);
 });
 
 Task("build")
@@ -118,8 +120,7 @@ Task("pack")
 	.IsDependentOn("build")
 	.Does(() =>
 {
-	var version = XmlPeek("src/Zongsoft.Tools.Migrator.csproj", "/Project/PropertyGroup/Version");
-	var package = $"src/bin/{compilation}/Zongsoft.Tools.Migrator.{version}.nupkg";
+	var package = GetPackagePath();
 	if(!FileExists(package))
 		throw new Exception($"NuGet package does not exist: {package}");
 

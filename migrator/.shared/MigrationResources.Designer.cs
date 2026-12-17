@@ -61,24 +61,6 @@ namespace Zongsoft.Tools.Migrator.Migration {
         }
 
         /// <summary>
-        ///   查找类似 Database must be an absolute path for the target operating system. 的本地化字符串。
-        /// </summary>
-        internal static string DatabasePathInvalid_Message {
-            get {
-                return ResourceManager.GetString("DatabasePathInvalid.Message", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   查找类似 Invalid database Port. 的本地化字符串。
-        /// </summary>
-        internal static string DatabasePortInvalid_Message {
-            get {
-                return ResourceManager.GetString("DatabasePortInvalid.Message", resourceCulture);
-            }
-        }
-
-        /// <summary>
         ///   查找类似 Unknown migrator &apos;{0}&apos;. 的本地化字符串。
         /// </summary>
         internal static string MigratorUnknown_Message {
@@ -174,15 +156,6 @@ namespace Zongsoft.Tools.Migrator.Migration {
         internal static string S3ServerInvalid_Message {
             get {
                 return ResourceManager.GetString("S3ServerInvalid.Message", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   查找类似 TrustServerCertificate is only supported by mssql. 的本地化字符串。
-        /// </summary>
-        internal static string TrustServerCertificateUnsupported_Message {
-            get {
-                return ResourceManager.GetString("TrustServerCertificateUnsupported.Message", resourceCulture);
             }
         }
     }

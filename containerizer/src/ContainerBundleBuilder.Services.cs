@@ -48,7 +48,12 @@ partial class ContainerBundleBuilder
 			if(Directory.Exists(pair.Value.Source))
 				Files.CopyTree(pair.Value.Source, target);
 			else
-				File.Copy(pair.Value.Source, target);
+			{
+				// 仅复制内容，避免继承 Windows 只读属性而无法清理制作目录。
+				using var input = File.OpenRead(pair.Value.Source);
+				using var output = File.Open(target, FileMode.CreateNew, FileAccess.Write);
+				input.CopyTo(output);
+			}
 
 			source.Plan.Mounts.Add(new() { Source = relative, Target = pair.Key, ReadOnly = true, Owned = true });
 		}
@@ -58,7 +63,7 @@ partial class ContainerBundleBuilder
 	{
 		var hashes = new List<string>();
 
-		foreach(var mount in source.Plan.Mounts.Where(mount => mount.ReadOnly))
+		foreach(var mount in source.Plan.Mounts.Where(mount => mount.IsConfiguration))
 		{
 			var path = Files.ResolveRelativePath(delivery, mount.Source);
 

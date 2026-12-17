@@ -77,9 +77,11 @@ internal static partial class ImageReference
 		return new() { Repository = repository, SourceTag = tag, SourceReference = tagged ? image : $"{image}:{tag}" };
 	}
 
+	public static bool IsValidTag(string value) => value != null && GetTagRegex().IsMatch(value);
+
 	public static void ValidateTag(string value)
 	{
-		if(value == null || !GetTagRegex().IsMatch(value))
+		if(!IsValidTag(value))
 			throw new ContainerizationException(2, Properties.Resources.Engine_8_Message);
 	}
 

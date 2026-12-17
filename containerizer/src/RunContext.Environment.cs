@@ -45,7 +45,7 @@ internal sealed partial class RunContext
 
 	private async Task<string> PrepareBaseImageAsync(CancellationToken cancellation)
 	{
-		var recipe = GetBaseImageRecipe(_bundle.Plan.Distribution);
+		var recipe = GetBaseImageRecipe(_bundle.Plan);
 		var key = Files.HashText($"{recipe}\n{_bundle.Plan.Architecture}");
 		var image = $"localhost/containerizer-run-base:{key[..24]}";
 
@@ -65,8 +65,8 @@ internal sealed partial class RunContext
 
 		if(!_engine.Mirrors.IsEmpty)
 		{
-			var baseline = await _engine.ResolveAsync(BootstrapPackageBuilder.GetBaseImage(_bundle.Plan.Distribution), null, null, _bundle.Plan.Architecture, cancellation);
-			recipe = GetBaseImageRecipe(_bundle.Plan.Distribution, _engine.GetBuildReference(baseline));
+			var baseline = await _engine.ResolveAsync(GetPreviewImage(_bundle.Plan), null, null, _bundle.Plan.Architecture, cancellation);
+			recipe = GetBaseImageRecipe(_bundle.Plan, _engine.GetBuildReference(baseline));
 		}
 
 		Files.Write(Path.Combine(_workspaceDirectory, "Dockerfile"), $"{recipe}\nLABEL {OWNER_LABEL}={key}\n", true);
@@ -75,22 +75,16 @@ internal sealed partial class RunContext
 		return image;
 	}
 
-	private static string GetBaseImageRecipe(string distribution, string baseline = null)
-	{
-		var packages = distribution switch
-		{
-			"ubuntu@22.04" => "libicu70",
-			"debian@12" => "libicu72",
-			"debian@13" => "libicu76",
-			_ => "libicu",
-		};
+	private static string GetPreviewImage(ContainerBundlePlan plan) => ImageReference.ParseApplication(plan.Target.Image).SourceReference;
 
-		var install = Distribution.IsDebianFamily(distribution) ?
-			$"apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd systemd-sysv dbus iproute2 procps socat ca-certificates curl {packages} && apt-get clean && rm -rf /var/lib/apt/lists/*" :
-			$"dnf install -y systemd dbus iproute procps-ng socat ca-certificates curl-minimal {packages} && dnf clean all";
+	private static string GetBaseImageRecipe(ContainerBundlePlan plan, string baseline = null)
+	{
+		var install = plan.Target.Manager == "apt" ?
+			"apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd systemd-sysv dbus iproute2 procps socat ca-certificates curl && apt-get clean && rm -rf /var/lib/apt/lists/*" :
+			"dnf install -y systemd dbus iproute procps-ng socat ca-certificates && (command -v curl >/dev/null 2>&1 || dnf install -y curl-minimal) && dnf clean all";
 
 		return $$$"""
-			FROM {{{baseline ?? BootstrapPackageBuilder.GetBaseImage(distribution)}}}
+			FROM {{{baseline ?? GetPreviewImage(plan)}}}
 			ENV container=docker
 			RUN {{{install}}}
 			RUN mkdir -p /etc/docker && printf '%s\n' '{"storage-driver":"overlay2","features":{"containerd-snapshotter":false}}' > /etc/docker/daemon.json

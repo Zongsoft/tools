@@ -120,11 +120,10 @@ internal static partial class Installation
 		return "/" + string.Join('/', parts);
 	}
 
-	private static string Quote(string value) => "'" + value.Replace("'", "'\"'\"'") + "'";
 	private static string Context(Package package)
 	{
-		var root = package is Package.Tar ? "\"${INSTALL_PATH}\"" : Quote(package.InstallPath);
-		var target = package is Package.Tar ? "\"${TARGET}\"" : Quote(package.InstallPath);
+		var root = package is Package.Tar ? "\"${INSTALL_PATH}\"" : ShellUtility.QuoteArgument(package.InstallPath);
+		var target = package is Package.Tar ? "\"${TARGET}\"" : ShellUtility.QuoteArgument(package.InstallPath);
 
 		return $$"""
 		HOSTER_WEB_ROOT=$(readlink -m -- {{root}})
@@ -132,7 +131,7 @@ internal static partial class Installation
 		case "$HOSTER_WEB_ROOT:$HOSTER_WEB_TARGET" in /:*|*:/|:*) exit 1;; esac
 		for hoster_web_directory in "$HOSTER_WEB_TARGET/.web" "$HOSTER_WEB_TARGET/.web/nginx"; do
 			if [ -L "$hoster_web_directory" ]; then
-				printf '%s: %s\n' {{Quote(string.Format(Properties.Resources.Web_Conflict_Message, string.Empty))}} "$hoster_web_directory" >&2
+				printf '%s: %s\n' {{ShellUtility.QuoteArgument(string.Format(Properties.Resources.Web_Conflict_Message, string.Empty))}} "$hoster_web_directory" >&2
 				exit 1
 			fi
 		done
@@ -140,7 +139,7 @@ internal static partial class Installation
 			case "${HOSTER_WEB_ACTIVATION-1}" in
 				1|[Tt][Rr][Uu][Ee]) return 0;;
 				0|[Ff][Aa][Ll][Ss][Ee]) return 1;;
-				*) printf '%s: HOSTER_WEB_ACTIVATION=%s\n' {{Quote(string.Format(Properties.Resources.Web_Value_Message, string.Empty))}} "$HOSTER_WEB_ACTIVATION" >&2; exit 1;;
+				*) printf '%s: HOSTER_WEB_ACTIVATION=%s\n' {{ShellUtility.QuoteArgument(string.Format(Properties.Resources.Web_Value_Message, string.Empty))}} "$HOSTER_WEB_ACTIVATION" >&2; exit 1;;
 			esac
 		}
 		hoster_web_owned() {
@@ -163,7 +162,7 @@ internal static partial class Installation
 		builder.AppendLine("{");
 
 		foreach(var part in file.Content.Parts)
-			builder.AppendLine(part.InstallRoot ? "printf '%s' \"$HOSTER_WEB_ESCAPED\"" : "printf '%b' " + Quote(string.Concat(Encoding.UTF8.GetBytes(part.Text).Select(value => "\\0" + Convert.ToString(value, 8).PadLeft(3, '0')))));
+			builder.AppendLine(part.InstallRoot ? "printf '%s' \"$HOSTER_WEB_ESCAPED\"" : "printf '%b' " + ShellUtility.QuoteArgument(string.Concat(Encoding.UTF8.GetBytes(part.Text).Select(value => "\\0" + Convert.ToString(value, 8).PadLeft(3, '0')))));
 
 		builder.AppendLine("} > \"$hoster_web_temp\"");
 		builder.AppendLine("chmod 0644 \"$hoster_web_temp\"");

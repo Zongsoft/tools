@@ -19,6 +19,7 @@
 
 using System;
 using System.IO;
+using System.Buffers.Binary;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
@@ -44,12 +45,7 @@ partial class ContainerBundleBuilder
 			if(File.Exists(path))
 			{
 				using var stream = File.OpenRead(path);
-				var header = new byte[20];
-				stream.ReadExactly(header);
-
-				if(header[0] != 0x7f || header[1] != 'E' || header[2] != 'L' || header[3] != 'F' ||
-				header[4] != 2 || header[5] != 1 ||
-				BitConverter.ToUInt16(header, 18) != (architecture == "arm64" ? 183 : 62))
+				if(!MatchesArchitecture(stream, architecture))
 					throw new ContainerizationException(3, Properties.Resources.NodeBuilder_4_Message);
 
 				return path;
@@ -57,6 +53,19 @@ partial class ContainerBundleBuilder
 		}
 
 		throw new ContainerizationException(3, Properties.Resources.NodeBuilder_5_Message);
+
+		static bool MatchesArchitecture(FileStream stream, string architecture)
+		{
+			Span<byte> header = stackalloc byte[20];
+			if(stream.Length < header.Length)
+				return false;
+
+			stream.ReadExactly(header);
+
+			// ELF64 小端格式的 e_machine 位于文件头的第 18 字节偏移处。
+			return header is [0x7F, (byte)'E', (byte)'L', (byte)'F', 2, 1, ..] &&
+				BinaryPrimitives.ReadUInt16LittleEndian(header[18..]) == (architecture == "arm64" ? 183 : 62);
+		}
 	}
 
 	private static string CreateImageReference(ContainerBundlePlan node, string service) => $"containerizer/{node.Project}/{service}:{Files.HashText($"{node.Version}/{node.Tag}")[..16]}";
@@ -74,15 +83,17 @@ partial class ContainerBundleBuilder
 		try
 		{
 			CultureInfo.CurrentUICulture = culture;
-			return string.Format(CultureInfo.InvariantCulture,
+			var instructions = string.Format(CultureInfo.InvariantCulture,
 				Properties.Resources.NodeBuilder_Readme,
 				node.Name,
 				node.Version,
-				node.Distribution,
+				node.Distribution ?? "linux",
 				node.Architecture,
 				string.Join(culture.Name == "zh-Hans" ? "、" : ", ", node.Services.Select(service => (service.Package?.Version ?? service.Image.SourceTag) is { } version ? $"{service.Id}@{version}" : service.Id)),
 				string.Join(culture.Name == "zh-Hans" ? "、" : ", ", node.Migrations.Select(migration => migration.Version)),
 				release);
+
+			return node.Bootstrap.Mode == "existing" ? $"{instructions}\n{Properties.Resources.DockerHost_ExistingEngine_Message}\n" : instructions;
 		}
 		finally
 		{

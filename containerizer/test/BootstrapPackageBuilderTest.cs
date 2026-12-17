@@ -17,16 +17,30 @@ public sealed class BootstrapPackageBuilderTest : IDisposable
 	public void Dispose() => Directory.Delete(_root, true);
 
 	[Theory]
-	[InlineData("offline")]
-	[InlineData("online")]
-	public async Task ImportedRpmCollectionPreservesRepositoryAndPackagePolicyAsync(string mode)
+	[InlineData("rocky@9", "offline")]
+	[InlineData("rocky@9", "online")]
+	[InlineData("alinux@3", "offline")]
+	[InlineData("alinux@4", "offline")]
+	[InlineData("alinux@4", "online")]
+	[InlineData("rhel@10", "offline")]
+	[InlineData("amazon@2023", "online", "docker")]
+	[InlineData("oracle@10", "offline")]
+	[InlineData("tencentos@4", "online", "moby")]
+	[InlineData("openeuler@24.03", "offline", "docker-engine")]
+	[InlineData("anolis@8", "online")]
+	[InlineData("anolis@23", "online")]
+	[InlineData("fedora@45", "offline")]
+	public async Task ImportedRpmCollectionPreservesRepositoryAndPackagePolicyAsync(string distribution, string mode, string engine = "docker-ce")
 	{
-		var imported = Path.Combine(_root, ".containerizer", "bootstrap", "rocky@9_x64");
-		var expected = CreateCollection(imported);
+		var manifest = this.CreateManifest(mode);
+		manifest["distribution"] = distribution;
+		var profile = $"{distribution}_x64";
+		var imported = Path.Combine(_root, ".containerizer", "bootstrap", profile);
+		var expected = CreateCollection(imported, profile, engine);
 		File.Delete(Path.Combine(imported, "packages", "requirements.txt"));
 		var runner = new CollectionRunner();
 		var delivery = Path.Combine(_root, "delivery");
-		var actual = await this.CreateBuilder(runner).BuildAsync(this.CreateManifest(mode), Path.Combine(_root, "work"), delivery, TestContext.Current.CancellationToken);
+		var actual = await this.CreateBuilder(runner).BuildAsync(manifest, Path.Combine(_root, "work"), delivery, TestContext.Current.CancellationToken);
 
 		Assert.Equal(mode, actual.Mode);
 		Assert.Equal(expected.Requirements, actual.Requirements);
@@ -58,7 +72,9 @@ public sealed class BootstrapPackageBuilderTest : IDisposable
 		File.WriteAllText(Path.Combine(legacy, "bootstrap.lock.json"), "{}");
 		var delivery = Path.Combine(_root, "first");
 		var actual = await this.CreateBuilder(runner).BuildAsync(this.CreateManifest("online"), Path.Combine(_root, "work"), delivery, TestContext.Current.CancellationToken);
-		var cache = Path.Combine(legacy, Files.Hash(TemplateCatalog.Find("bootstrap-rpm.sh")));
+		var dockerfile = File.ReadAllText(Path.Combine(_root, "work", "bootstrap", "Dockerfile"));
+		Assert.Contains("RUN sh /collect.sh centos docker-ce docker-ce-cli containerd.io docker-compose-plugin ca-certificates tar gzip coreutils util-linux\n", dockerfile, StringComparison.Ordinal);
+		var cache = Assert.Single(Directory.GetDirectories(legacy));
 		var cached = Files.Load(Path.Combine(cache, "bootstrap.lock.json"), ProtocolJson.Default.BootstrapPlan);
 
 		Assert.Equal(expected.Requirements, actual.Requirements);
@@ -87,6 +103,47 @@ public sealed class BootstrapPackageBuilderTest : IDisposable
 	}
 
 	[Theory]
+	[InlineData("missing", 3)]
+	[InlineData("profile", 4)]
+	[InlineData("docker-ce", 4)]
+	[InlineData("docker-compose-plugin", 4)]
+	public async Task AlibabaCloudLinuxRequiresMatchingImportedEngineAndComposeAsync(string failure, int code)
+	{
+		var manifest = this.CreateManifest("offline");
+		manifest["distribution"] = "alinux@4";
+		var runner = new CollectionRunner();
+		var imported = Path.Combine(_root, ".containerizer", "bootstrap", "alinux@4_x64");
+
+		if(failure != "missing")
+		{
+			var plan = CreateCollection(imported, failure == "profile" ? "rocky@9_x64" : "alinux@4_x64");
+			plan.Requirements.Remove(failure);
+			Files.Save(Path.Combine(imported, "bootstrap.lock.json"), plan, ProtocolJson.Default.BootstrapPlan);
+		}
+
+		var exception = await Assert.ThrowsAsync<ContainerizationException>(() => this.CreateBuilder(runner).BuildAsync(manifest, Path.Combine(_root, "work"), Path.Combine(_root, "delivery"), TestContext.Current.CancellationToken));
+		Assert.Equal(code, exception.Code);
+		if(failure == "missing")
+			Assert.Contains("bootstrap=existing", exception.Message, StringComparison.Ordinal);
+		Assert.Empty(runner.Calls);
+	}
+
+	[Fact]
+	public async Task CollectorRejectsAnIncompatibleResolverBeforeBuildingAsync()
+	{
+		var path = Directory.CreateDirectory(Path.Combine(_root, ".containerizer", "distributions"));
+		File.WriteAllText(Path.Combine(path.FullName, "lab.profile"), "versions=42\nformat=rpm\nmanager=dnf\nimage=docker.io/rockylinux/rockylinux:9\n[release]\nID=local\nVERSION_ID=42\n[bootstrap]\ncollection=automatic\nrepository=centos\n");
+		var manifest = this.CreateManifest("offline");
+		manifest["distribution"] = "lab@42";
+		var runner = new CollectionRunner(_root);
+		var exception = await Assert.ThrowsAsync<ContainerizationException>(() => this.CreateBuilder(runner).BuildAsync(manifest, Path.Combine(_root, "work"), Path.Combine(_root, "delivery"), TestContext.Current.CancellationToken));
+
+		Assert.Equal(3, exception.Code);
+		Assert.DoesNotContain(runner.Calls, arguments => arguments[0] == "build");
+	}
+
+	[Theory]
+	[InlineData("null-package")]
 	[InlineData("null-requirements")]
 	[InlineData("empty-requirements")]
 	[InlineData("null-name")]
@@ -111,6 +168,9 @@ public sealed class BootstrapPackageBuilderTest : IDisposable
 
 		switch(failure)
 		{
+			case "null-package":
+				plan.Packages.Add(null);
+				break;
 			case "null-requirements":
 				plan.Requirements = null;
 				break;
@@ -185,13 +245,13 @@ public sealed class BootstrapPackageBuilderTest : IDisposable
 	{
 		var imported = Path.Combine(_root, ".containerizer", "bootstrap", "rocky@9_x64");
 		var plan = CreateCollection(imported);
-		plan.Packages[0].Name = name;
-		plan.Requirements = [name];
+		plan.Packages[2].Name = name;
+		plan.Requirements[2] = name;
 		Files.Save(Path.Combine(imported, "bootstrap.lock.json"), plan, ProtocolJson.Default.BootstrapPlan);
 
 		var actual = await this.CreateBuilder(new CollectionRunner()).BuildAsync(this.CreateManifest("offline"), Path.Combine(_root, "work"), Path.Combine(_root, "delivery"), TestContext.Current.CancellationToken);
 
-		Assert.Equal(name, Assert.Single(actual.Requirements));
+		Assert.Equal(name, actual.Requirements[2]);
 	}
 
 	[Theory]
@@ -217,6 +277,18 @@ public sealed class BootstrapPackageBuilderTest : IDisposable
 	}
 
 	[Fact]
+	public void DebCollectorResolvesPackagesAndUrlsFromTheSameRequirements()
+	{
+		var script = File.ReadAllLines(TemplateCatalog.Find("bootstrap-deb.sh"));
+		var commands = script.Where(line => line.Contains("Dir::State::status=/dev/null", StringComparison.Ordinal)).ToArray();
+
+		Assert.Equal(2, commands.Length);
+		Assert.Contains("--download-only", commands[0], StringComparison.Ordinal);
+		Assert.Contains("--print-uris", commands[1], StringComparison.Ordinal);
+		Assert.All(commands, line => Assert.Contains("install \"$@\"", line, StringComparison.Ordinal));
+	}
+
+	[Fact]
 	public void RpmCollectorRecordsRootRequirementsAndCreatesRepository()
 	{
 		var script = File.ReadAllText(TemplateCatalog.Find("bootstrap-rpm.sh"));
@@ -238,14 +310,14 @@ public sealed class BootstrapPackageBuilderTest : IDisposable
 		["bootstrap"] = mode,
 	};
 
-	private static BootstrapPlan CreateCollection(string directory)
+	private static BootstrapPlan CreateCollection(string directory, string profile = "rocky@9_x64", string engine = "docker-ce")
 	{
-		var plan = new BootstrapPlan { Profile = "rocky@9_x64", EngineVersion = "1.0", ComposeVersion = "1.0", Metadata = "packages/metadata.tsv", Repository = "packages/repodata", Requirements = ["docker-ce", "docker-compose-plugin", "coreutils"] };
+		var plan = new BootstrapPlan { Profile = profile, EngineVersion = "1.0", ComposeVersion = "1.0", Metadata = "packages/metadata.tsv", Repository = "packages/repodata", Requirements = [engine, "docker-compose-plugin", "coreutils"] };
 		Directory.CreateDirectory(Path.Combine(directory, "packages", "repodata", "nested"));
 		File.WriteAllText(Path.Combine(directory, plan.Repository, "repomd.xml"), "<repomd>fixture</repomd>");
 		File.WriteAllBytes(Path.Combine(directory, plan.Repository, "nested", "primary.xml.gz"), [0, 1, 2, 254, 255]);
 
-		foreach(var name in new[] { "docker-ce", "docker-compose-plugin", "coreutils", "coreutils-single", "curl", "curl-minimal" })
+		foreach(var name in new[] { engine, "docker-compose-plugin", "coreutils", "coreutils-single", "curl", "curl-minimal" })
 		{
 			var relative = $"packages/{name}.rpm";
 			var path = Path.Combine(directory, relative);
@@ -275,6 +347,9 @@ public sealed class BootstrapPackageBuilderTest : IDisposable
 			Assert.NotNull(collection);
 			if(arguments[0] == "image" && arguments[1] == "inspect")
 				return Task.FromResult(new ProcessResult(0, JsonSerializer.Serialize(new[] { new { Id = "sha256:" + new string('a', 64), Digest = "sha256:" + new string('b', 64), Os = "linux", Architecture = "amd64", RepoDigests = new[] { "docker.io/rockylinux/rockylinux@sha256:" + new string('b', 64) } } }), ""));
+
+			if(arguments[0] == "run" && arguments[^1] == "/etc/os-release")
+				return Task.FromResult(new ProcessResult(0, "ID=\"rocky\"\nVERSION_ID='9.8'\n", ""));
 
 			if(arguments[0] == "cp")
 				Files.CopyTree(Path.Combine(collection, "packages"), arguments[^1]);

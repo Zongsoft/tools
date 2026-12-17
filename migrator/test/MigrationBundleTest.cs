@@ -33,18 +33,31 @@ public sealed class MigrationBundleTest
 		Assert.DoesNotContain("Source", File.ReadAllText(json.Source));
 		Assert.DoesNotContain("Content", File.ReadAllText(json.Source));
 		Assert.DoesNotContain("\r", File.ReadAllText(json.Source));
-		var executable = Assert.Single(entries, entry => entry.EntryName == "Zongsoft.Tools.Migrator.Executor" + executableExtension);
+		var executable = Assert.Single(entries, entry => entry.EntryName == ".library/Zongsoft.Tools.Migrator.Executor" + executableExtension);
 		Assert.Equal((UnixFileMode)493, executable.Mode);
 		var launcher = Assert.Single(entries, entry => entry.EntryName == "migrate." + extension);
 		Assert.Equal((UnixFileMode)493, launcher.Mode);
 		var content = File.ReadAllText(launcher.Source);
-		Assert.Contains("Zongsoft.Tools.Migrator.Executor", content);
 		Assert.DoesNotContain("dotnet", content);
 
 		if(runtime == "win-x64")
+		{
 			Assert.Contains("\r\n", content);
+			Assert.Contains("\"%~dp0.library\\Zongsoft.Tools.Migrator.Executor.exe\" \"%ACTION%\" \"%~dp0migration.json\"", content);
+			Assert.Equal((UnixFileMode)420, Assert.Single(entries, entry => entry.EntryName == ".library/e_sqlite3.dll").Mode);
+			Assert.DoesNotContain(entries, entry => entry.EntryName == ".library/ld-musl");
+		}
 		else
+		{
 			Assert.DoesNotContain("\r", content);
+			Assert.Equal((UnixFileMode)493, Assert.Single(entries, entry => entry.EntryName == ".library/ld-musl").Mode);
+			Assert.Equal((UnixFileMode)420, Assert.Single(entries, entry => entry.EntryName == ".library/libduckdb.so").Mode);
+			Assert.Contains("LIBRARY_DIR=\"$BASE_DIR/.library\"", content);
+			Assert.Contains("export ICU_DATA=\"$LIBRARY_DIR\"", content);
+			Assert.Contains("exec \"$LIBRARY_DIR/ld-musl\" --library-path \"$LIBRARY_DIR\" \"$LIBRARY_DIR/Zongsoft.Tools.Migrator.Executor\"", content);
+			Assert.Contains("\"$BASE_DIR/migration.json\" \"$STATE_DIR\"", content);
+		}
+
 		var sql = Assert.Single(entries, entry => entry.EntryName == plan.Steps[0].Scripts[0].Path);
 		using var stream = sql.OpenRead();
 		Assert.Equal(sql.FileSize, stream.Length);
@@ -80,40 +93,44 @@ public sealed class MigrationBundleTest
 			}
 
 			using var bundle = MigrationBundle.Build(plan, null, runtimeRoot);
-			var native = Assert.Single(bundle.Entries, entry => entry.EntryName == "Zongsoft.Tools.Migrator.Executor");
+			var native = Assert.Single(bundle.Entries, entry => entry.EntryName == ".library/Zongsoft.Tools.Migrator.Executor");
 			Assert.Equal(runtime == "linux-x64" ? (byte)62 : (byte)183, File.ReadAllBytes(native.Source)[18]);
-			Assert.Equal("sqlite-" + runtime, File.ReadAllText(Assert.Single(bundle.Entries, entry => entry.EntryName == "libe_sqlite3.so").Source));
-			Assert.Equal("duckdb-" + runtime, File.ReadAllText(Assert.Single(bundle.Entries, entry => entry.EntryName == "libduckdb.so").Source));
-			Assert.Equal(runtime, File.ReadAllText(Assert.Single(bundle.Entries, entry => entry.EntryName == "assets/manifest.txt").Source));
+			Assert.Equal("sqlite-" + runtime, File.ReadAllText(Assert.Single(bundle.Entries, entry => entry.EntryName == ".library/libe_sqlite3.so").Source));
+			Assert.Equal("duckdb-" + runtime, File.ReadAllText(Assert.Single(bundle.Entries, entry => entry.EntryName == ".library/libduckdb.so").Source));
+			Assert.Equal(runtime, File.ReadAllText(Assert.Single(bundle.Entries, entry => entry.EntryName == ".library/assets/manifest.txt").Source));
 			Assert.DoesNotContain(bundle.Entries, entry => entry.EntryName.EndsWith(".deps.json", StringComparison.Ordinal));
 		}
 	}
 
-	[Fact]
-	public void Build_MissingNativeEntry_FailsWithExpectedExecutablePath()
+	[Theory]
+	[InlineData("Zongsoft.Tools.Migrator.Executor")]
+	[InlineData("ld-musl")]
+	public void Build_MissingNativeEntry_FailsWithExpectedExecutablePath(string name)
 	{
 		using var directory = new MigrationTestDirectory();
 		var runtime = directory.CreateRuntime();
-		var executable = Path.Combine(runtime, "linux-x64", "Zongsoft.Tools.Migrator.Executor");
+		var executable = Path.Combine(runtime, "linux-x64", name);
 		File.Delete(executable);
 		var error = Assert.Throws<FileNotFoundException>(() => MigrationBundle.Build(Plan(directory), null, runtime));
 		Assert.Equal(executable, error.FileName);
 	}
 
 	[Theory]
-	[InlineData(false)]
-	[InlineData(true)]
-	public void Build_InvalidNativeEntry_RejectsWrongFormatOrArchitecture(bool wrongArchitecture)
+	[InlineData("Zongsoft.Tools.Migrator.Executor", false)]
+	[InlineData("Zongsoft.Tools.Migrator.Executor", true)]
+	[InlineData("ld-musl", false)]
+	[InlineData("ld-musl", true)]
+	public void Build_InvalidNativeEntry_RejectsWrongFormatOrArchitecture(string name, bool wrongArchitecture)
 	{
 		using var directory = new MigrationTestDirectory();
 		var runtime = directory.CreateRuntime();
-		var executable = Path.Combine(runtime, "linux-x64", "Zongsoft.Tools.Migrator.Executor");
+		var executable = Path.Combine(runtime, "linux-x64", name);
 		var bytes = File.ReadAllBytes(executable);
 		bytes[wrongArchitecture ? 18 : 0] = wrongArchitecture ? (byte)183 : (byte)'M';
 		File.WriteAllBytes(executable, bytes);
 		var error = Assert.Throws<InvalidDataException>(() => MigrationBundle.Build(Plan(directory), null, runtime));
 		Assert.Contains("linux-x64", error.Message);
-		Assert.Contains("Zongsoft.Tools.Migrator.Executor", error.Message);
+		Assert.Contains(name, error.Message);
 	}
 
 	[Fact]

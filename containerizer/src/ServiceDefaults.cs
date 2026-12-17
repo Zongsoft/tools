@@ -91,15 +91,10 @@ internal sealed class ServiceDefaults
 		return defaults;
 	}
 
-	public string SelectTag(ContainerManifest.Component component) => component["tag"] ?? _components.GetValueOrDefault(component.Name)?["tag"] ?? "latest";
-	public string SelectRepository(ContainerManifest.Component component, string fallback) => component["repository"] ?? _components.GetValueOrDefault(component.Name)?["repository"] ?? fallback;
-
 	public void Apply(ContainerManifest.Component component, TemplateEvaluator evaluator)
 	{
 		if(component.IsApplication)
 			return;
-
-		component["tag"] = this.SelectTag(component);
 
 		if(_components.TryGetValue(component.Name, out var defaults))
 		{
@@ -112,6 +107,7 @@ internal sealed class ServiceDefaults
 				component["template"] = template;
 			}
 
+			component["tag"] ??= defaults["tag"];
 			component["repository"] ??= defaults["repository"];
 			var settings = ServiceSettings.Parse(defaults["settings"]);
 

@@ -76,26 +76,6 @@ partial class DockerHost
 
 		try
 		{
-			var resources = Path.Combine(bundle.Directory, "zh-Hans", "containerizer.resources.dll");
-			if(File.Exists(resources))
-			{
-				var resourceTarget = Path.Combine(Path.GetDirectoryName(target), "zh-Hans", "containerizer.resources.dll");
-				var resourceMarker = $"{marker}.zh-Hans";
-				Files.EnsureNoLinks(resourceTarget);
-
-				if(File.Exists(resourceTarget) && (!File.Exists(resourceMarker) || File.ReadAllText(resourceMarker).Trim() != Files.Hash(resourceTarget)))
-					throw new ContainerizationException(3, Properties.Resources.DockerHost_6_Message);
-
-				Directory.CreateDirectory(Path.GetDirectoryName(resourceTarget));
-				ArtifactPublisher.Write(resourceTarget, output =>
-				{
-					using var input = File.OpenRead(resources);
-					input.CopyTo(output);
-				});
-
-				Files.Write(resourceMarker, Files.Hash(resourceTarget));
-			}
-
 			File.Copy(candidate, staging);
 			if(!OperatingSystem.IsWindows())
 				File.SetUnixFileMode(staging, (UnixFileMode)493);
@@ -119,6 +99,8 @@ partial class DockerHost
 		}
 
 		var plan = bundle.Plan.Bootstrap;
+		if(plan.Mode == "existing")
+			throw new ContainerizationException(5, Properties.Resources.DockerHost_ExistingEngine_Message);
 		if(plan.Packages.Count == 0)
 			throw new ContainerizationException(5, Properties.Resources.DockerHost_9_Message);
 
@@ -137,7 +119,7 @@ partial class DockerHost
 		foreach(var package in plan.Packages)
 			paths.Add(await PreparePackageAsync(package));
 
-		var usesDebianPackages = bundle.Plan.Distribution.StartsWith("debian", StringComparison.Ordinal) || bundle.Plan.Distribution.StartsWith("ubuntu", StringComparison.Ordinal);
+		var usesDebianPackages = bundle.Plan.Target.Manager == "apt";
 		var arguments = usesDebianPackages ? new List<string>
 		{
 			"-y",
@@ -201,7 +183,7 @@ partial class DockerHost
 
 		List<string> PrepareRpmArguments()
 		{
-			var metadata = ContainerBundle.ValidateBootstrapRepository(plan, bundle.Directory);
+			var metadata = plan.ValidateRepository(bundle.Directory);
 			var repository = PreparePackageCache(paths, Path.Combine(cache, "rpm"));
 			var target = Path.Combine(repository, "repodata");
 

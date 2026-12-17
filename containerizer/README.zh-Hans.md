@@ -13,7 +13,7 @@
 
 `dotnet-containerize` 把应用和基础服务打包成**面向单台 Linux 主机**的容器包：一个 `.tar.gz` 归档，内含 Compose 配置、所需镜像以及自带的原生执行器。现场安装、升级、停止、恢复和卸载整栈各只需一条命令，目标主机既不需要 .NET SDK，也不需要本工具。
 
-制作端可运行于 Windows 或 Linux，使用 Docker 或 Podman。容器包面向 Ubuntu 22.04、Debian 12/13 或 RHEL 系列 9，架构为 x64 或 ARM64。
+制作端可运行于 Windows 或 Linux，使用 Docker 或 Podman。容器包面向 x64 或 ARM64 的 Linux 主机。现场已有 Docker 和 Compose 时，可以跨发行版交付。
 
 > 🚨 注意：`dotnet-containerize` 本身只写本地文件。在主机上执行 `install.sh` 会安装容器引擎、导入镜像、启动容器、执行升迁，并可能修改数据库。正式主机操作前请先用 `run` 预演，并阅读容器包内的说明文件。
 
@@ -37,7 +37,7 @@
 
 - **单机单包**：应用、基础服务、入口、升迁、bootstrap 包和镜像统一装进 `name[-tag]@version-architecture.tar.gz`。
 - **先审阅再制作**：`plan` 只生成可编辑的 `.container` 清单，不连接引擎；`make` 把审阅过的清单制作成容器包。
-- **三十个内置服务**：Redis、MySQL、MariaDB、PostgreSQL、MongoDB、Kafka、Nacos、RustFS、nginx 等，均以单行 `settings` 配置，也可用自定义模板扩展。
+- **内置服务**支持 Redis、MySQL、MariaDB、PostgreSQL、MongoDB、Kafka、Nacos、RustFS、nginx 等，可用单行 `settings` 配置，也可用自定义模板扩展。
 - **应用来源**可选 Packager 安装包或已有容器镜像。同一个容器包可以混合交付两种应用，并统一管理升级和恢复。
 - **自动 Web 入口**：带 Packager `.web/nginx` 交接资产的应用自动获得受管 nginx 入口，站点、端口与证书由工具渲染，多个应用可共用同一个入口。
 - **有序升迁**：Migrator 归档按版本升序在安装和预演时执行，按版本保存状态，失败只能显式重试，不会自动重跑。
@@ -83,8 +83,8 @@
 
 - **制作端**：以 .NET 全局工具方式安装本工具，并具备.NET 10 或 .NET 11 运行时。命令为 `dotnet containerize` 或 `dotnet-containerize`。
 - `plan` 只需要本地输入。`make`、直接制作和预演需要可用的 Docker 或 Podman 引擎及 Compose 提供程序；首次准备镜像、运行时和系统依赖通常需要联网。
-- **目标主机**：与容器包匹配的 Linux 发行版和架构，并在 root 会话中操作。容器引擎及其依赖由 bootstrap 准备。
-- **接受的发行版**：Ubuntu 22.04、Debian 12/13、RHEL/Rocky/AlmaLinux 9，架构为 x64 或 ARM64。RHEL 需要预先导入适用于该系统的 bootstrap 依赖集合。
+- **目标主机**：在架构匹配的 Linux 主机上以 root 操作。显式指定发行版时，目标系统必须满足相应条件。bootstrap 可以复用已有 Docker 和 Compose 插件，也可携带或下载引擎依赖。
+- 制作前可查阅[内置发行版](#内置发行版)的版本、别名和引擎依赖准备方式。
 
 这些是实现接受的目标配置，实际运行验证范围更窄，见[平台与验证边界](docs/implementation.zh-Hans.md#平台与验证边界)。模板声明或 ARM64 编译成功都不等同于目标环境验收。
 
@@ -149,7 +149,7 @@ web/default/.packages/zongsoft.web@1.0.0-x64.deb
 
 容器化工具不编译宿主、也不制作升迁，只消费这些产物。
 
-容器化交付由 Containerizer 在基础服务就绪后执行升迁，因此应用打包时不要通过 Packager 的 `--migration` 嵌入同一升迁；hosting 的 `pack.cmd` 中将 Migration 留空，在 `containerize.cmd` 中选择 `.migration`。直接安装应用包时，才由 Packager 集成并执行升迁。
+容器化交付由 Containerizer 在升迁所需的基础服务就绪后执行升迁，因此应用打包时不要通过 Packager 的 `--migration` 嵌入同一升迁；hosting 的 `pack.cmd` 中将 Migration 留空，在 `containerize.cmd` 中选择 `.migration`。直接安装应用包时，才由 Packager 集成并执行升迁。
 
 ### 步骤 2：声明共享的服务默认值
 
@@ -192,7 +192,7 @@ dotnet-containerize plan ^
 
 | 参数或选项 | 作用 |
 | --- | --- |
-| `daemon`、`web/default` | 宿主目录；每个目录都会按容器包名称、发行版和架构查找匹配的安装包。 |
+| `daemon`、`web/default` | 宿主目录；每个目录按名称前缀、架构和指定的 upstream 筛选安装包。 |
 | `redis mysql rustfs nginx` | 内置基础服务与入口服务。此处 `nginx` 可省略：带完整 `.web/nginx` 交接资产的应用会自动补齐；显式声明则可以固定其镜像 tag 与端口映射。 |
 | `--name:zongsoft` | 安装身份，同时作为安装包搜索前缀和升迁归档名称。 |
 | `--version:1.0` | 本次交付的发行版本。省略时使用日期版本，hosting 自己的容器包因此形如 `zongsoft@26.10.6-x64.tar.gz`。 |
@@ -302,7 +302,7 @@ dotnet containerize run  <archive.tar.gz> [--engine:auto|docker|podman]
 | --- | --- |
 | `服务[@tag]` | 内置服务名（见[内置服务](#内置服务)），可选用 `@tag` 固定镜像 tag。含 `/` 或 `\` 的值一律不作为服务名。 |
 | 安装包文件 | 应用安装包：`.deb`、`.rpm`，或 `.tar.gz` 及其配套 `.sh`。 |
-| 目录 | 在该目录及其 `.packages/` 子目录中查找与容器包名称前缀、发行版和架构匹配的安装包；候选多项时交互选择，且绝不按文件日期选择版本。 |
+| 目录 | 在该目录及其 `.packages/` 子目录中查找与名称前缀和架构匹配的安装包。各层先选与 upstream 匹配的原生包，省略时同时考虑 DEB 和 RPM，再查找 tar。多个候选需要明确选择。 |
 | `FILE.container` | 必须是唯一参数；表示规划或制作该清单，而不是按组件列表制作。 |
 
 ### 选项
@@ -312,7 +312,8 @@ dotnet containerize run  <archive.tar.gz> [--engine:auto|docker|podman]
 | 选项 | 默认值 | 含义 |
 | --- | --- | --- |
 | `--name:<name>` | **必填** | 安装身份。以 ASCII 字母或数字开头，后续可含 ASCII 字母、数字、点、下划线、连字符，且不含连续两点。 |
-| `--distribution:<发行版[@版本]>` | **必填** | 目标发行版。`ubuntu` 等价于 `ubuntu@22.04`，`debian` 等价于 `debian@13`；另接受 `debian@12`、`rhel@9`、`rocky@9`、`almalinux@9`，`redhat` 解析为 `rhel`。 |
+| `--upstream:<发行版[@版本]>` | 按包格式 | 应用镜像的构建环境。DEB 和 TAR 默认 `debian@13`，RPM 默认 `rocky@9`。 |
+| `--distribution:<发行版[@版本]>` | 按需 | 目标主机发行版。仅 `bootstrap=existing` 可省略。可选[内置发行版](#内置发行版)或[项目自定义发行版](#自定义发行版)。 |
 | `--version:<version>` | 日期版本 | 非零的 2–4 段数字发行版本。省略时采用日期版本，并在输出名称冲突时递增第四段。 |
 | `--tag:<tag>` | 空 | 可选容器包标签，命名规则同 `name`；与服务镜像 tag 相互独立。 |
 | `--architecture:<x64\|arm64>` | `x64` | 目标架构。 |
@@ -320,7 +321,7 @@ dotnet containerize run  <archive.tar.gz> [--engine:auto|docker|podman]
 | `--output:<目录>` | 最终 source | 接收清单和容器包归档的目录。 |
 | `--engine:<auto\|docker\|podman>` | `auto` | 制作端与 `run` 使用的容器引擎。 |
 | `--imaging:<offline\|online>` | `offline` | 基础服务镜像随包携带，或现场按固定摘要获取。应用镜像始终随包携带。 |
-| `--bootstrap:<offline\|online>` | `offline` | 系统依赖随包携带，或现场下载；两者都按制作时记录的版本、来源和校验值安装。 |
+| `--bootstrap:<offline\|online\|existing>` | 未指定 `distribution` 时为 `existing`，指定时为 `offline` | `offline` 随包携带引擎依赖，`online` 在现场按制作记录下载并校验，`existing` 只使用目标主机已有的 Docker 和 Compose 插件。 |
 | `--migration:<目录>` | 无 | 在该目录查找 Migrator 归档及配套启动脚本；省略则不添加升迁。 |
 | `--refresh[:布尔值]` | `false` | 重建本次需要的应用公共运行环境，并重新解析其系统底图。 |
 | `--title:<文本>`、`--description:<文本>` | 空 | 清单中的描述信息。 |
@@ -364,6 +365,125 @@ file!/etc/ssl/example/fullchain.pem=./certs/fullchain.pem
 file!/etc/ssl/example/key.pem=./certs/key.pem
 ```
 
+### 内置发行版
+
+`distribution` 和 `upstream` 共用下表的标识。省略 `@版本` 时采用**粗体**所示的默认版本。例如 `--distribution:ol` 选择 `oracle@9`，`--upstream:ubuntu@24.04` 选择 Ubuntu 24.04 构建底图。
+
+| 发行版 | 标识 | 版本 | 别名 | 引擎依赖 |
+| --- | --- | --- | --- | --- |
+| Debian | `debian` | **13**、12 | — | 自动收集 |
+| Ubuntu | `ubuntu` | **22.04**、24.04、26.04 | — | 自动收集 |
+| Rocky Linux | `rocky` | **9**、10 | — | 自动收集 |
+| AlmaLinux | `almalinux` | **9**、10 | — | 自动收集 |
+| CentOS Stream | `centos` | **9**、10 | `centos-stream` | 自动收集 |
+| Red Hat Enterprise Linux | `rhel` | **9**、10 | `redhat` | 预先导入 |
+| Oracle Linux | `oracle` | **9**、10 | `ol`、`oraclelinux` | 预先导入 |
+| Alibaba Cloud Linux | `alinux` | **4**（4.0.x RPM）、3（3.2104） | — | 预先导入 |
+| Amazon Linux | `amazon` | **2023** | `amzn`、`amazonlinux` | 预先导入 |
+| TencentOS Server | `tencentos` | **4** | — | 预先导入 |
+| openEuler | `openeuler` | **24.03**、22.03 | — | 预先导入 |
+| Anolis OS | `anolis` | **23**、8 | `anolisos` | 预先导入 |
+| Fedora | `fedora` | **45**、44 | — | 预先导入 |
+
+- `bootstrap=existing` 跳过引擎依赖准备，以上发行版均可选用。仅指定 `upstream` 不会要求提供引擎安装包。
+- `offline` 和 `online` 均使用目标发行版和架构对应的依赖集合。标为“预先导入”的发行版须按[导入示例](#alibaba-cloud-linux-4)准备集合。目录和导入参数使用规范标识，例如 `amazon@2023_x64`。已有 Docker 和 Compose 时，可直接运行 `dotnet-containerize redis --name:example --distribution:amzn --bootstrap:existing`。
+- Linux x64 和 ARM64 各提供一个静态执行器，同一架构的 glibc 和 musl 主机使用相同文件。执行器无需系统提供 libc、OpenSSL 或 ICU。HTTPS 下载仍需可信的 CA 证书，应用和升迁包也有各自的运行依赖。Alpine 目前仅验证了执行器，尚未提供发行版配置、APK 安装或 OpenRC 集成。详见[平台与验证边界](docs/implementation.zh-Hans.md#平台与验证边界)。
+
+### 跨发行版交付
+
+目标主机已有 Docker 和 Compose 插件时，可以同时省略 `distribution` 和 `bootstrap`。例如，`dotnet-containerize redis --name:example` 默认使用 `existing`，不限定主机发行版，也不收集引擎安装包。
+
+指定 `distribution` 后，`bootstrap` 默认使用 `offline`。例如，`dotnet-containerize redis --name:example --distribution:debian` 会为 Debian 准备离线引擎依赖。若只想限定发行版并复用已有引擎，请同时指定 `--bootstrap:existing`。显式选择 `offline` 或 `online` 时必须提供 `distribution`。
+
+下面的清单同时交付两种安装包和一个现成镜像。应用安装包只在制作时装入各自的镜像，现场主机无须使用同一种包管理器。请根据实际镜像替换名称和健康命令。
+
+```ini
+name=example
+version=1.0
+architecture=x64
+upstream=debian@13
+
+[orders]
+package=./packages/orders.deb
+
+[payment]
+package=./packages/payment.rpm
+upstream=rocky@9
+
+[worker]
+image=registry.example.com/team/worker:stable
+health=["CMD","/app/probe"]
+```
+
+构建环境依次取应用节的 `upstream`、根级 `upstream`、包格式默认值。DEB 需要 APT，RPM 需要 DNF，TAR 使用配套脚本。指定的构建环境必须提供应用所需的依赖。要限定现场主机，例如只交付给 Alibaba Cloud Linux 4.0.x，可在根节同时加上 `distribution=alinux@4` 和 `bootstrap=existing`，继续复用已有引擎，无需更改两个应用的底图。
+
+### 自定义发行版
+
+每个发行版只需一个文件。将下例保存到工作源目录的 `.containerizer/distributions/lab.profile`，按实际系统替换镜像和匹配字段。文件名 `lab` 是发行版标识，`aliases` 可声明逗号分隔的别名。名称与别名不能和[内置配置](templates/distributions)或其他项目配置重名。
+
+```ini
+name=Lab Linux
+versions=42,41
+aliases=lablinux
+format=rpm
+manager=dnf
+image=registry.example.com/lab/linux:${version}
+runtime=system
+
+[release]
+ID=lablinux
+VERSION_ID=${version}.*
+VARIANT_ID=server
+
+[bootstrap]
+collection=import
+engine=moby,docker-ce
+compose=docker-compose-plugin
+
+[versions 41]
+image=registry.example.com/legacy/linux:${version}
+
+[versions 41 bootstrap]
+engine=docker-ce
+```
+
+`versions` 列出可选版本，第一项是默认值。`distribution=lab` 和 `distribution=lablinux@42` 都选择 `lab@42`。在同一清单里设置 `upstream=lab@41`，应用就会使用 `registry.example.com/legacy/linux:41`。未列出的版本会在制作前报错。
+
+`${version}` 只表示当前选择的发行版版本。节名使用空格分隔层级。各版本共用根字段、`[release]` 和 `[bootstrap]`，有差异时可用 `[versions 41]`、`[versions 41 release]` 或 `[versions 41 bootstrap]` 逐项覆盖。上例的 41 版沿用公共的 Compose 包名，只接受 `docker-ce` 作为引擎包。
+
+`[release]` 各字段须同时符合主机的 `os-release`。选择 `lab@42` 时接受 42 和 42.x，且要求 server 版。`collection=import` 表示需要提供引擎时预先导入匹配的依赖集合。引擎包名和插件包名有别于导入脚本默认值时，用 `-Engine`、`-Compose` 指定。完整规则见[发行版配置](docs/implementation.zh-Hans.md#发行版配置)。
+
+### Alibaba Cloud Linux 4
+
+已有 Docker 和 Compose 的 Alibaba Cloud Linux 3.2104 或 Anolis OS 8 主机也可使用下例。将 `distribution` 分别改为 `alinux@3` 或 `anolis@8`，保留 `bootstrap=existing`。如需提供引擎安装包，应按对应的发行版、版本和架构单独导入。
+
+`alinux@4` 适用于 [Alibaba Cloud Linux 4.0.x RPM 版](https://help.aliyun.com/zh/alinux/getting-started/differences-between-alinux-4-and-3)。4.2404.x DEB 版不在此范围内。目标主机已能运行 `docker version` 和 `docker compose version` 时，可按下例编写 `example.container`，替换镜像名和容器内的健康检查命令，然后运行 `dotnet-containerize make example.container`。
+
+```ini
+name=example
+version=1.0
+distribution=alinux@4
+architecture=x64
+bootstrap=existing
+
+[worker]
+image=registry.example.com/team/worker:stable
+health=["CMD","/app/probe"]
+```
+
+`bootstrap=existing` 适用于所有目标发行版。制作端跳过引擎依赖收集，现场检查 Docker 服务、Compose 插件和 `compose up` 命令是否可用。检查失败时停止，不安装软件包或启动 Docker 服务。制作端仍需 Docker 或 Podman 处理应用镜像。现场删除受管目录时需要支持 JSON 输出的 `findmnt`。交付包包含升迁任务时，主机还需提供 `sh`、`tar`、`gzip`、`mktemp`、`dirname`、`wc` 和 `cat`。
+
+需要为目标主机提供引擎时，选择 `bootstrap=offline`（指定发行版时的默认值）或 `online`。两者都须先导入匹配的 RPM 集合，缺少集合时制作失败。工具不会自动套用 RHEL 9 软件源。若底图的软件源不提供应用所需的 .NET 运行时，可直接使用自带运行时的应用镜像。
+
+导入前准备同架构的 RPM 及其依赖、`metadata.tsv`、`requirements.txt` 和 `repodata/`，详见[集合格式](docs/implementation.zh-Hans.md#bootstrap-与交付协议)。在工具源码的 `containerizer` 目录运行下例。将 `$resolver` 设为收集时使用的本地镜像引用，`$collection` 和 `$source` 分别设为集合目录和清单工作源目录的绝对路径。ARM64 使用 `alinux@4_arm64`。目标导入目录必须尚不存在。
+
+```powershell
+$profileName = 'alinux@4_x64'
+$reference = podman image inspect $resolver --format '{{index .RepoDigests 0}}'
+& ./build/Import-Bootstrap.ps1 -Collection $collection -Profile $profileName `
+	-BaseImageReference $reference -Destination "$source/.containerizer/bootstrap/$profileName"
+```
+
 ## 配置清单
 
 ### 服务默认值与变量
@@ -376,7 +496,6 @@ file!/etc/ssl/example/key.pem=./certs/key.pem
 
 ```ini
 [redis]
-tag=latest
 settings=port=16379;storage=persistent;persistence=both;password=${redis:password}
 
 [mysql]
@@ -387,11 +506,19 @@ settings=root-password=${mysql:root_password};database=example
 template=.containerized/templates/prometheus.template
 ```
 
-某个段落不会自动选中该服务，选中只由组件列表或清单决定。取值按参数逐项合并：显式组件配置优先于 `.settings`，`.settings` 优先于模板默认值。镜像 tag 缺省为字面 `latest`，工具不会搜索“最新稳定版本”。
+组件列表或清单决定选用哪些服务。`.settings` 按参数补充默认值，显式组件配置优先。
 
-`template` 为已选服务指定内置模板名称或自定义模板路径。自定义路径相对于最终 `source` 解析，包括 `./` 和 `../`，绝对路径保持原义；其中的 `${...}` 引用在选择模板时求值，`plan` 也会求值。未配置时使用服务名对应的模板；空值、已选模板缺失或无效均报错。模板配套配置文件仍相对于模板目录解析。
+按组件列表制作时，镜像标签依次取自 `服务名@标签`、`.settings` 中该服务的 `tag`、[服务模板](docs/templates.zh-Hans.md#根字段)根字段 `tag`。使用 `.container` 时，优先取服务节的 `tag`，其次取模板的 `tag`。都未指定时使用字面值 `latest`。上例中 Redis 沿用模板默认标签，MySQL 明确选择 `latest`。已有 `.settings` 中的 `tag=latest` 也会覆盖模板标签，删除该行才能重新采用模板默认值。工具不会联网搜索最新稳定版。命令行 `--tag` 只影响交付名称。
 
-这些默认值只用于按组件列表规划或制作。选定的模板会写入生成的 `.container`；手写清单和已保存清单的回放不合并 `.settings`。要改变已有选择，请编辑清单或重新生成计划。两种应用来源均不使用基础服务的模板默认值；托管 Web 入口必须保留内置 `nginx` 模板。
+内置服务名取自工具随附的 [templates](templates) 目录下的 `.template` 文件名，省略扩展名，忽略大小写。例如 `redis.template` 对应 `redis`。名称不同的服务可用 `template=redis` 选用它。
+
+项目自定义模板通过 `template=路径` 显式选择。相对路径（含 `./` 和 `../`）以最终 `source` 为基准，绝对路径保持原义。路径中的 `${...}` 引用在选择模板时求值，`plan` 也会求值。未配置时使用服务名对应的模板；空值、已选模板缺失或无效均报错。模板配套配置文件仍相对于模板目录解析。
+
+模板参数可以[引用同一节点的服务](docs/templates.zh-Hans.md#服务引用)。例如参数 `cache` 声明了 `reference=redis` 和 `port=default`，清单中名为 `store` 的服务使用 Redis 模板。填写 `settings=cache=store` 后，工具自动建立对 `store` 的启动依赖，并向环境变量或命令参数传递 `store:6379`。即使 `store` 设置了 `port=none`，内部地址也不变。省略模板参数的 `port` 时只传递 `store`。
+
+如果客户端需要连接 URL，在同一个引用参数中添加 [`format=redis://${address}/1`](docs/templates.zh-Hans.md#格式化服务引用)，就会传入 `redis://store:6379/1`。清单中仍填 `cache=store`。
+
+只有按组件列表规划或制作时才读取 `.settings`。生成的 `.container` 记录选定的模板和镜像标签。回放时，即使模板默认标签改变，清单中记录的标签也优先。要改变已有选择，请编辑清单或重新生成计划。两种应用来源均不使用基础服务的模板默认值；托管 Web 入口必须保留内置 `nginx` 模板。
 
 `plan`、失败的制作和清单回放都不会改写 `.settings`。**只有按组件列表完整制作成功**，才补充缺失的服务 tag；已有的 tag、repository、template 和 settings 不会被改写。
 
@@ -425,7 +552,7 @@ tag=latest
 settings=port=16379;storage=persistent;persistence=both
 ```
 
-根字段为 `name`、`tag`、`version`、`engine`、`distribution`、`architecture`、`bootstrap`、`imaging`、`source`、`output`、`title`、`description`，另有工具维护的 `stage=plan|complete` 和按序声明的 `migration#1`、`migration#2` 等归档路径。手写清单可以省略 `stage`。
+根字段为 `name`、`tag`、`version`、`engine`、`distribution`、`upstream`、`architecture`、`bootstrap`、`imaging`、`source`、`output`、`title`、`description`，另有工具维护的 `stage=plan|complete` 和按序声明的 `migration#1`、`migration#2` 等归档路径。手写清单可以省略 `stage`。
 
 | 组件字段 | 使用场景 |
 | --- | --- |
@@ -436,10 +563,13 @@ settings=port=16379;storage=persistent;persistence=both
 | `tag`、`repository`、`imaging` | 基础服务镜像选择，以及可选的局部交付方式覆盖。 |
 | `settings` | 基础服务参数，见[内置服务](#内置服务)。 |
 | `template` | 内置模板名称或自定义模板路径；省略时使用组件名。见[模板参考](docs/templates.zh-Hans.md)。 |
+| `upstream` | 仅适用于 `package`，覆盖根级构建环境。 |
 | `environment!NAME` | 显式容器环境值。应用可覆盖包内服务环境；基础服务不得与参数映射的环境值冲突。 |
+| `dependencies` | 基础服务的本机依赖，以分号分隔。每项为 `服务名`、`服务名:healthy` 或 `服务名:initialized`，见[升迁](#升迁)。 |
 | `dependences` | 应用的 `nginx[@tag]` 或 `runtime-*` 声明；运行时须与包内元数据一致。它不是通用服务依赖列表。 |
 | `probe-host!站点名` | 用于仅声明通配域名的 Web 站点的具体探测主机名。 |
-| `file!/容器绝对路径` | 镜像应用的只读配置文件或 nginx 的额外资源文件，值为制作端文件路径。 |
+| `file!/容器绝对路径` | 为基础服务、托管 nginx 或镜像应用提供制作端文件，只读挂载。同路径可替换模板自带配置。 |
+| `data!/容器绝对路径` | 基础服务或托管 nginx 用 `目录名` 声明共享目录，其他服务用 `服务名:目录名` 只读挂载。见[共享数据目录](docs/templates.zh-Hans.md#共享数据目录)。 |
 | `digest`、`identity`、`timestamp`、`size` | 工具记录的镜像身份及可选展示信息，含义见[镜像身份与缓存](docs/implementation.zh-Hans.md#镜像身份与缓存)。 |
 
 
@@ -500,22 +630,60 @@ file!/etc/ssl/zongsoft/key.pem=./certs/key.pem
 
 升迁连接使用安装主机可访问的地址及已发布端口；使用本包内置数据库或对象存储时，可连接宿主的回环地址。应用容器使用的服务名不能直接作为升迁的连接地址。本机预演中的安装主机是隔离验证容器，与制作机的网络环境不同。
 
+#### 等待数据库初始化
+
+例如，`client` 需要 MySQL 中的业务表和一个可用的 Redis。下例假定自定义模板 `client.template` 已配置应用所需的连接地址，升迁包通过安装主机的 `127.0.0.1:13306` 访问 MySQL。
+
+```ini
+name=demo
+version=1.0
+migration#1=.migration/demo(migrate)@1.0_linux-x64.tar.gz
+migration#1.dependencies=store:healthy
+migration#1.provides=store:initialized
+
+[store]
+template=mysql
+settings=root-password=${mysql:root_password};port=127.0.0.1:13306
+
+[client]
+template=./client.template
+dependencies=store:initialized;redis
+
+[redis]
+```
+
+1. 启动 `store` 和 `redis`。`store:healthy` 等同于 `store`，要求容器的健康检查通过。
+2. `store` 健康后执行第一个升迁包。成功执行并通过 `check` 后，才满足 `store:initialized`。
+3. 启动 `client` 前再次检查 `store` 和 `redis` 是否健康。`dependencies` 只声明顺序，地址和端口可通过[服务引用](docs/templates.zh-Hans.md#服务引用)传递。
+
+`migration#N.dependencies` 列出本次升迁需要的基础服务，也可以要求此前升迁提供的 `initialized`。每个 `migration#N.provides` 条目必须为 `服务名:initialized`，其目标自动列入本次健康检查。两项均以分号分隔，可以单独使用。每个初始化状态只能由一个升迁包提供。服务名使用清单节名，支持改名后的服务。普通依赖沿用模板的要求，组件的 `dependencies` 可显式覆盖同名目标的状态。
+
+省略这两个升迁字段时，沿用等待全部基础服务健康的规则。混用新旧声明时也需避免循环等待。显式编排升迁后，请在清单中编辑归档和依赖，不能用 `--migration` 替换。没有提供者、目标不存在、状态无效或依赖成环时制作失败。数据库已由外部初始化时，可在组件中显式要求 `store:healthy`。
+
+`initialized` 依据升迁成功记录和本地 `check` 判断。它不会查询数据表或账号。数据库被替换、恢复或清空后，应另行核实实际数据和对应的升迁状态。
+
 ## 内置服务
 
-全部服务都提供 `port`；有数据挂载的服务另提供 `storage=persistent|temporary`，默认 `persistent`。端口默认绑定 `127.0.0.1`。星号表示必填参数，未注明默认值的参数可省略。
+声明默认监听端口的服务提供 `port`。有数据挂载的服务另提供 `storage=persistent|temporary`，默认 `persistent`。端口默认绑定 `127.0.0.1`。星号表示必填参数，未注明默认值的参数可省略。
 
 | 服务 | 默认宿主端口 | 专属设置 |
 | --- | --- | --- |
 | caddy | 80 | — |
+| canal-server | 11111 | `mysql*=mysql`、`destination*=example`、`user*=canal`、`password*`、`server-id`、`filter`、`exclude`、`metrics-port` |
 | clickhouse | 8123 | `native-port` |
-| consul | 8500 | — |
+| consul | 8500 | 独立开发模式 |
+| consul-client | 8500 | `server*=consul-server`、`datacenter*=dc1`、`node` |
+| consul-server | 不发布 | `datacenter*=dc1`、`node` |
 | elasticsearch | 9200 | `password*` |
 | emqx | 1883 | `dashboard-port`、`websocket-port` |
 | etcd | 2379 | — |
+| filebeat | 不发布 | `logstash=logstash`、`elasticsearch`、`path*=/logs/*.log` |
 | grafana | 3000 | `admin-password*` |
 | haproxy | 80 | — |
 | influxdb | 8086 | — |
 | kafka | 9092 | — |
+| kibana | 5601 | `elasticsearch*=elasticsearch`、`user*=kibana_system`、`password*`、`language=en` |
+| logstash | 5044 | `elasticsearch*=elasticsearch`、`user*`、`password*`、`api-port` |
 | loki | 3100 | — |
 | mariadb | 3306 | `root-password*`、`database`、`user`、`password` |
 | memcached | 11211 | — |
@@ -531,21 +699,38 @@ file!/etc/ssl/zongsoft/key.pem=./certs/key.pem
 | prometheus | 9090 | — |
 | rabbitmq | 5672 | `user*`、`password*`、`management-port` |
 | redis | 6379 | `persistence=both`、`password`、`maxmemory`、`maxmemory-policy` |
+| rocketmq-broker | 10911 | `namesrv*=rocketmq-namesrv`、`remoting-port`、`grpc-port` |
+| rocketmq-dashboard | 8082 | `namesrv*=rocketmq-namesrv`、`proxy=rocketmq-broker` |
+| rocketmq-namesrv | 9876 | — |
 | rustfs | 9000、9001 | `access-key*`、`secret-key*`、`console-port=127.0.0.1:9001` |
 | sqlserver | 1433 | `password*`、`accept-eula*`；仅 x64 |
 | tdengine | 6041、6060 | `console-port=127.0.0.1:6060` |
 | valkey | 6379 | 同 Redis |
+| xxl-job-admin | 8080 | `mysql*=mysql`、`database*=xxl_job`、`user*`、`password*`、`language=zh_CN`、`retention=30`（仅 x64） |
+| zipkin | 9411 | `sampling=1.0` |
 | zookeeper | 2181 | — |
 
-除 nginx 映射列表外，端口参数接受 `16379`（回环地址）、`192.0.2.10:16379`、`[::1]:16379` 或 `none`。它只改变宿主发布，不改变容器监听；`none` 表示仅在容器网络内部可访问。辅助端口默认不发布，RustFS、TDengine 控制台除外。nginx、haproxy、memcached、otel 没有数据挂载，不接受 `storage`。
+除 nginx 映射列表外，端口参数接受 `16379`（回环地址）、`192.0.2.10:16379`、`[::1]:16379` 或 `none`。它只改变宿主发布，不改变容器监听；`none` 表示仅在容器网络内部可访问。辅助端口默认不发布，RustFS、TDengine 控制台除外。未声明可写数据目录的服务不接受 `storage`。Filebeat 默认只采集文件，不发布端口。
+
+[Canal 与 XXL-JOB](docs/templates.zh-Hans.md#canal-与-xxl-job) 默认等待 MySQL 初始化。[Elastic 日志采集](docs/templates.zh-Hans.md#elastic-日志采集)示例涵盖 HTTPS 证书、服务账号、nginx 日志共享、Pipeline 替换和 Filebeat 直连。[Zipkin](docs/templates.zh-Hans.md#zipkin) 默认使用内存存储。
 
 `temporary` 使用匿名卷：同一容器停止、启动、重启时保留数据，工具删除该容器时一并清理。启动基础设施不会隐式重建已有容器。持久目录在普通卸载后保留，显式 purge 才清理；切换设置不会迁移旧数据。
 
 Redis、Valkey 的 `persistence` 可为 `both`、`rdb`、`aof` 或 `none`；AOF 每秒同步，RDB 使用默认快照周期。`password` 默认空，非空时同时配置认证和匹配的健康检查。`maxmemory`、`maxmemory-policy` 使用所选镜像接受的语法，storage 与 persistence 相互独立。
 
+用 `dotnet-containerize plan consul-server consul-client --name:example --version:1.0` 生成单机 Consul 清单。Server 默认只在容器网络内提供服务，Client 加入 Server 后，应用通过 `consul-client:8500` 访问，宿主机通过 `127.0.0.1:8500` 访问。只需 Server 时可以单独声明 `consul-server`，用 `settings=port=8500` 发布 HTTP 接口。服务改名见 [Consul 示例](docs/templates.zh-Hans.md#consul)。
+
+`consul` 保留独立开发模式，重启后内存中的键值和服务目录会丢失，设置 `storage=persistent` 也不能保留这些数据。需要持久化时请使用 `consul-server`。
+
+用 `dotnet-containerize plan rocketmq-namesrv rocketmq-broker --name:example --version:1.0` 生成单机 RocketMQ 清单。两个服务都要声明。NameServer 通过健康检查后，Broker 才会启动，并同时启用内嵌 Proxy。容器网络内的客户端可用 `rocketmq-namesrv:9876` 查询路由，或用 `rocketmq-broker:8081` 连接 gRPC。服务改名和宿主访问方式见 [RocketMQ 示例](docs/templates.zh-Hans.md#rocketmq)。
+
+需要管理控制台时，运行 `dotnet-containerize plan rocketmq-namesrv rocketmq-broker rocketmq-dashboard --name:example --version:1.0` 生成清单。部署后，Dashboard 通过容器网络连接 NameServer 和 Broker 的内嵌 Proxy。宿主机访问地址为 `http://127.0.0.1:8082`。模板默认未启用登录认证，请将访问范围限制在可信用户内。
+
 服务参数不会启用镜像中缺失的管理功能，也不会修改已有数据库中的凭据。SQL Server 的 `accept-eula` 由操作者按许可填写。caddy、haproxy 是独立入口模板，不接收应用的 nginx 托管资产，其配置需要由所选镜像或自定义模板提供。完整仓库、辅助端口和参数映射见[模板参考](docs/templates.zh-Hans.md)。
 
 ## 本机预演
+
+`run` 从空白系统开始，不能预演 `bootstrap=existing` 容器包。请使用 `offline` 或 `online` 制作预演包。
 
 `run` 校验容器包后，在隔离的 Linux 容器内执行包中原有的 `install.sh`，覆盖 bootstrap、镜像导入、升迁、应用启动和健康检查。外层使用所选 Docker/Podman，内部使用独立 Docker；容器包必须与外层引擎的原生架构一致，外层无须 Compose。
 
@@ -591,12 +776,16 @@ containerizer status --name example
 
 `--no-start` 仍会启动基础设施并执行升迁，只让应用和入口停在 `ReadyToStart`。命令执行前已处于维护状态时，同样不会自动启动应用。
 
+首次安装或普通卸载后重装时，执行器按依赖顺序启动基础服务。若 `client` 通过[服务引用](docs/templates.zh-Hans.md#服务引用)或 `dependencies` 依赖 `store`，执行器会等 `store` 的容器健康检查通过后再启动 `client`。显式执行 `containerizer restart client --name example` 时也会先检查其直接依赖。升级沿用已运行的基础服务。
+
+执行器在每次显式编排的升迁前检查其所需的基础服务，在应用启动前检查全部基础服务。安装期间健康检查失败或超时会返回退出码 `6`，保留维护状态和原事务。排除故障后，执行 `containerizer recover --name example` 恢复，再执行 `containerizer start --name example` 启动应用和入口。
+
 ### 容器包内容
 
 | 路径 | 内容 |
 | --- | --- |
 | `install.sh`、`uninstall.sh` | 调用包内执行器的薄启动入口。 |
-| `containerizer`、`zh-Hans/` | 原生 AOT 执行器及其本地化资源。 |
+| `containerizer` | 内嵌英文和简体中文资源的 Native AOT 执行器。 |
 | `name[-tag]@version-arch.container` | 与外部副本一致的完成清单。 |
 | `containerizer.json`、`checksums.sha256` | 执行计划与文件校验和；计划的哈希标识发行内容。 |
 | `compose.yaml`、`config/` | 已生成的运行配置和只读运行资产。 |
@@ -616,7 +805,7 @@ containerizer status --name example
 
 ### 升级与升迁
 
-升级允许应用、应用配置及入口更新，拒绝改变基础设施镜像身份、有效配置或 bootstrap 包集合——先普通卸载再安装也无法绕过这些检查。
+升级允许更新应用、应用配置和入口。请保持目标系统约束、基础设施镜像身份、有效配置和 bootstrap 包集合不变。升级时不能切换到或离开 `bootstrap=existing` 模式。普通卸载后重新安装仍会执行这些检查。
 
 失败会保留维护状态和诊断，不自动启动旧版本，也不自动重跑失败 SQL。排查后执行 `recover`；只有确认可重试时，才指定当前事务中的失败升迁版本，随后显式启动。
 

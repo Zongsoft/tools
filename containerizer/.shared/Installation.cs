@@ -47,13 +47,12 @@ internal sealed partial class Installation
 	internal static class Paths
 	{
 		public const string StateDirectory = "/var/lib/containerizer";
-		public const string DataDirectory = $"{StateDirectory}/data";
 		public const string LogDirectory = "/var/log/containerizer";
 		public const string CacheDirectory = "/var/cache/containerizer";
 		public const string RuntimeDirectory = "/run/containerizer";
 		public const string ExecutorPath = "/usr/local/bin/containerizer";
 
-		public static string GetDataPath(string name) => $"{DataDirectory}/{name}";
+		public static string GetDataPath(string name) => $"{StateDirectory}/data/{name}";
 	}
 	#endregion
 }

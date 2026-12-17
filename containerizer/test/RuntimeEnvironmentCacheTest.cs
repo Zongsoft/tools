@@ -58,8 +58,9 @@ public sealed class RuntimeEnvironmentCacheTest : IDisposable
 		await this.PrepareAsync("podman", runtime: "aspnetcore-runtime-10.0.0");
 
 		var cache = new RuntimeEnvironmentCache(new("podman", _runner), Path.Combine(_root, "cache"), true);
-		await cache.PrepareAsync("debian@13", "x64", "dotnet-runtime-10.0.0", this.GetNewContextPath(), TestContext.Current.CancellationToken);
-		await cache.PrepareAsync("debian@13", "x64", "dotnet-runtime-10.0.0", this.GetNewContextPath(), TestContext.Current.CancellationToken);
+		var distribution = new ContainerManifest().GetDistribution("debian@13");
+		await cache.PrepareAsync(distribution, "x64", "dotnet-runtime-10.0.0", this.GetNewContextPath(), TestContext.Current.CancellationToken);
+		await cache.PrepareAsync(distribution, "x64", "dotnet-runtime-10.0.0", this.GetNewContextPath(), TestContext.Current.CancellationToken);
 
 		Assert.Equal(3, _runner.Builds);
 		Assert.Equal(2, Directory.GetFiles(Path.Combine(_root, "cache"), "*.tar", SearchOption.AllDirectories).Length);
@@ -146,7 +147,7 @@ public sealed class RuntimeEnvironmentCacheTest : IDisposable
 		using var cancellation = new CancellationTokenSource();
 
 		var cache = new RuntimeEnvironmentCache(new("podman", _runner), cacheRoot);
-		var waiting = cache.PrepareAsync("debian@13", "x64", "dotnet-runtime-10.0.0", this.GetNewContextPath(), cancellation.Token);
+		var waiting = cache.PrepareAsync(new ContainerManifest().GetDistribution("debian@13"), "x64", "dotnet-runtime-10.0.0", this.GetNewContextPath(), cancellation.Token);
 
 		Assert.False(waiting.IsCompleted);
 		cancellation.Cancel();
@@ -192,15 +193,22 @@ public sealed class RuntimeEnvironmentCacheTest : IDisposable
 	}
 
 	[Theory]
+	[InlineData("alinux@4", "dotnet-runtime-10.0.0", "dnf install -y dotnet-runtime-10.0")]
 	[InlineData("ubuntu@22.04", "dotnet-runtime-10.0.0", "ppa:dotnet/backports")]
+	[InlineData("ubuntu@24.04", "dotnet-runtime-10.0.0", "ppa:dotnet/backports")]
+	[InlineData("ubuntu@26.04", "dotnet-runtime-10.0.0", "ppa:dotnet/backports")]
+	[InlineData("rhel@10", "dotnet-runtime-10.0.0", "dnf install -y dotnet-runtime-10.0")]
+	[InlineData("centos@10", "dotnet-runtime-10.0.0", "dnf install -y dotnet-runtime-10.0")]
 	[InlineData("debian@13", null, "apt-get install -y --no-install-recommends ca-certificates curl")]
 	[InlineData("rocky@9", null, "command -v curl >/dev/null 2>&1 || dnf install -y curl-minimal")]
 	public async Task EnvironmentRecipeInstallsRequiredRuntimeAndProbeDependenciesAsync(string distribution, string runtime, string expected)
 	{
 		await new RuntimeEnvironmentCache(new("podman", _runner), Path.Combine(_root, "cache"))
-			.PrepareAsync(distribution, "x64", runtime, this.GetNewContextPath(), TestContext.Current.CancellationToken);
+			.PrepareAsync(new ContainerManifest().GetDistribution(distribution), "x64", runtime, this.GetNewContextPath(), TestContext.Current.CancellationToken);
 
 		Assert.Contains(expected, Assert.Single(_runner.Recipes));
+		if(distribution == "alinux@4")
+			Assert.DoesNotContain("config/rhel/", _runner.Recipes[0]);
 	}
 	#endregion
 
@@ -208,7 +216,7 @@ public sealed class RuntimeEnvironmentCacheTest : IDisposable
 	private string GetNewContextPath() => Path.Combine(_root, $"build-{Guid.NewGuid():N}");
 	private Task<ImagePlan> PrepareAsync(string engine, bool refresh = false, string runtime = "dotnet-runtime-10.0.0") =>
 		new RuntimeEnvironmentCache(new(engine, _runner), Path.Combine(_root, "cache"), refresh)
-			.PrepareAsync("debian@13", "x64", runtime, this.GetNewContextPath(), TestContext.Current.CancellationToken);
+			.PrepareAsync(new ContainerManifest().GetDistribution("debian@13"), "x64", runtime, this.GetNewContextPath(), TestContext.Current.CancellationToken);
 	#endregion
 
 	#region 嵌套类型

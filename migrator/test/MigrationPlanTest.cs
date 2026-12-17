@@ -288,7 +288,7 @@ public sealed class MigrationPlanTest
 		var plan = loader.Load("db.migration", directory.Path, "test", "1.0.0", MigrationTestDirectory.CurrentRuntime);
 		using var bundle = MigrationBundle.Build(plan, null, directory.CreateRuntime());
 		var launcher = OperatingSystem.IsWindows() ? "test.cmd" : "test.sh";
-		Generator.Migrate(bundle, directory.Path, "test.tar.gz", launcher, "test", OperatingSystem.IsWindows(), false);
+		Generator.Migrate(bundle, directory.Path, "test.tar.gz", launcher, "test", false);
 		var extracted = Directory.CreateDirectory(Path.Combine(directory.Path, "extracted")).FullName;
 
 		using(var stream = new GZipStream(File.OpenRead(Path.Combine(directory.Path, "test.tar.gz")), CompressionMode.Decompress))

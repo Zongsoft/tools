@@ -112,8 +112,14 @@ internal sealed partial class InstallationManager(InstallationStore store, IInst
 	#region 私有方法
 	private static void ValidateUpgrade(ContainerBundlePlan previous, ContainerBundlePlan next)
 	{
+		var releaseChanged = previous.Target != null && (next.Target == null ||
+			previous.Target.Release.Count != next.Target.Release.Count ||
+			previous.Target.Release.Any(pair => next.Target.Release.GetValueOrDefault(pair.Key) != pair.Value));
+
 		if(previous.Name != next.Name ||
 		   previous.Distribution != next.Distribution ||
+		   previous.Target?.Manager != next.Target?.Manager ||
+		   releaseChanged ||
 		   previous.Architecture != next.Architecture ||
 		   previous.Project != next.Project ||
 		   previous.DataRoot != next.DataRoot)
@@ -144,38 +150,12 @@ internal sealed partial class InstallationManager(InstallationStore store, IInst
 			.OrderBy(package => package.Name)
 			.Select(package => $"{package.Name}/{package.Version}/{package.Hash}");
 
-		if(!left.SequenceEqual(right) ||
+		if((previous.Bootstrap.Mode == "existing") != (next.Bootstrap.Mode == "existing") ||
+			!left.SequenceEqual(right) ||
 			!previous.Bootstrap.Requirements.Order(StringComparer.Ordinal).SequenceEqual(next.Bootstrap.Requirements.Order(StringComparer.Ordinal)))
 			throw new ContainerizationException(3, Properties.Resources.Lifecycle_20_Message);
 	}
 
-	private static IEnumerable<ServicePlan> GetServicesInDependencyOrder(ContainerBundlePlan plan)
-	{
-		var result = new List<ServicePlan>();
-		var visiting = new HashSet<string>(StringComparer.Ordinal);
-		var visited = new HashSet<string>(StringComparer.Ordinal);
-		var services = plan.Services.ToDictionary(service => service.Id, StringComparer.Ordinal);
-
-		foreach(var service in plan.Services)
-			Visit(service.Id);
-
-		return result;
-
-		void Visit(string id)
-		{
-			if(visited.Contains(id))
-				return;
-			if(!services.TryGetValue(id, out var service) || !visiting.Add(id))
-				throw new ContainerizationException(4, Properties.Resources.Lifecycle_21_Message);
-
-			foreach(var dependency in service.Dependencies)
-				Visit(dependency);
-
-			visiting.Remove(id);
-			visited.Add(id);
-			result.Add(service);
-		}
-	}
 	private ContainerBundle OpenCurrentBundle(Installation installation) => installation.Current == null ?
 		throw new ContainerizationException(7, Properties.Resources.Lifecycle_17_Message) :
 		ContainerBundle.Open(Path.Combine(store.GetApplicationPath(installation.Name), "releases", installation.Current, "assets"));

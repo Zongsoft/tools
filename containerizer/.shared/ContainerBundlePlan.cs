@@ -17,9 +17,7 @@
  * Licensed under the MIT License (see LICENSE).
  */
 
-using System;
 using System.Collections.Generic;
-using System.Text.Json.Serialization;
 
 namespace Zongsoft.Tools.Containerizer.Protocol;
 
@@ -34,6 +32,7 @@ internal sealed partial class ContainerBundlePlan
 	public string Tag { get; set; }
 	public string Version { get; set; }
 	public string Distribution { get; set; }
+	public TargetSystem Target { get; set; }
 	public string Architecture { get; set; }
 	public string Project { get; set; }
 	public string DataRoot { get; set; }

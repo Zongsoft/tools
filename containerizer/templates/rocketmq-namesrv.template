@@ -1,0 +1,10 @@
+version=1
+image=docker.io/apache/rocketmq
+tag=5.5.0
+kind=infrastructure
+platforms=x64;arm64
+health=["CMD","bash","-c",": > /dev/tcp/127.0.0.1/9876"]
+command=["sh","mqnamesrv"]
+
+[ports]
+default=127.0.0.1:9876:9876

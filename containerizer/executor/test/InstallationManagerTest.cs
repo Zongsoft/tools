@@ -11,7 +11,7 @@ using Zongsoft.Tools.Containerizer.Execution;
 
 namespace Zongsoft.Tools.Containerizer.Executor.Tests;
 
-public sealed class InstallationManagerTest : IDisposable
+public sealed partial class InstallationManagerTest : IDisposable
 {
 	private readonly string _root = Path.Combine(Path.GetTempPath(), "containerizer-lifecycle-" + Guid.NewGuid().ToString("N"));
 	private readonly InstallationStore _store;
@@ -90,12 +90,50 @@ public sealed class InstallationManagerTest : IDisposable
 			Assert.Contains("redis-container-id", exception.Message);
 	}
 
+	[Theory]
+	[InlineData("alinux@4", "alinux", "4", "0", "platform:alnx4", true)]
+	[InlineData("alinux@4", "alinux", "4", "2404", "platform:alnx4", false)]
+	[InlineData("alinux@4", "alinux", "4", "0", null, false)]
+	[InlineData("alinux@4", "alinux", "3", "0", "platform:alnx4", false)]
+	[InlineData("alinux@4", "rocky", "9.8", null, null, false)]
+	[InlineData("rhel@9", "alinux", "4", "0", "platform:alnx4", false)]
+	[InlineData("rocky@9", "rocky", "9.8", null, null, true)]
+	[InlineData("debian@13", "debian", "13", null, null, true)]
+	public void TargetMatchesTheSelectedDistributionAndEdition(string distribution, string id, string version, string minor, string platform, bool matches)
+	{
+		var plan = new ContainerBundlePlan { Distribution = distribution, Target = CreateTarget(distribution) };
+		var release = new Dictionary<string, string> { ["ID"] = id, ["VERSION_ID"] = version, ["ALINUX_MINOR_ID"] = minor, ["PLATFORM_ID"] = platform };
+		Assert.Equal(matches, plan.MatchesDistribution(release));
+	}
+
+	[Theory]
+	[InlineData(true, true)]
+	[InlineData(true, false)]
+	[InlineData(false, false)]
+	public async Task ExistingEngineOnlyProbesDockerAndComposeAsync(bool engine, bool compose)
+	{
+		using var bundle = ContainerBundle.Open(this.CreateBundle("1.0", false, distribution: "alinux@4"));
+		var runner = new BootstrapRunner { Engine = engine, Compose = compose };
+		var host = new DockerHost(_store, runner);
+		var installation = new Installation { Name = bundle.Plan.Name, DataRoot = bundle.Plan.DataRoot };
+		var failure = await Record.ExceptionAsync(() => host.PrepareBootstrapAsync(bundle, installation, TestContext.Current.CancellationToken));
+
+		if(engine && compose)
+		{
+			Assert.Null(failure);
+			Assert.Contains(runner.Calls, call => call.Arguments.SequenceEqual(["compose", "up", "--help"]));
+		}
+		else
+			Assert.Equal(engine ? 4 : 5, Assert.IsType<ContainerizationException>(failure).Code);
+
+		Assert.All(runner.Calls, call => Assert.True(call.Executable is "sh" or "docker"));
+		Assert.False(Directory.Exists(_store.GetCachePath(installation.Name)));
+	}
+
 	[Fact]
 	public async Task BootstrapCacheOwnershipSurvivesLaterTransactionSavesAsync()
 	{
-		using var bundle = ContainerBundle.Open(this.CreateBundle("1.0", false));
-		var package = Path.Combine(bundle.Directory, "images", "redis.tar");
-		bundle.Plan.Bootstrap.Packages.Add(new() { Path = "images/redis.tar", Hash = Files.Hash(package), Length = new FileInfo(package).Length });
+		using var bundle = ContainerBundle.Open(this.CreateBundle("1.0", false, bootstrapRequirements: ["docker-ce"], distribution: "debian@13"));
 		var installation = new Installation { Name = bundle.Plan.Name, DataRoot = bundle.Plan.DataRoot };
 		_store.Save(installation);
 		await new DockerHost(_store, new BootstrapRunner()).PrepareBootstrapAsync(bundle, installation, CancellationToken.None);
@@ -104,16 +142,14 @@ public sealed class InstallationManagerTest : IDisposable
 
 		var cache = _store.GetCachePath(installation.Name);
 		Assert.True(Assert.Single(_store.Load(installation.Name).Directories, item => item.Path == cache).Created);
-		Assert.True(File.Exists(Path.Combine(cache, bundle.Id, "bootstrap", "apt", "redis.tar")));
+		Assert.True(File.Exists(Path.Combine(cache, bundle.Id, "bootstrap", "apt", "docker-ce.deb")));
 		Assert.True(File.Exists(Path.Combine(cache, ".containerizer-owner")));
 	}
 
 	[Fact]
 	public async Task BootstrapRecreatesDeletedCacheWithoutLosingOwnershipAsync()
 	{
-		using var bundle = ContainerBundle.Open(this.CreateBundle("1.0", false));
-		var package = Path.Combine(bundle.Directory, "images", "redis.tar");
-		bundle.Plan.Bootstrap.Packages.Add(new() { Path = "images/redis.tar", Hash = Files.Hash(package), Length = new FileInfo(package).Length });
+		using var bundle = ContainerBundle.Open(this.CreateBundle("1.0", false, bootstrapRequirements: ["docker-ce"], distribution: "debian@13"));
 		var installation = new Installation { Name = bundle.Plan.Name, DataRoot = bundle.Plan.DataRoot };
 		var host = new DockerHost(_store, new BootstrapRunner());
 		await host.PrepareBootstrapAsync(bundle, installation, CancellationToken.None);
@@ -130,31 +166,32 @@ public sealed class InstallationManagerTest : IDisposable
 	[Fact]
 	public async Task BootstrapAptCachePreservesBytesAndRejectsDuplicatePackageNamesAsync()
 	{
-		using var bundle = ContainerBundle.Open(this.CreateBundle("1.0", false));
-		var package = Path.Combine(bundle.Directory, "images", "redis.tar");
+		using var bundle = ContainerBundle.Open(this.CreateBundle("1.0", false, bootstrapRequirements: ["docker-ce"], distribution: "debian@13"));
+		var package = Path.Combine(bundle.Directory, "packages", "docker-ce.deb");
 		var original = File.ReadAllBytes(package);
-		bundle.Plan.Bootstrap.Packages.Add(new() { Path = "images/redis.tar", Hash = Files.Hash(package), Length = original.Length });
 		var installation = new Installation { Name = bundle.Plan.Name, DataRoot = bundle.Plan.DataRoot };
 		var host = new DockerHost(_store, new BootstrapRunner());
 		await host.PrepareBootstrapAsync(bundle, installation, CancellationToken.None);
-		var cache = Path.Combine(_store.GetCachePath(installation.Name), bundle.Id, "bootstrap", "apt", "redis.tar");
+		var cache = Path.Combine(_store.GetCachePath(installation.Name), bundle.Id, "bootstrap", "apt", "docker-ce.deb");
 
 		Assert.Equal(original, File.ReadAllBytes(cache));
 
-		var collision = Path.Combine(bundle.Directory, "other", "redis.tar");
+		var collision = Path.Combine(bundle.Directory, "other", "docker-ce.deb");
 		Directory.CreateDirectory(Path.GetDirectoryName(collision));
 		File.WriteAllText(collision, "conflicting content");
-		bundle.Plan.Bootstrap.Packages.Add(new() { Path = "other/redis.tar", Hash = Files.Hash(collision), Length = new FileInfo(collision).Length });
+		bundle.Plan.Bootstrap.Packages.Add(new() { Path = "other/docker-ce.deb", Hash = Files.Hash(collision), Length = new FileInfo(collision).Length });
 
 		Assert.Equal(4, (await Assert.ThrowsAsync<ContainerizationException>(() => host.PrepareBootstrapAsync(bundle, installation, CancellationToken.None))).Code);
 		Assert.Equal(original, File.ReadAllBytes(cache));
 		Assert.Equal(original, File.ReadAllBytes(package));
 	}
 
-	[Fact]
-	public async Task BootstrapRpmInstallsOnlyRootCapabilitiesFromVerifiedLocalRepositoryAsync()
+	[Theory]
+	[InlineData("rocky@9")]
+	[InlineData("alinux@4")]
+	public async Task BootstrapRpmInstallsOnlyRootCapabilitiesFromVerifiedLocalRepositoryAsync(string distribution)
 	{
-		using var bundle = ContainerBundle.Open(this.CreateBundle("1.0", false, bootstrapRequirements: ["docker-ce", "docker-compose-plugin", "coreutils"]));
+		using var bundle = ContainerBundle.Open(this.CreateBundle("1.0", false, bootstrapRequirements: ["docker-ce", "docker-compose-plugin", "coreutils"], distribution: distribution));
 		var installation = new Installation { Name = bundle.Plan.Name, DataRoot = bundle.Plan.DataRoot };
 		var runner = new BootstrapRunner();
 		await new DockerHost(_store, runner).PrepareBootstrapAsync(bundle, installation, TestContext.Current.CancellationToken);
@@ -297,9 +334,8 @@ public sealed class InstallationManagerTest : IDisposable
 	[Fact]
 	public async Task BootstrapDebianRetainsOfflineFileTransactionAsync()
 	{
-		using var bundle = ContainerBundle.Open(this.CreateBundle("1.0", false));
-		var path = Path.Combine(bundle.Directory, "images", "redis.tar");
-		bundle.Plan.Bootstrap.Packages.Add(new() { Path = "images/redis.tar", Hash = Files.Hash(path), Length = new FileInfo(path).Length });
+		using var bundle = ContainerBundle.Open(this.CreateBundle("1.0", false, bootstrapRequirements: ["docker-ce"], distribution: "debian@13"));
+		var path = Path.Combine(bundle.Directory, "packages", "docker-ce.deb");
 		var runner = new BootstrapRunner();
 		var installation = new Installation { Name = bundle.Plan.Name, DataRoot = bundle.Plan.DataRoot };
 		await new DockerHost(_store, runner).PrepareBootstrapAsync(bundle, installation, TestContext.Current.CancellationToken);
@@ -312,8 +348,21 @@ public sealed class InstallationManagerTest : IDisposable
 			"-o", "Dir::Etc::sourcelist=/dev/null", "-o", "Dir::Etc::sourceparts=-",
 			"-o", $"Dir::Cache::archives={cache}", "install", path,
 		}, transaction.Arguments);
-		Assert.Equal(File.ReadAllBytes(path), File.ReadAllBytes(Path.Combine(cache, "redis.tar")));
+		Assert.Equal(File.ReadAllBytes(path), File.ReadAllBytes(Path.Combine(cache, "docker-ce.deb")));
 		Assert.DoesNotContain(runner.Calls, call => call.Executable == "dnf");
+	}
+
+	[Fact]
+	public async Task UpgradeRejectsAChangedReleaseConstraintUnderTheSameNameAsync()
+	{
+		await this.RunAsync("install", this.CreateBundle("1.0", false, distribution: "local@42"));
+		_host.Calls.Clear();
+		var next = this.CreateBundle("2.0", false, distribution: "local@42", variant: "server");
+		var exception = await Assert.ThrowsAsync<ContainerizationException>(() => this.RunAsync("upgrade", next, "--name", "example"));
+
+		Assert.Equal(3, exception.Code);
+		Assert.DoesNotContain("stop", _host.Calls);
+		Assert.Equal("1.0", _store.Load("example").CurrentVersion);
 	}
 
 	[Theory]
@@ -531,7 +580,7 @@ public sealed class InstallationManagerTest : IDisposable
 		_host.Calls.Clear();
 		_host.PreparingDirectories = installation =>
 		{
-			var state = _store.GetStatePath(installation.Name);
+			var state = Path.Combine(_store.GetApplicationPath(installation.Name), "installation.json");
 			File.Delete(state);
 			Directory.CreateDirectory(state);
 		};
@@ -564,14 +613,16 @@ public sealed class InstallationManagerTest : IDisposable
 		Assert.False(recovered.Pending.Failed);
 	}
 
-	[Fact]
-	public async Task FailedImageUpgradeRecoversTheSameApplicationAndConfigurationAsync()
+	[Theory]
+	[InlineData("debian@13")]
+	[InlineData("alinux@4")]
+	public async Task FailedImageUpgradeRecoversTheSameApplicationAndConfigurationAsync(string distribution)
 	{
-		await this.RunAsync("install", this.CreateBundle("1.0", false, imageSetting: "original"));
+		await this.RunAsync("install", this.CreateBundle("1.0", false, imageSetting: "original", distribution: distribution));
 		var previous = _store.Load("example").Current;
 		_host.Calls.Clear();
-		_host.ApplicationUnhealthy = true;
-		var input = this.CreateBundle("2.0", false, imageSetting: "updated");
+		_host.CheckingHealth = (service, _) => service.Kind == "application" ? throw new ContainerizationException(6, "Application unhealthy") : Task.CompletedTask;
+		var input = this.CreateBundle("2.0", false, imageSetting: "updated", distribution: distribution);
 		var failure = await Assert.ThrowsAsync<ContainerizationException>(() => this.RunAsync("upgrade", input, "--name", "example"));
 		Assert.Equal(6, failure.Code);
 
@@ -582,7 +633,7 @@ public sealed class InstallationManagerTest : IDisposable
 		Assert.DoesNotContain("start:redis", _host.Calls);
 		Directory.Delete(input, true);
 
-		_host.ApplicationUnhealthy = false;
+		_host.CheckingHealth = null;
 		await this.RunAsync("recover", "--name", "example");
 		var recovered = _store.Load("example");
 		Assert.Equal(failed.Pending.Id, recovered.Pending.Id);
@@ -606,7 +657,7 @@ public sealed class InstallationManagerTest : IDisposable
 		await this.RunAsync("install", input);
 		_host.Calls.Clear();
 		await this.RunAsync("install", input);
-		Assert.Empty(_host.Calls);
+		Assert.Equal(["health:redis", "health:web"], _host.Calls);
 		Assert.Equal(1, _host.MigrationApplyCount);
 	}
 
@@ -796,18 +847,34 @@ public sealed class InstallationManagerTest : IDisposable
 			Assert.DoesNotContain(runner.Calls, call => call[0] == "volume");
 	}
 
+	[Fact]
+	public void DistributionRequiresTargetConditions()
+	{
+		var path = this.CreateBundle("1.0", false, distribution: "debian@13");
+		var plan = Files.Load(Path.Combine(path, ContainerBundlePlan.FileName), ProtocolJson.Default.ContainerBundlePlan);
+		Assert.Equal(1, plan.Schema);
+		plan.Target = null;
+		SavePlan(path, plan);
+
+		Assert.Equal(4, Assert.Throws<ContainerizationException>(() => ContainerBundle.Open(path)).Code);
+	}
+
 	[Theory]
 	[InlineData(0)]
 	[InlineData(2)]
 	[InlineData(3)]
+	[InlineData(4)]
 	public void OtherDeliveryProtocolsAreRejected(int schema)
 	{
 		var path = this.CreateBundle("1.0", false);
-		var file = Path.Combine(path, "containerizer.json");
-		var plan = Files.Load(file, ProtocolJson.Default.ContainerBundlePlan);
+		var plan = Files.Load(Path.Combine(path, ContainerBundlePlan.FileName), ProtocolJson.Default.ContainerBundlePlan);
 		plan.Schema = schema;
-		Files.Save(file, plan, ProtocolJson.Default.ContainerBundlePlan);
+		SavePlan(path, plan);
+
 		Assert.Equal(3, Assert.Throws<ContainerizationException>(() => ContainerBundle.Open(path)).Code);
+
+		_store.Save(new Installation { Name = plan.Name, Schema = schema });
+		Assert.Equal(3, Assert.Throws<ContainerizationException>(() => _store.Load(plan.Name)).Code);
 	}
 
 	private sealed class StorageRunner : IProcessRunner
@@ -886,11 +953,30 @@ public sealed class InstallationManagerTest : IDisposable
 		public Task<ProcessResult> RunAsync(string executable, IReadOnlyList<string> arguments, string directory, CancellationToken cancellation, int timeoutSeconds = 900) => throw new NotSupportedException();
 	}
 
-	private string CreateBundle(string version, bool migration, bool changedInfrastructure = false, string configuration = null, string[] bootstrapRequirements = null, string imageSetting = null)
+	private static ContainerBundlePlan.TargetSystem CreateTarget(string distribution)
+	{
+		var parts = distribution.Split('@');
+		var target = new ContainerBundlePlan.TargetSystem
+		{
+			Manager = parts[0] == "debian" ? "apt" : "dnf",
+			Image = $"example.com/{parts[0]}:{parts[1]}",
+			Release = { ["ID"] = parts[0], ["VERSION_ID"] = parts[1] == "9" ? "9.*" : parts[1] },
+		};
+
+		if(distribution == "alinux@4")
+		{
+			target.Release["ALINUX_MINOR_ID"] = "0";
+			target.Release["PLATFORM_ID"] = "platform:alnx4";
+		}
+
+		return target;
+	}
+
+	private string CreateBundle(string version, bool migration, bool changedInfrastructure = false, string configuration = null, string[] bootstrapRequirements = null, string imageSetting = null, string distribution = null, string variant = null)
 	{
 		var directory = Path.Combine(_root, "bundle-" + Guid.NewGuid().ToString("N"));
 		Directory.CreateDirectory(directory);
-		var plan = new ContainerBundlePlan { Name = "example", Version = version, Distribution = "debian@13", Architecture = "x64", Project = "containerizer-example-" + Files.HashText("example")[..8], DataRoot = "/var/lib/containerizer/data/example" };
+		var plan = new ContainerBundlePlan { Name = "example", Version = version, Architecture = "x64", Project = "containerizer-example-" + Files.HashText("example")[..8], DataRoot = "/var/lib/containerizer/data/example" };
 
 		if(configuration != null)
 		{
@@ -931,9 +1017,31 @@ public sealed class InstallationManagerTest : IDisposable
 		}
 
 		if(bootstrapRequirements != null)
+			distribution ??= "rocky@9";
+
+		if(distribution != null)
 		{
-			plan.Distribution = "rocky@9";
-			plan.Bootstrap = new() { Profile = "rocky@9_x64", Requirements = [.. bootstrapRequirements], Repository = "packages/repodata" };
+			plan.Distribution = distribution;
+			plan.Target = CreateTarget(distribution);
+			plan.Bootstrap.Profile = $"{distribution}_x64";
+
+			if(variant != null)
+				plan.Target.Release["VARIANT_ID"] = variant;
+		}
+
+		if(bootstrapRequirements == null)
+			plan.Bootstrap.Mode = "existing";
+		else if(plan.Target.Manager == "apt")
+		{
+			const string FILE = "packages/docker-ce.deb";
+			var path = Path.Combine(directory, FILE);
+			Files.Write(path, "opaque DEB fixture");
+			plan.Bootstrap.Packages.Add(new() { Name = "docker-ce", Path = FILE, Hash = Files.Hash(path), Length = new FileInfo(path).Length });
+		}
+		else
+		{
+			plan.Bootstrap.Requirements = [.. bootstrapRequirements];
+			plan.Bootstrap.Repository = "packages/repodata";
 			Directory.CreateDirectory(Path.Combine(directory, "packages", "repodata", "nested"));
 			File.WriteAllText(Path.Combine(directory, plan.Bootstrap.Repository, "repomd.xml"), "<repomd>fixture</repomd>");
 			File.WriteAllBytes(Path.Combine(directory, plan.Bootstrap.Repository, "nested", "primary.xml.gz"), [0, 1, 254, 255]);
@@ -948,9 +1056,16 @@ public sealed class InstallationManagerTest : IDisposable
 		}
 
 		plan.Files = Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories).Select(path => new ContainerBundlePlan.FileEntry { Path = Path.GetRelativePath(directory, path).Replace('\\', '/'), Hash = Files.Hash(path), Length = new FileInfo(path).Length }).ToList();
-		Files.Save(Path.Combine(directory, "containerizer.json"), plan, ProtocolJson.Default.ContainerBundlePlan);
-		Files.Write(Path.Combine(directory, "checksums.sha256"), string.Join('\n', plan.Files.Append(new() { Path = "containerizer.json", Hash = Files.Hash(Path.Combine(directory, "containerizer.json")) }).Select(file => file.Hash + "  " + file.Path)) + "\n", true);
+		SavePlan(directory, plan);
 		return directory;
+	}
+
+	private static void SavePlan(string directory, ContainerBundlePlan plan)
+	{
+		var path = Path.Combine(directory, ContainerBundlePlan.FileName);
+		Files.Save(path, plan, ProtocolJson.Default.ContainerBundlePlan);
+		var files = plan.Files.Append(new() { Path = ContainerBundlePlan.FileName, Hash = Files.Hash(path) });
+		Files.Write(Path.Combine(directory, "checksums.sha256"), string.Join('\n', files.Select(file => file.Hash + "  " + file.Path)) + "\n", true);
 	}
 
 	[Theory]
@@ -1031,13 +1146,16 @@ public sealed class InstallationManagerTest : IDisposable
 
 	private sealed class BootstrapRunner : IProcessRunner
 	{
+		public bool Engine { get; init; }
+		public bool Compose { get; init; } = true;
 		public List<(string Executable, string[] Arguments)> Calls { get; } = [];
 		public Task<int> StreamAsync(string executable, IReadOnlyList<string> arguments, string directory, CancellationToken cancellation) => throw new NotSupportedException();
 
 		public Task<ProcessResult> RunAsync(string executable, IReadOnlyList<string> arguments, string directory, CancellationToken cancellation, int timeoutSeconds = 900)
 		{
 			this.Calls.Add((executable, arguments.ToArray()));
-			return Task.FromResult(new ProcessResult(executable == "sh" ? 1 : 0, "", ""));
+			var missing = executable == "sh" && !this.Engine || executable == "docker" && arguments[0] == "compose" && !this.Compose;
+			return Task.FromResult(new ProcessResult(missing ? 1 : 0, "", ""));
 		}
 	}
 
@@ -1062,7 +1180,7 @@ public sealed class InstallationManagerTest : IDisposable
 		public bool ImagePreparationFails { get; set; }
 		public bool TargetVerificationFails { get; set; }
 		public bool StopFails { get; set; }
-		public bool ApplicationUnhealthy { get; set; }
+		public Func<ServicePlan, CancellationToken, Task> CheckingHealth { get; set; }
 		public bool FinalPurgeFails { get; set; }
 		public Action<Installation> Stopping { get; set; }
 		public Action<Installation> PreparingDirectories { get; set; }
@@ -1077,8 +1195,11 @@ public sealed class InstallationManagerTest : IDisposable
 			return Task.CompletedTask;
 		}
 		public Task StartServiceAsync(ContainerBundle bundle, ServicePlan service, CancellationToken cancellation) { this.Calls.Add("start:" + service.Id); return Task.CompletedTask; }
-		public Task WaitForHealthAsync(ContainerBundle bundle, ServicePlan service, CancellationToken cancellation) =>
-			this.ApplicationUnhealthy && service.Kind == "application" ? throw new ContainerizationException(6, "Application unhealthy") : Task.CompletedTask;
+		public Task WaitForHealthAsync(ContainerBundle bundle, ServicePlan service, CancellationToken cancellation)
+		{
+			this.Calls.Add("health:" + service.Id);
+			return this.CheckingHealth?.Invoke(service, cancellation) ?? Task.CompletedTask;
+		}
 		public Task StopApplicationsAsync(Installation installation, CancellationToken cancellation)
 		{
 			this.Stopping?.Invoke(installation);
@@ -1091,7 +1212,9 @@ public sealed class InstallationManagerTest : IDisposable
 		public Task RestartServiceAsync(ContainerBundle bundle, ServicePlan service, CancellationToken cancellation) { this.Calls.Add("restart:" + service.Id); return Task.CompletedTask; }
 		public Task<int> RunMigrationAsync(ContainerBundle bundle, ContainerBundlePlan.Migration migration, string stateDirectory, string operation, string logPath, CancellationToken cancellation)
 		{
+			this.Calls.Add("migration:" + operation);
 			this.MigrationPaths.Add(stateDirectory);
+
 			if(operation == "apply")
 			{
 				this.MigrationApplyCount++;

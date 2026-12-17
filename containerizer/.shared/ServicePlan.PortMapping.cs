@@ -18,6 +18,7 @@
  */
 
 using System.Net;
+using System.Net.Sockets;
 using System.Collections.Generic;
 
 namespace Zongsoft.Tools.Containerizer.Protocol;
@@ -43,13 +44,38 @@ partial class ServicePlan
 			IPAddress.TryParse(left.Address, out var first) &&
 			IPAddress.TryParse(right.Address, out var second) &&
 			first.AddressFamily == second.AddressFamily &&
-			(
-				first.Equals(second) ||
-				first.Equals(IPAddress.Any) ||
-				first.Equals(IPAddress.IPv6Any) ||
-				second.Equals(IPAddress.Any) ||
-				second.Equals(IPAddress.IPv6Any)
-			);
+			(first.Equals(second) || first.Equals(GetWildcard(first)) || second.Equals(GetWildcard(second)));
+
+		/// <summary>按宿主端口、协议和地址族检查同址或通配地址占用。</summary>
+		/// <param name="ports">需要检查的端口映射。</param>
+		/// <returns>存在占用冲突时返回真。</returns>
+		public static bool Conflicts(IEnumerable<PortMapping> ports)
+		{
+			var listeners = new Dictionary<(int Host, string Protocol, AddressFamily Family), HashSet<IPAddress>>();
+
+			foreach(var port in ports)
+			{
+				if(!IPAddress.TryParse(port.Address, out var address))
+					continue;
+
+				var key = (port.Host, port.Protocol, address.AddressFamily);
+				if(!listeners.TryGetValue(key, out var addresses))
+				{
+					listeners.Add(key, [address]);
+					continue;
+				}
+
+				var wildcard = GetWildcard(address);
+				if(address.Equals(wildcard) || addresses.Contains(wildcard) || !addresses.Add(address))
+					return true;
+			}
+
+			return false;
+		}
+		#endregion
+
+		#region 私有方法
+		private static IPAddress GetWildcard(IPAddress address) => address.AddressFamily == AddressFamily.InterNetwork ? IPAddress.Any : IPAddress.IPv6Any;
 		#endregion
 
 		#region 嵌套类型

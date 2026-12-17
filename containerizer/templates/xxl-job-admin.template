@@ -1,0 +1,46 @@
+version=1
+image=docker.io/xuxueli/xxl-job-admin
+tag=3.5.0
+kind=infrastructure
+platforms=x64
+health=["CMD-SHELL","curl --noproxy '*' -fsS http://127.0.0.1:8080/xxl-job-admin/actuator/health | grep -q 'UP'"]
+health-timeout=10
+
+[ports]
+default=127.0.0.1:8080:8080
+
+[data]
+logs=/data/applogs
+
+[environment]
+SERVER_SERVLET_CONTEXT_PATH=/xxl-job-admin
+LOG_HOME=/data/applogs
+
+[settings mysql]
+reference=mysql
+port=default
+state=initialized
+format=jdbc:mysql://${address}/${settings:database}?characterEncoding=UTF-8
+environment=SPRING_DATASOURCE_URL
+default=mysql
+required=true
+
+[settings database]
+default=xxl_job
+required=true
+
+[settings user]
+environment=SPRING_DATASOURCE_USERNAME
+required=true
+
+[settings password]
+environment=SPRING_DATASOURCE_PASSWORD
+required=true
+
+[settings language]
+environment=XXL_JOB_I18N
+default=zh_CN
+
+[settings retention]
+environment=XXL_JOB_LOGRETENTIONDAYS
+default=30

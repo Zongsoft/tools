@@ -34,6 +34,11 @@ partial class ContainerBundlePlan
 		public string Archive { get; set; }
 		public string Script { get; set; }
 		public string Identity { get; set; }
+		public List<string> Dependencies { get; set; } = [];
+		public List<string> Provides { get; set; } = [];
+
+		[JsonIgnore]
+		public bool IsExplicit => this.Dependencies.Count != 0 || this.Provides.Count != 0;
 		#endregion
 	}
 	#endregion

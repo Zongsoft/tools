@@ -9,6 +9,25 @@ public sealed class EnvironmentVariablesTest
 	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]
+	public void CreateEvaluator_ResolvesNativeNugetPathsAndTemplates(bool template)
+	{
+		using var fixture = new DeploymentFixture();
+		var feed = Path.Combine(fixture.Root, "feed");
+		var evaluator = Deployer.CreateEvaluator(new Dictionary<string, string>
+		{
+			["USERPROFILE"] = fixture.Root,
+			["NUGET_PACKAGES"] = template ? "${USERPROFILE}/packages" : fixture.Packages,
+			["NuGet_Server"] = feed,
+		}, fixture.Root);
+
+		Assert.Equal(fixture.Packages, NugetUtility.GetPackagesDirectory(evaluator));
+		Assert.Equal(fixture.Packages.Replace('\\', '/'), evaluator.Evaluate("${NUGET_PACKAGES}"));
+		Assert.Equal(feed, Path.GetFullPath(NugetUtility.GetNugetServer(evaluator)));
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
 	public void CreateEvaluator_OnlyLoadsTheSourceEnvironmentFile(bool local)
 	{
 		using var fixture = new DeploymentFixture();

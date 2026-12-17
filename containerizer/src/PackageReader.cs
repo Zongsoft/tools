@@ -34,7 +34,7 @@ namespace Zongsoft.Tools.Containerizer;
 internal static partial class PackageReader
 {
 	#region 公共方法
-	public static Candidate Select(string path, string name, string distribution, string architecture)
+	public static Candidate Select(string path, string name, string format, string architecture)
 	{
 		if(File.Exists(path))
 		{
@@ -48,20 +48,19 @@ internal static partial class PackageReader
 		if(!Directory.Exists(path))
 			throw new ContainerizationException(2, string.Format(Properties.Resources.PackageReader_2_Message, path));
 
-		var extension = Distribution.IsDebianFamily(distribution) ? ".deb" : ".rpm";
 		string[] directories = [path, Path.Combine(path, ".packages")];
-		string[] formats = [extension, ".tar.gz"];
+		string[] extensions = format == null ? [".deb", ".rpm"] : [$".{format}"];
 
 		foreach(var directory in directories)
 		{
 			if(!Directory.Exists(directory))
 				continue;
 
-			foreach(var format in formats)
+			foreach(var group in new[] { extensions, new[] { ".tar.gz" } })
 			{
-				var candidates = Directory.EnumerateFiles(directory, $"*{format}")
+				var candidates = group.SelectMany(extension => Directory.EnumerateFiles(directory, $"*{extension}"))
 					.Where(file => Path.GetFileName(file).StartsWith(name, StringComparison.OrdinalIgnoreCase))
-					.Where(file => format != ".tar.gz" || File.Exists($"{file[..^7]}.sh"))
+					.Where(file => !file.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase) || File.Exists($"{file[..^7]}.sh"))
 					.Select(file => new Candidate(file, Read(file)))
 					.Where(candidate => candidate.Package.Architecture == architecture).OrderBy(candidate => candidate.Path, StringComparer.Ordinal).ToArray();
 

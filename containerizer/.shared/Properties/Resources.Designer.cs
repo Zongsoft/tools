@@ -61,7 +61,7 @@ namespace Zongsoft.Tools.Containerizer.Properties {
         }
 
         /// <summary>
-        ///   查找类似 The installation package requires a matching distribution family. 的本地化字符串。
+        ///   查找类似 The application package format must match its upstream profile. 的本地化字符串。
         /// </summary>
         internal static string ApplicationBuilder_1_Message {
             get {
@@ -120,24 +120,6 @@ namespace Zongsoft.Tools.Containerizer.Properties {
         internal static string ApplicationBuilder_6_Message {
             get {
                 return ResourceManager.GetString("ApplicationBuilder.6.Message", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   查找类似 The package listener cannot be converted into a container binding. 的本地化字符串。
-        /// </summary>
-        internal static string ApplicationBuilder_7_Message {
-            get {
-                return ResourceManager.GetString("ApplicationBuilder.7.Message", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   查找类似 The application healthcheck could not be inferred from package metadata. 的本地化字符串。
-        /// </summary>
-        internal static string ApplicationBuilder_8_Message {
-            get {
-                return ResourceManager.GetString("ApplicationBuilder.8.Message", resourceCulture);
             }
         }
 
@@ -268,24 +250,6 @@ namespace Zongsoft.Tools.Containerizer.Properties {
         }
 
         /// <summary>
-        ///   查找类似 No base image profile is available. 的本地化字符串。
-        /// </summary>
-        internal static string BootstrapBuilder_1_Message {
-            get {
-                return ResourceManager.GetString("BootstrapBuilder.1.Message", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   查找类似 RHEL bootstrap requires an entitled BaseOS/AppStream resolver profile; UBI/Rocky packages are not substitutes. Configure and validate the RHEL repository profile before building. 的本地化字符串。
-        /// </summary>
-        internal static string BootstrapBuilder_2_Message {
-            get {
-                return ResourceManager.GetString("BootstrapBuilder.2.Message", resourceCulture);
-            }
-        }
-
-        /// <summary>
         ///   查找类似 Bootstrap package metadata is incomplete. 的本地化字符串。
         /// </summary>
         internal static string BootstrapBuilder_3_Message {
@@ -336,6 +300,15 @@ namespace Zongsoft.Tools.Containerizer.Properties {
         internal static string BootstrapBuilder_8_Message {
             get {
                 return ResourceManager.GetString("BootstrapBuilder.8.Message", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Import the matching {1} package collection into {0} or select bootstrap=existing for a host with Docker and Compose. 的本地化字符串。
+        /// </summary>
+        internal static string BootstrapBuilder_Import_Message {
+            get {
+                return ResourceManager.GetString("BootstrapBuilder.Import.Message", resourceCulture);
             }
         }
 
@@ -534,6 +507,60 @@ namespace Zongsoft.Tools.Containerizer.Properties {
         internal static string Bundle_9_Message {
             get {
                 return ResourceManager.GetString("Bundle.9.Message", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 More than one provider declares &apos;{0}&apos;. 的本地化字符串。
+        /// </summary>
+        internal static string Dependency_Duplicate_Message {
+            get {
+                return ResourceManager.GetString("Dependency.Duplicate.Message", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Invalid service dependency or initialization declaration &apos;{0}&apos;. 的本地化字符串。
+        /// </summary>
+        internal static string Dependency_Invalid_Message {
+            get {
+                return ResourceManager.GetString("Dependency.Invalid.Message", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 No migration provides &apos;{0}&apos;. 的本地化字符串。
+        /// </summary>
+        internal static string Dependency_Missing_Message {
+            get {
+                return ResourceManager.GetString("Dependency.Missing.Message", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 The --migration option cannot replace migrations with explicit dependencies or provided states. 的本地化字符串。
+        /// </summary>
+        internal static string Dependency_Override_Message {
+            get {
+                return ResourceManager.GetString("Dependency.Override.Message", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 bootstrap defaults to existing without distribution and offline with distribution. Both offline and online require a target distribution. upstream selects the build environment for application packages and defaults by package format. 的本地化字符串。
+        /// </summary>
+        internal static string Distribution_Help {
+            get {
+                return ResourceManager.GetString("Distribution.Help", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Missing or invalid Linux distribution profile &apos;{0}&apos; (field: {1}). 的本地化字符串。
+        /// </summary>
+        internal static string Distribution_Invalid_Message {
+            get {
+                return ResourceManager.GetString("Distribution.Invalid.Message", resourceCulture);
             }
         }
 
@@ -813,6 +840,15 @@ namespace Zongsoft.Tools.Containerizer.Properties {
         internal static string DockerHost_9_Message {
             get {
                 return ResourceManager.GetString("DockerHost.9.Message", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 This bundle requires Docker and the Compose plugin on the target host (bootstrap=existing). 的本地化字符串。
+        /// </summary>
+        internal static string DockerHost_ExistingEngine_Message {
+            get {
+                return ResourceManager.GetString("DockerHost.ExistingEngine.Message", resourceCulture);
             }
         }
 
@@ -1387,15 +1423,6 @@ namespace Zongsoft.Tools.Containerizer.Properties {
         }
 
         /// <summary>
-        ///   查找类似 The existing manifest has different effective content: {0} 的本地化字符串。
-        /// </summary>
-        internal static string Manifest_12_Message {
-            get {
-                return ResourceManager.GetString("Manifest.12.Message", resourceCulture);
-            }
-        }
-
-        /// <summary>
         ///   查找类似 Variable evaluation failed: {0} ({1}). 的本地化字符串。
         /// </summary>
         internal static string Manifest_13_Message {
@@ -1450,7 +1477,7 @@ namespace Zongsoft.Tools.Containerizer.Properties {
         }
 
         /// <summary>
-        ///   查找类似 Invalid or unvalidated Linux distribution profile. 的本地化字符串。
+        ///   查找类似 Specify a target distribution unless bootstrap=existing. 的本地化字符串。
         /// </summary>
         internal static string Manifest_19_Message {
             get {
@@ -2099,6 +2126,15 @@ namespace Zongsoft.Tools.Containerizer.Properties {
         }
 
         /// <summary>
+        ///   查找类似 Local preview starts with a clean host. Build a bundle with bootstrap=offline or online to supply the engine packages. 的本地化字符串。
+        /// </summary>
+        internal static string Run_ExistingEngine_Message {
+            get {
+                return ResourceManager.GetString("Run.ExistingEngine.Message", resourceCulture);
+            }
+        }
+
+        /// <summary>
         ///   查找类似 Verification failed: {0}
         ///The environment {1} is retained for inspection. Press Ctrl+C to remove it. Installation and migrations will not be retried automatically. 的本地化字符串。
         /// </summary>
@@ -2343,15 +2379,6 @@ namespace Zongsoft.Tools.Containerizer.Properties {
         }
 
         /// <summary>
-        ///   查找类似 Web entry metadata is missing for {0}; regenerate the container bundle before reporting local Web readiness. 的本地化字符串。
-        /// </summary>
-        internal static string Run_WebMetadata_Message {
-            get {
-                return ResourceManager.GetString("Run.WebMetadata.Message", resourceCulture);
-            }
-        }
-
-        /// <summary>
         ///   查找类似 --refresh rebuilds the required public runtime environments for make/full bundle builds. It is not saved in .container; plan/run do not refresh. 的本地化字符串。
         /// </summary>
         internal static string RuntimeCache_Help {
@@ -2415,6 +2442,33 @@ namespace Zongsoft.Tools.Containerizer.Properties {
         }
 
         /// <summary>
+        ///   查找类似 Setting {0}.{1} refers to service {2}, which is missing from the manifest. 的本地化字符串。
+        /// </summary>
+        internal static string ServiceReference_Missing_Message {
+            get {
+                return ResourceManager.GetString("ServiceReference.Missing.Message", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Setting {0}.{1} refers to port {3}, which service {2} does not declare. 的本地化字符串。
+        /// </summary>
+        internal static string ServiceReference_Port_Message {
+            get {
+                return ResourceManager.GetString("ServiceReference.Port.Message", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Setting {0}.{1} requires service {2} to use template {3}. 的本地化字符串。
+        /// </summary>
+        internal static string ServiceReference_Template_Message {
+            get {
+                return ResourceManager.GetString("ServiceReference.Template.Message", resourceCulture);
+            }
+        }
+
+        /// <summary>
         ///   查找类似 An explicit supported template is required for {0}: {1} 的本地化字符串。
         /// </summary>
         internal static string ServiceSource_1_Message {
@@ -2456,15 +2510,6 @@ namespace Zongsoft.Tools.Containerizer.Properties {
         internal static string ServiceSource_13_Message {
             get {
                 return ResourceManager.GetString("ServiceSource.13.Message", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   查找类似 Application configuration must come from its installation package. 的本地化字符串。
-        /// </summary>
-        internal static string ServiceSource_14_Message {
-            get {
-                return ResourceManager.GetString("ServiceSource.14.Message", resourceCulture);
             }
         }
 

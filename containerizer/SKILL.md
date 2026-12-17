@@ -15,11 +15,12 @@ README 面向使用者；implementation 解释当前契约和实现；本文件�
 
 | 需求 | 主要源码 |
 | --- | --- |
-| CLI、source、版本、输入选择 | src/ManifestFactory.cs、ContainerizeCommand*、ContainerManifest.cs |
+| CLI、source、版本、输入选择 | src/ManifestFactory.cs、ContainerizeCommand*、ContainerManifest.cs、ContainerManifest.Component.cs |
 | .settings、参数和环境 | src/ServiceDefaults.cs、ServiceSettings.cs、ServiceOptions.cs |
 | 服务准备、模板、镜像规则 | src/ServicePlanner.cs、TemplateCatalog.cs、ImageReference.cs |
-| 包元数据与应用入口 | src/PackageReader*、ApplicationPlanner.cs、ApplicationHealth.cs |
+| 包元数据与应用入口 | src/PackageReader*、ApplicationPlanner.cs、ApplicationPlanner.Bindings.cs |
 | Web 交接及资源 | src/WebPackage.cs、`WebIngress`*；核对 Packager 实际生成资产 |
+| 发行版、构建底图和版本覆盖 | src/Distribution.cs、Distribution.Catalog.cs、templates/distributions/*.profile，按 Core 的空格分层语法（如 `[versions 3 release]`）核对默认版本、别名、版本覆盖及清单回放 |
 | 应用镜像、运行环境缓存 | src/ApplicationImageBuilder*、RuntimeEnvironmentCache.cs |
 | 引擎操作、服务镜像适配 | src/ContainerEngine.cs、ServiceImagePreparer.cs、BuildResources.cs |
 | bootstrap、最终交付与发布 | src/BootstrapPackageBuilder.cs、`ContainerBundleBuilder`*、BuildStorage.cs、ComposeWriter.cs |
@@ -32,13 +33,23 @@ README 面向使用者；implementation 解释当前契约和实现；本文件�
 
 工具通过共享 Utility 显式启用 TemplateEvaluatorOptions.Fallback；同一命名空间按来源顺序查询，全部未找到才逐级进入父命名空间及全局，最后查询来源已声明的默认值。原始值读取、递归模板和指令参数评估使用同一设置。Profile 变量视图不自行展开模板。共享 Utility 只读取指定工作源目录直属的 `.env`，其他配置由 `#@import` 显式导入，不搜索父目录或子目录。
 
+## 添加内置服务模板
+
+在 [templates](templates) 根目录新增以服务名命名的 `.template` 文件，按[模板参考](docs/templates.zh-Hans.md)声明镜像和运行参数。使用小写组件名，无需维护 C# 名称表。优先选择上游最新稳定版，核对官方发布记录、镜像标签和目标架构。`image` 只写仓库，用模板根字段 `tag` 声明已核实的默认镜像标签，`version` 保留给模板协议。验证显式标签与 `.settings` 覆盖、无标签时回退到 `latest` 以及草稿回放。项目特有的配置和旧版适配保留在项目模板中。
+
+用 `plan 服务名@标签` 验证发现和参数，再用别名组件的 `template=服务名` 验证清单回放。核对构建输出与工具包的模板布局，并同步更新双语服务表。镜像运行验证使用隔离环境。
+
+为需要连接本节点服务的参数声明 `reference`，需要容器端口时再指定 `port`。用目标别名、反向声明顺序、端口改映射和 `port=none` 验证生成的命令、环境及依赖。需要组合连接地址时，在引用参数上声明 `format`，验证引用方参数、缺失变量及无端口的情形。通过 `ContainerBundle.Open` 验证归档，再回放完成清单，确保地址不会重复拼接。
+
+共享目录用 `data!` 声明，验证多读单写、引用顺序、路径重叠、匿名卷冲突、SELinux 标签及完成清单回放。配置文件用 `file!` 覆盖模板的同名目标，确认 Windows 只读源文件不影响制作目录清理。通过 Linux 暂存验证只读共享目录不会被当成归档文件修改权限。
+
 ## 修改时保持的契约
 
 - CLI source 自身相对于调用目录，其余受管本地路径相对于最终 source；不要把 Linux 目标路径交给宿主平台路径规范化。
 - 服务 settings 的读写统一复用 Core Settings；通过条目回调保留名称、重复项和单行值校验，不另建正则拆分或 ADO.NET 引号规则。序列化使用 Add 保留显式空值与首尾空白，回归检查 Core 读回结果及完成清单回放。
 - plan 共用规划但不连接引擎，不读取 .mirrors，不写 .settings。只有组件列表完整制作成功后补缺 tag；任何清单回放不重新合并默认文件。失败保留编辑后的草稿。
 - 输入包描述只在同次准备中复用；提取、哈希和交付完整性校验不能因复用描述而跳过。组件顺序由只读组件关联保留。
-- JSON 协议当前为 1，字段按模型语义命名、camelCase 序列化，不增加旧字段别名或为命名调整递增协议号。修改模型时同时检查制作、消费、生成上下文和断言。
+- JSON 协议版本由 `ContainerBundlePlan` 定义，字段按模型语义命名、camelCase 序列化，不增加旧字段别名或为命名调整递增协议号。修改模型时同时检查制作、消费、生成上下文和断言。
 - 区分来源 tag、目标 manifest digest、index digest、image ID 和完整本地 reference。固定身份不得回退；制作导出不污染来源镜像的发行标签。 Podman 的 manifests:null 单镜像投影须在原请求拉取后核对平台及仓库摘要，再固定身份；不能把缺失 config 普遍视为已验证，也不能让固定摘要回退 tag。
 - 缓存保留锁、哈希校验及代际原子切换。runtime 缓存不能收录应用或业务数据；run 缓存必须完成内部清理并停引擎后才标记干净。
 - 维护状态先保存，再调用宿主；宿主先保存原重启策略再修改容器。恢复沿用原事务，失败升迁只允许显式重试，不自动恢复旧应用或重跑 SQL。
@@ -59,7 +70,7 @@ README 面向使用者；implementation 解释当前契约和实现；本文件�
 ```powershell
 dotnet restore Containerizer.slnx -p:Configuration=Release
 dotnet build Containerizer.slnx -c Release --no-restore -p:ZongsoftCodeStyleStrict=true
-dotnet test test/Zongsoft.Tools.Containerizer.Tests.csproj -c Release --no-build --no-restore
+dotnet test test/Zongsoft.Tools.Containerizer.Tests.csproj -c Release --no-build --no-restore -p:TestTfmsInParallel=false
 dotnet test executor/test/Zongsoft.Tools.Containerizer.Executor.Tests.csproj -c Release --no-build --no-restore
 
 $projects = @(
@@ -75,7 +86,7 @@ foreach($project in $projects)
 }
 ```
 
-多目标制作项目不要加 -f，确保覆盖全部框架。先用相关既有入口测试验证修改，再完成本工具回归；不要增加只复刻实现的测试或扩大成员作用域。涉及文件行为使用临时 source/output 和本地测试包。
+多目标制作项目不要加 -f，确保覆盖全部框架。预演测试会争用同一应用锁，按目标框架串行运行。先用相关既有入口测试验证修改，再完成本工具回归；不要增加只复刻实现的测试或扩大成员作用域。涉及文件行为使用临时 source/output 和本地测试包。
 
 ### 按职责选择回归
 
@@ -85,7 +96,7 @@ foreach($project in $projects)
 | 镜像与缓存 | 目标 digest 与 index/ID 区分、固定回放、平台拒绝、镜像源回退、缓存锁/校验/refresh 失败保留、临时资源及匿名卷清理 |
 | 应用和 Web | 包格式、入口/运行时歧义、根 .bindings、publish! 覆盖和引用、绑定默认关系、通配探测名、资源归属、重复/冲突映射、Host/SNI、证书、404/5xx 与重定向 |
 | 进程与预演 | stdout/stderr、退出码与取消、创建中断、失败现场保留、就绪后退出、独立清理令牌、端口占用、数据隔离和缓存复用 |
-| 执行器 | 在宿主调用边界检查磁盘状态；保存失败、部分停机失败、原事务恢复、升迁不自动重跑、普通卸载重装及 purge 中断重试 |
+| 执行器 | 在宿主调用边界检查磁盘状态、启动前的直接依赖等待和升迁前的整体健康检查。覆盖共享依赖状态变化、取消、保存失败、部分停机失败、原事务恢复、升迁不自动重跑、普通卸载重装及 purge 中断重试 |
 
 测试宿主应从已有生产边界观察持久状态和副作用，不以调用私有方法替代流程验证。未覆盖项与未完成的平台运行验证明确区分。
 
@@ -94,23 +105,25 @@ foreach($project in $projects)
 执行器或共享进程代码改变后，在 [专属 AOT Pod](executor/build/containerizer.linux-x64.yaml) 中执行 Linux 测试及两个架构的发布。先检查当前 Pod/VM 状态及 YAML 中宿主挂载路径；已有适用环境可复用，路径不同则配置专属环境。只管理本工具资源，结束后恢复任务前的启动状态。
 
 ```powershell
-podman container exists zongsoft-containerizer-aot-builder
+podman container exists zongsoft-containerizer-musl-builder
 if($LASTEXITCODE -eq 0)
 {
-	podman start zongsoft-containerizer-aot-builder
+	podman start zongsoft-containerizer-musl-builder
 }
 else
 {
 	podman kube play executor/build/containerizer.linux-x64.yaml
 }
 if($LASTEXITCODE -ne 0) { throw 'Unable to prepare the dedicated AOT environment.' }
-podman exec zongsoft-containerizer-aot-builder bash executor/build/setup.sh
-podman exec zongsoft-containerizer-aot-builder /aot/dotnet/dotnet test executor/test/Zongsoft.Tools.Containerizer.Executor.Tests.csproj -c Release --artifacts-path /aot/artifacts/containerizer-tests -p:ZongsoftGuidelinesSynchronization= -p:ZongsoftCodeStyleStrict=true
-podman exec zongsoft-containerizer-aot-builder bash executor/build/publish.sh linux-x64 Release
-podman exec zongsoft-containerizer-aot-builder bash executor/build/publish.sh linux-arm64 Release
+podman exec zongsoft-containerizer-musl-builder sh executor/build/setup.sh
+podman exec zongsoft-containerizer-musl-builder /aot/dotnet/dotnet test executor/test/Zongsoft.Tools.Containerizer.Executor.Tests.csproj -c Release --artifacts-path /aot/artifacts/containerizer-tests -p:ZongsoftGuidelinesSynchronization= -p:ZongsoftCodeStyleStrict=true
+podman exec zongsoft-containerizer-musl-builder bash executor/build/publish.sh linux-x64 Release
+podman exec zongsoft-containerizer-musl-builder bash executor/build/publish.sh linux-arm64 Release
 ```
 
-Pod 将仓库配置只读挂载到容器根，Linux 命令使用 -p:ZongsoftGuidelinesSynchronization= 禁用配置同步。publish.sh 保留 ELF、依赖和编译日志，x64 还执行 --protocol；ARM64 只完成编译时不能标成运行通过。共享源码变更后制作工具包前要更新两个原生载荷。
+Cake 的 `executor` 目标通过仓库 `.shared/native-aot.cake` 调用本工具独立的 Pod。Pod 和 CI 使用 Alpine x64，将仓库配置和 `.shared` 只读挂载到容器根。Linux 命令用 `-p:ZongsoftGuidelinesSynchronization=` 禁用配置同步。先用 `sh` 运行 `setup.sh`，将静态开发库列表传给仓库 `.shared/setup-alpine.sh`，安装 Bash、musl SDK 并准备 ARM64 Sysroot。`.shared/native-aot.sh` 负责架构选择、发布和通用检查。修改公共脚本后验证两个工具的双架构发布，更新 SDK 时同步核对 musl x64 归档的 SHA-512。切换 Alpine 分支时使用新容器和独立缓存卷。
+
+`publish.sh` 的参数和交付目录保留 `linux-x64`、`linux-arm64`。核对各目录下 `logs/elf.txt` 和 `logs/dependencies.txt`，确认静态 PIE 架构正确且没有解释器、共享库或 glibc 版本依赖。x64 还检查协议和双语诊断。更新 OpenSSL 等静态库或共享源码后，重新运行 setup、两个发布命令和本地制包。升级工具链后在隔离的 Alpine 和 glibc 镜像中运行同一架构的同一文件，检查协议、归档校验、子进程和 HTTPS 证书信任。ARM64 交叉编译、模拟运行与真机验收分开记录。
 
 真实镜像和生命周期验证使用测试配置及专属隔离容器，不操作已有部署；应用监听通过不等于业务测试通过。平台能力与证据边界同步到双语 implementation，不以测试数或一次耗时作为支持声明。
 
@@ -134,7 +147,7 @@ dotnet tool install Zongsoft.Tools.Containerizer --tool-path ./.cache/tool --ver
 ./.cache/tool/dotnet-containerize --help
 ```
 
-核对工具包中的模板、两个原生载荷及本地化资源；排除符号/诊断文件。普通任务不执行 pack，不更新全局工具。
+核对工具包中的模板及两个原生执行器。用 Linux x64 执行器验证内嵌的双语资源，排除旧卫星程序集、符号和诊断文件。普通任务不执行 pack，不更新全局工具。
 
 ## 文档与收尾
 

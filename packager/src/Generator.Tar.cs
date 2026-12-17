@@ -1,4 +1,4 @@
-﻿/*
+/*
  *   _____                                ______
  *  /_   /  ____  ____  ____  _________  / __/ /_
  *    / /  / __ \/ __ \/ __ \/ ___/ __ \/ /_/ __/
@@ -150,7 +150,7 @@ partial class Generator
 
 	static string CreateInstallerScript(Package package)
 	{
-		var archiveName = ShellQuote(package.FileName);
+		var archiveName = ShellUtility.QuoteArgument(package.FileName);
 
 		return $$"""
 			#!/bin/sh
@@ -182,8 +182,8 @@ partial class Generator
 
 	static string CreateInstallScript(Package package)
 	{
-		var installPath = Quote(package.InstallPath);
-		var packageName = Quote(package.PackageName);
+		var installPath = ShellUtility.QuoteArgument(package.InstallPath);
+		var packageName = ShellUtility.QuoteArgument(package.PackageName);
 		var rootEntries = GetPackageDirectories(package.Entries, true).Where(entry => entry.Rooted).Concat(package.Entries.Where(entry => entry.Rooted && !entry.IsDirectory)).ToArray();
 		var rootInstallScript = CreateRootInstallScript(rootEntries);
 		var rootDirectory = package.Entries.FirstOrDefault(entry => entry.IsDirectory && !entry.Rooted && entry.EntryName == ".");
@@ -223,16 +223,15 @@ partial class Generator
 			if [ -z "$DESTDIR" ]; then
 				{{installedScript}}
 			fi
-			echo "Installed {{packageName}} to $TARGET"
+			printf 'Installed %s to %s\n' {{packageName}} "$TARGET"
 			""";
 
-		static string Quote(string value) => string.IsNullOrEmpty(value) ? "''" : $"'{value.Replace("'", "'\"'\"'")}'";
 	}
 
 	static string CreateUninstallScript(Package package)
 	{
-		var installPath = Quote(package.InstallPath);
-		var packageName = Quote(package.PackageName);
+		var installPath = ShellUtility.QuoteArgument(package.InstallPath);
+		var packageName = ShellUtility.QuoteArgument(package.PackageName);
 		var rootEntries = GetPackageDirectories(package.Entries, true).Where(entry => entry.Rooted).Concat(package.Entries.Where(entry => entry.Rooted && !entry.IsDirectory)).ToArray();
 		var rootUninstallScript = CreateRootUninstallScript(rootEntries);
 		var uninstallingScript = NormalizeScript(package.Scripts.Uninstalling);
@@ -262,10 +261,9 @@ partial class Generator
 			if [ -z "$DESTDIR" ]; then
 				{{uninstalledScript}}
 			fi
-			echo "Uninstalled {{packageName}} from $TARGET"
+			printf 'Uninstalled %s from %s\n' {{packageName}} "$TARGET"
 			""";
 
-		static string Quote(string value) => string.IsNullOrEmpty(value) ? "''" : $"'{value.Replace("'", "'\"'\"'")}'";
 	}
 
 	static string CreateRootInstallScript(Package.Entry[] entries)
@@ -279,7 +277,7 @@ partial class Generator
 
 		foreach(var entry in entries)
 		{
-			var path = Quote(entry.EntryName);
+			var path = EscapePath(entry.EntryName);
 			var mode = Convert.ToString((int)entry.Mode, 8).PadLeft(4, '0');
 			builder.AppendLine($"\troot_source=\"$SOURCE_DIR/{TAR_ROOT_PREFIX}{path}\"");
 			builder.AppendLine($"\troot_target=\"${{DESTDIR%/}}/{path}\"");
@@ -303,16 +301,21 @@ partial class Generator
 		var builder = new StringBuilder();
 
 		foreach(var entry in entries.Where(entry => !entry.IsDirectory))
-			builder.AppendLine($"rm -f \"${{DESTDIR%/}}/{Quote(entry.EntryName)}\"");
+			builder.AppendLine($"rm -f \"${{DESTDIR%/}}/{EscapePath(entry.EntryName)}\"");
 
 		foreach(var entry in entries.Where(entry => entry.IsDirectory && entry.Source != null).Reverse())
-			builder.AppendLine($"rmdir \"${{DESTDIR%/}}/{Quote(entry.EntryName)}\" 2>/dev/null || true");
+			builder.AppendLine($"rmdir \"${{DESTDIR%/}}/{EscapePath(entry.EntryName)}\" 2>/dev/null || true");
 
 		return builder.ToString().TrimEnd();
 	}
 
-	static string Quote(string value) => string.IsNullOrEmpty(value) ? string.Empty : value.Replace("\"", "\\\"");
-	static string ShellQuote(string value) => string.IsNullOrEmpty(value) ? "''" : $"'{value.Replace("'", "'\"'\"'")}'";
+	// 根目录来自运行时变量，拼接到双引号中的文件名必须保持字面含义。
+	private static string EscapePath(string path) => path
+		.Replace("\\", "\\\\")
+		.Replace("\"", "\\\"")
+		.Replace("$", "\\$")
+		.Replace("`", "\\`");
+
 	static string NormalizeScript(string script) => string.IsNullOrWhiteSpace(script) ? ":" : script.Trim().ReplaceLineEndings("\n");
 	#endregion
 }

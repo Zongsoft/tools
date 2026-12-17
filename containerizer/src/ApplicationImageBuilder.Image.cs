@@ -32,7 +32,7 @@ namespace Zongsoft.Tools.Containerizer;
 partial class ApplicationImageBuilder
 {
 	#region 私有方法
-	private static void PrepareImage(string path, PackageReader.Descriptor package, ServiceBuildContext source, string distribution, string directory)
+	private static void PrepareImage(string path, PackageReader.Descriptor package, ServiceBuildContext source, string directory)
 	{
 		var input = Path.Combine(directory, "input");
 		Files.CreatePrivateDirectory(input);
@@ -49,10 +49,6 @@ partial class ApplicationImageBuilder
 			"rpm" => $"dnf install -y {ShellUtility.QuoteArgument($"/input/{filename}")}",
 			_ => $"sh {ShellUtility.QuoteArgument($"/input/{filename[..^7]}.sh")}",
 		};
-
-		var debian = Distribution.IsDebianFamily(distribution);
-		if(package.Format == "deb" && !debian || package.Format == "rpm" && debian)
-			throw new ContainerizationException(2, Properties.Resources.ApplicationBuilder_1_Message);
 
 		var root = Files.NormalizeLinuxPath(source.Plan.WorkingDirectory);
 		var dockerfile = new StringBuilder()

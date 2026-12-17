@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json.Nodes;
 using System.Collections.Generic;
 
 using Zongsoft.Components;
@@ -43,6 +44,18 @@ public sealed class WebIngressTest : IDisposable
 		var document = hasSites ? WebFixtures.CreateDocument(new WebFixtures.Site("api", ["http://0.0.0.0:80"])) : new BindingDocument();
 		var path = WebFixtures.WritePackage(Path.Combine(_root, "web.tar.gz"), "web", document, hasSites ? null : "server {}");
 		Assert.Throws<ContainerizationException>(() => PackageReader.Read(path));
+	}
+
+	[Fact]
+	public void UnversionedIngressAcceptsAnExplicitDependencyTagAndRejectsConflicts()
+	{
+		var manifest = this.CreateManifest(WebFixtures.CreateDocument(new WebFixtures.Site("api", ["http://0.0.0.0:80"])));
+		manifest.Components[0]["dependences"] = "nginx@latest";
+		manifest.Normalize();
+		Assert.Equal("latest", ServicePlanner.Prepare(manifest).Single(source => source.Plan.Id == "nginx").Component["tag"]);
+
+		manifest.Components[0]["dependences"] = "nginx@other";
+		Assert.Throws<ContainerizationException>(() => manifest.Normalize());
 	}
 
 	[Fact]
@@ -397,6 +410,62 @@ public sealed class WebIngressTest : IDisposable
 		Assert.Equal(2, Assert.Throws<ContainerizationException>(() => ServicePlanner.Prepare(this.CreateManifest(document, template: template))).Code);
 	}
 
+	[Theory]
+	[InlineData("services")]
+	[InlineData("files")]
+	[InlineData("files/0")]
+	[InlineData("files/0/path")]
+	[InlineData("migrations")]
+	[InlineData("services/0")]
+	[InlineData("services/0/mounts")]
+	[InlineData("services/0/dependencies")]
+	[InlineData("services/0/image")]
+	[InlineData("services/0/image/reference")]
+	public void DeliveryProtocolRejectsNullMembers(string member)
+	{
+		var directory = this.WriteBundle([new() { Id = "database" }]);
+		var path = Path.Combine(directory, ContainerBundlePlan.FileName);
+		var checksums = Path.Combine(directory, "checksums.sha256");
+		var hash = Files.Hash(path);
+		var plan = JsonNode.Parse(File.ReadAllText(path));
+		var segments = member.Split('/');
+		var owner = plan;
+
+		foreach(var segment in segments[..^1])
+			owner = owner is JsonArray ? owner[0] : owner[segment];
+
+		if(owner is JsonArray)
+			owner[0] = null;
+		else
+			owner[segments[^1]] = null;
+
+		Files.Write(path, plan.ToJsonString());
+		Files.Write(checksums, File.ReadAllText(checksums).Replace(hash, Files.Hash(path), StringComparison.Ordinal));
+
+		Assert.Equal(4, Assert.Throws<ContainerizationException>(() => ContainerBundle.Open(directory)).Code);
+	}
+
+	[Theory]
+	[InlineData("127.0.0.1", "127.0.0.1", "tcp", true)]
+	[InlineData("127.0.0.1", "127.0.0.2", "tcp", false)]
+	[InlineData("0.0.0.0", "127.0.0.1", "tcp", true)]
+	[InlineData("0.0.0.0", "127.0.0.1", "udp", false)]
+	[InlineData("::", "::1", "tcp", true)]
+	[InlineData("::", "0.0.0.0", "tcp", false)]
+	[InlineData("::1", "0:0:0:0:0:0:0:1", "tcp", true)]
+	public void PortConflictsUseProtocolAndAddressFamily(string first, string second, string protocol, bool conflict)
+	{
+		var left = new ServicePlan.PortMapping { Host = 80, Address = first };
+		var right = new ServicePlan.PortMapping { Host = 80, Address = second, Protocol = protocol };
+
+		Assert.Equal(conflict, ServicePlan.PortMapping.Conflicts(left, right));
+		Assert.Equal(conflict, ServicePlan.PortMapping.Conflicts([left, right]));
+		Assert.Equal(conflict, ServicePlan.PortMapping.Conflicts([right, left]));
+
+		right.Host++;
+		Assert.False(ServicePlan.PortMapping.Conflicts([left, right]));
+	}
+
 	private string WriteBundle(List<ServicePlan> services)
 	{
 		const string NAME = "web-test";
@@ -405,7 +474,7 @@ public sealed class WebIngressTest : IDisposable
 		{
 			Name = NAME,
 			Architecture = "x64",
-			Distribution = "debian@13",
+			Bootstrap = new() { Mode = "existing" },
 			Project = $"containerizer-{NAME}-{Files.HashText(NAME)[..8]}",
 			DataRoot = Installation.Paths.GetDataPath(NAME),
 			Services = services,

@@ -12,7 +12,7 @@ using Zongsoft.Tools.Containerizer.Protocol;
 
 namespace Zongsoft.Tools.Containerizer.Tests;
 
-public sealed class PlanningTest : IDisposable
+public sealed partial class PlanningTest : IDisposable
 {
 	private readonly string _root = Path.Combine(Path.GetTempPath(), "containerizer-planning-" + Guid.NewGuid().ToString("N"));
 	public PlanningTest() => Directory.CreateDirectory(_root);
@@ -101,6 +101,58 @@ public sealed class PlanningTest : IDisposable
 	}
 
 	[Theory]
+	[InlineData("redis", "", "2.4-LTS")]
+	[InlineData("redis", "tag=reviewed", "reviewed")]
+	[InlineData("redis@latest", "tag=reviewed", "latest")]
+	public void ServiceTagPrecedenceSurvivesPlanReplay(string argument, string setting, string expected)
+	{
+		this.Write("cache.template", "version=1\nimage=example.com/team/cache\nTag=2.4-LTS\n");
+		this.Write(".settings", $"[redis]\ntemplate=cache.template\n{setting}\n");
+		var path = new ContainerBundleBuilder(new RejectRunner()).Plan(this.Create(argument, "--tag:delivery"));
+		var draft = ContainerManifest.Read(path);
+
+		Assert.Equal("delivery", draft["tag"]);
+		Assert.Equal(expected, Assert.Single(draft.Components)["tag"]);
+
+		this.Write("cache.template", "version=1\nimage=example.com/team/cache\ntag=changed\n");
+		this.Write(".settings", "[redis]\ntag=changed\n");
+		var replay = ManifestFactory.Create(CreateContext(path), make: true);
+		Assert.Equal(expected, Assert.Single(ServicePlanner.Prepare(replay)).Component["tag"]);
+	}
+
+	[Theory]
+	[InlineData("", "", "latest")]
+	[InlineData("tag=2.4", "", "2.4")]
+	[InlineData("tag=2.4", "tag=explicit", "explicit")]
+	public void ManifestServiceTagIgnoresOutputSettings(string template, string declaration, string expected)
+	{
+		this.Write(".settings", "[cache]\ntag=ignored\n");
+		this.Write("cache.template", $"version=1\nimage=example.com/team/cache\n{template}\n");
+		var input = this.Write("input.container", $"name=example\nversion=1.0\nsource=.\noutput=.\n[cache]\ntemplate=cache.template\n{declaration}\n");
+		var manifest = ManifestFactory.Create(CreateContext(input));
+		Assert.Equal(expected, Assert.Single(ServicePlanner.Prepare(manifest)).Component["tag"]);
+	}
+
+	[Theory]
+	[InlineData("")]
+	[InlineData("bad tag")]
+	[InlineData("repository:tag")]
+	[InlineData("${version}")]
+	public void RejectsInvalidTemplateTagsEvenWhenOverridden(string tag)
+	{
+		this.Write("cache.template", $"version=1\nimage=example.com/team/cache\nTag={tag}\n");
+		this.Write(".settings", "[redis]\ntemplate=cache.template\n");
+		var manifest = this.Create("redis@stable");
+		var failure = Assert.Throws<ContainerizationException>(() => new ContainerBundleBuilder(new RejectRunner()).Plan(manifest));
+		Assert.Equal(2, failure.Code);
+		Assert.Contains("cache.template(3,1)", failure.Message, StringComparison.Ordinal);
+		Assert.False(File.Exists(manifest.ManifestPath));
+
+		var direct = ManifestFactory.Create(CreateContext("redis@stable", "--source:" + _root, "--name:example", "--version:1.0"));
+		Assert.Equal(2, Assert.Throws<ContainerizationException>(() => ServicePlanner.Prepare(direct)).Code);
+	}
+
+	[Theory]
 	[InlineData("relative")]
 	[InlineData("dot")]
 	[InlineData("parent")]
@@ -142,7 +194,7 @@ public sealed class PlanningTest : IDisposable
 		var make = ManifestFactory.Create(CreateContext(path), make: true);
 		var service = Assert.Single(ServicePlanner.Prepare(make));
 		Assert.Equal("prometheus", service.Plan.Id);
-		Assert.Equal("docker.io/prom/prometheus", service.ImageRepository);
+		Assert.Equal("docker.io/prom/prometheus", service.Plan.Image.Repository);
 		Assert.Equal(Files.Hash(template), service.Plan.TemplateHash);
 		Assert.Equal(configuration, service.Configuration["/etc/prometheus/prometheus.yml"].Source);
 		Assert.Equal("# ${literal}\nscrape_configs: []\n", File.ReadAllText(configuration));
@@ -157,7 +209,7 @@ public sealed class PlanningTest : IDisposable
 		var manifest = ManifestFactory.Create(CreateContext("redis", "--source:" + _root, "--name:example", "--version:1.0", "--distribution:debian"), planning);
 		var source = Assert.Single(ServicePlanner.Prepare(manifest));
 		Assert.Equal("valkey", source.Plan.Template);
-		Assert.Equal("docker.io/valkey/valkey", source.ImageRepository);
+		Assert.Equal("docker.io/valkey/valkey", source.Plan.Image.Repository);
 	}
 
 	[Theory]
@@ -212,6 +264,33 @@ public sealed class PlanningTest : IDisposable
 		Assert.Equal("nginx", manifest.Components[1]["template"]);
 		Assert.Equal("reviewed", manifest.Components[1]["tag"]);
 		Assert.Equal(2, ServicePlanner.Prepare(manifest).Count);
+	}
+
+	[Theory]
+	[InlineData(null, null, "existing")]
+	[InlineData(null, "existing", "existing")]
+	[InlineData("debian", null, "offline")]
+	[InlineData("debian", "EXISTING", "existing")]
+	[InlineData("debian", "online", "online")]
+	[InlineData("debian", "offline", "offline")]
+	public void BootstrapUsesTheTargetDistributionAndSurvivesPlanReplay(string distribution, string mode, string expected)
+	{
+		var arguments = new List<string> { "redis", "--source:" + _root, "--name:example", "--upstream:rocky", "--imaging:online" };
+		if(distribution != null)
+			arguments.Add("--distribution:" + distribution);
+		if(mode != null)
+			arguments.Add("--bootstrap:" + mode);
+
+		var manifest = ManifestFactory.Create(CreateContext([.. arguments]), planning: true);
+		var path = new ContainerBundleBuilder(new RejectRunner(), Path.Combine(_root, "cache")).Plan(manifest);
+		var draft = ContainerManifest.Read(path);
+		var make = ManifestFactory.Create(CreateContext(path), make: true);
+
+		Assert.Equal(expected, draft["bootstrap"]);
+		Assert.Equal(expected, make["bootstrap"]);
+		Assert.Equal(distribution == null ? null : "debian@13", make["distribution"]);
+		Assert.Equal("rocky@9", make["upstream"]);
+		Assert.Equal("online", make["imaging"]);
 	}
 
 	[Theory]

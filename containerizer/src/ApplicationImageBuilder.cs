@@ -38,12 +38,12 @@ internal sealed partial class ApplicationImageBuilder(ContainerEngine engine, Bu
 		var package = source.Package;
 
 		var runtime = ApplicationPlanner.ResolveRuntime(source);
-		var distribution = manifest["distribution"];
+		var upstream = component.ResolveUpstream(manifest);
 		var directory = Path.Combine(workspace, source.Plan.Id);
-		var baseline = await environments.PrepareAsync(distribution, manifest["architecture"], runtime, directory, cancellation);
+		var baseline = await environments.PrepareAsync(upstream, manifest["architecture"], runtime, directory, cancellation);
 
 		using var timing = Utility.MeasureOutput(output, Properties.Resources.Run_Elapsed, string.Format(Properties.Resources.NodeBuilder_PrepareImage, source.Plan.Id));
-		PrepareImage(component["package"], package, source, distribution, directory);
+		PrepareImage(component["package"], package, source, directory);
 
 		var reference = buildResources.RegisterImage();
 		await engine.BuildAsync(directory, baseline.Platform, reference, cancellation, "final");

@@ -1,0 +1,28 @@
+version=1
+image=docker.io/hashicorp/consul
+tag=2.1.1
+kind=infrastructure
+platforms=x64;arm64
+health=["CMD","consul","catalog","nodes"]
+command=["agent","-client=0.0.0.0"]
+data-owner=consul
+
+[ports]
+default=127.0.0.1:8500:8500
+
+[data]
+data=/consul/data
+
+[settings server]
+reference=consul-server
+argument=-retry-join
+default=consul-server
+required=true
+
+[settings datacenter]
+argument=-datacenter
+default=dc1
+required=true
+
+[settings node]
+argument=-node

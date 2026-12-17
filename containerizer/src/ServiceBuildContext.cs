@@ -37,7 +37,7 @@ internal sealed class ServiceBuildContext(ContainerManifest.Component component)
 	public PackageReader.Descriptor Package => this.Component.Package;
 	public HashSet<string> ManagedEnvironment { get; } = new(StringComparer.Ordinal);
 	public List<string> MissingSettings { get; } = [];
-	public string ImageRepository { get; init; }
+	public List<Reference> References { get; } = [];
 	#endregion
 
 	#region 公共方法
@@ -54,24 +54,69 @@ internal sealed class ServiceBuildContext(ContainerManifest.Component component)
 			if(!File.Exists(input))
 				throw new ContainerizationException(2, string.Format(Properties.Resources.ServiceSource_6_Message, input));
 
-			this.AddFile(target, input);
+			// 清单可以按相同的容器路径替换模板自带的配置文件。
+			if(this.Configuration.ContainsKey(target))
+				this.Configuration[target] = (input, null);
+			else
+				this.AddFile(target, input);
 		}
 	}
 
-	public static string NormalizeTarget(string path, string source)
+	public void ApplyData(string root, string user)
+	{
+		foreach(var pair in this.Component.Values.Where(pair => pair.Key.StartsWith("data!", StringComparison.OrdinalIgnoreCase)))
+		{
+			var target = NormalizeTarget(pair.Key[5..], this.Plan.Id, "data");
+			this.ValidateTarget(target, "data");
+
+			var parts = pair.Value?.Split(':', 2);
+			if(parts == null || !parts.All(ContainerBundle.IsValidIdentity))
+				throw new ContainerizationException(2, string.Format(Properties.Resources.ServiceSource_5_Message, this.Plan.Id, pair.Key));
+
+			var reader = parts.Length == 2;
+			var owner = reader ? parts[0].ToLowerInvariant() : this.Plan.Id;
+			var path = ServicePlan.Mount.GetSharedPath(root, owner, parts[^1].ToLowerInvariant());
+
+			if((reader && owner == this.Plan.Id) || this.Plan.Mounts.Exists(mount => mount.Source == path))
+				throw new ContainerizationException(2, string.Format(Properties.Resources.ServiceSource_5_Message, this.Plan.Id, pair.Key));
+
+			this.Plan.Mounts.Add(new()
+			{
+				Source = path,
+				Target = target,
+				Shared = true,
+				Owned = !reader,
+				ReadOnly = reader,
+				User = reader ? null : user,
+			});
+		}
+	}
+
+	public static string NormalizeTarget(string path, string source, string option = "file")
 	{
 		if(!Files.IsLinuxPath(path) || path.Contains("//", StringComparison.Ordinal) || path.EndsWith('/') || path.Any(character => char.IsControl(character) || character is '$' or '"' or '*' or '?' or '[' or ']'))
-			throw new ContainerizationException(2, string.Format(Properties.Resources.ServiceSource_5_Message, source, $"file!{path}"));
+			throw new ContainerizationException(2, string.Format(Properties.Resources.ServiceSource_5_Message, source, $"{option}!{path}"));
 
 		return path;
 	}
 
 	public void AddFile(string target, string file, string relativePath = null)
 	{
-		if(this.Configuration.Keys.Concat(this.Plan.Mounts.Select(mount => mount.Target)).Any(existing => existing == target || existing.StartsWith(target + "/", StringComparison.Ordinal) || target.StartsWith(existing + "/", StringComparison.Ordinal)))
-			throw new ContainerizationException(2, string.Format(Properties.Resources.ServiceSource_5_Message, this.Plan.Id, $"file!{target}"));
-
+		this.ValidateTarget(target, "file");
 		this.Configuration.Add(target, (file, relativePath));
 	}
+	#endregion
+
+	#region 私有方法
+	private void ValidateTarget(string target, string option)
+	{
+		if(this.Configuration.Keys.Concat(this.Plan.Mounts.Select(mount => mount.Target)).Any(existing => existing == target || existing.StartsWith(target + "/", StringComparison.Ordinal) || target.StartsWith(existing + "/", StringComparison.Ordinal)))
+			throw new ContainerizationException(2, string.Format(Properties.Resources.ServiceSource_5_Message, this.Plan.Id, $"{option}!{target}"));
+	}
+	#endregion
+
+	#region 嵌套类型
+	/// <summary>记录模板参数引用的目标模板、端口、状态、格式以及待填充的环境变量和命令参数位置。</summary>
+	internal readonly record struct Reference(string Parameter, string Template, string Port, string State, string Format, string Environment, int? ArgumentIndex);
 	#endregion
 }

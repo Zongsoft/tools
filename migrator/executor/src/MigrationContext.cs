@@ -49,7 +49,8 @@ public sealed class MigrationContext(string directory, string stateDirectory, Ac
 		if(!path.StartsWith(System.IO.Path.Combine(this.Directory, ".artifacts") + System.IO.Path.DirectorySeparatorChar, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
 			throw new InvalidDataException(Properties.Resources.ScriptPathInvalid_Message);
 
-		if(Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))) != script.Checksum)
+		using var stream = File.OpenRead(path);
+		if(Convert.ToHexString(SHA256.HashData(stream)) != script.Checksum)
 			throw new InvalidDataException(string.Format(Properties.Resources.ScriptChecksumMismatch_Message, script.Path));
 
 		return path;

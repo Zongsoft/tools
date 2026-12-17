@@ -1,0 +1,32 @@
+version=1
+image=docker.elastic.co/logstash/logstash
+tag=9.6.0
+kind=infrastructure
+platforms=x64;arm64
+health=["CMD","bash","-c",": > /dev/tcp/127.0.0.1/5044 && curl --noproxy '*' -fsS -o /dev/null http://127.0.0.1:9600/_node/pipelines/main"]
+
+[ports]
+default=127.0.0.1:5044:5044
+api=127.0.0.1:9600:9600
+
+[data]
+data=/usr/share/logstash/data
+
+[configuration]
+/usr/share/logstash/pipeline/logstash.conf=elastic/logstash.conf
+
+[settings elasticsearch]
+reference=elasticsearch
+port=default
+format=https://${address}
+environment=ES_HOSTS
+default=elasticsearch
+required=true
+
+[settings user]
+environment=ES_USER
+required=true
+
+[settings password]
+environment=ES_PASSWORD
+required=true

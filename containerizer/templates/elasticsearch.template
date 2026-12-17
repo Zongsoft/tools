@@ -1,5 +1,6 @@
 version=1
 image=docker.elastic.co/elasticsearch/elasticsearch
+tag=9.6.0
 kind=infrastructure
 platforms=x64;arm64
 health=["CMD-SHELL","curl -fk https://127.0.0.1:9200/_cluster/health -u \"elastic:$$ELASTIC_PASSWORD\""]

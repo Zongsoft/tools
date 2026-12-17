@@ -28,10 +28,13 @@ Containerizer 管理单节点交付。Packager 负责应用安装包，Migrator 
 
 `ContainerBundle` 表示已打开并通过校验的容器包，负责归档提取、资产校验和临时目录释放；其 `Plan` 属性为 `ContainerBundlePlan`，对应 `containerizer.json`。制作端由 `ContainerBundleBuilder` 生成完整容器包。`ServicePlan.PackageInfo` 只描述输入的应用安装包，保存在 `ServicePlan.Package` 中。
 
-服务的端口映射和应用绑定采用嵌套类，按所属关系组织：
+容器包计划将目标系统约束、文件条目和升迁条目定义为嵌套类型。`BootstrapPlan` 和 `ServicePlan` 各有独立的构建和校验流程。
 
 ```text
 ContainerBundlePlan
+├─ Target: TargetSystem
+├─ Bootstrap: BootstrapPlan
+│  └─ Packages: Package
 ├─ Files: FileEntry
 ├─ Migrations: Migration
 └─ Services: ServicePlan
@@ -49,7 +52,9 @@ ContainerBundlePlan
 
 `ServicePlan.PortMapping` 保存在 `ServicePlan.PortMapping.cs` 中，描述宿主地址、宿主端口、容器端口和传输协议。例如 `Address=127.0.0.1`、`Host=18080`、`Container=8080`、`Protocol=tcp` 表示将宿主回环地址的 TCP 18080 映射到该服务容器的 TCP 8080。其 `BindingReference` 记录来源应用、绑定和端点的身份；共享同一物理映射的多个声明可保留各自引用。
 
-`ServicePlan.Binding` 保存在 `ServicePlan.Binding.cs` 中，记录应用安装包声明的绑定（归属 application 或 nginx）与发布策略；其 `Endpoint` 保存声明的监听端点，`Connection` 保存代理路由的原始端点、选定连接端点和连接参数。这些模型使用可变引用类型，缺失对象及集合由容器包校验统一拒绝。类型嵌套不增加 JSON 层级：服务仍使用 `ports`、`bindings` 集合，端点和连接仍使用 `endpoints`、`connections` 集合。
+`ServicePlan.Binding` 保存在 `ServicePlan.Binding.cs` 中，记录应用安装包声明的绑定（归属 application 或 nginx）与发布策略；其 `Endpoint` 保存声明的监听端点，`Connection` 保存代理路由的原始端点、选定连接端点和连接参数。这些模型使用可变引用类型，缺失对象及集合由容器包校验统一拒绝。制作端和执行器按宿主端口、传输协议与地址族分组检查端口冲突。通配地址占用整组，其他地址仅在解析为相同 IP 时冲突。交付包校验按标识查找服务，按应用与绑定标识查找发布记录。
+
+类型嵌套不增加 JSON 层级：服务仍使用 `ports`、`bindings` 集合，端点和连接仍使用 `endpoints`、`connections` 集合。
 
 ## 制作数据流
 
@@ -72,7 +77,11 @@ plan 和 make 共用服务准备，但 plan 不连接引擎、不读取 `.mirror
 
 `.container` 接受固定根字段及组件字段，拒绝未知字段、重复组件/字段与嵌套组件。Profile 导入复用 Core 机制；导入文件参与声明检查，source 相对于实际声明文件解析。`.settings` 和模板读取禁止导入。
 
-`ServiceDefaults` 接受 tag、repository、template 和 settings。按组件列表输入时，ManifestFactory 在规范化及依赖校验前应用默认值。组件未指定模板时采用默认模板，并立即通过清单评估器求值路径；显式组件模板保持原值。自动添加的 nginx 组件使用相同的默认值合并及入口兼容性校验。仅已选服务通过 TemplateCatalog 加载模板，路径相对于最终 source，配套文件相对于模板目录。选定模板写入生成清单；清单输入使用空默认值对象，回放不读取或合并 .settings。
+`TemplateCatalog` 首次查找内置服务时，优先使用程序目录下的 `templates`，该目录不存在时使用 NuGet 工具包的 `tools/templates`。只枚举直属的 `*.template` 文件，跳过隐藏文件、系统文件、链接和不符合组件命名规则的文件。进程内缓存从服务名到实际路径的索引，名称忽略大小写，重名时报错。模板内容仅在选用时解析。工作源目录不参与内置服务发现。
+
+`ServiceDefaults` 接受 tag、repository、template 和 settings。按组件列表输入时，ManifestFactory 在规范化及依赖校验前应用默认值。组件未指定模板时采用默认模板，并立即通过清单评估器求值路径；显式组件模板保持原值。自动添加的 nginx 组件使用相同的默认值合并及入口兼容性校验。自定义模板路径相对于最终 `source`，配套文件相对于模板目录。选定模板写入生成清单；清单输入使用空默认值对象，回放不读取或合并 `.settings`。
+
+`ServiceDefaults.Apply` 只补充项目已声明的默认值，保留未指定的标签。`TemplateCatalog` 对选定模板的根字段 `tag` 执行镜像标签校验，即使已有覆盖值也校验。它将合并后的组件标签、模板标签、字面值 `latest` 中首个已指定的值写入 `ImagePlan.SourceTag`。`ServicePlanner` 将同一仓库和标签写入组件，草稿、镜像解析和成功制作后的默认值补全使用相同的选择。
 
 服务参数的解析和序列化统一复用 Core `Settings`，引号和反斜杠转义遵循其语法。私有派生类通过 `OnEntryChanged` 校验参数名称，在 Core 覆盖旧值之前拒绝重复声明。空值或 null 参数保留为显式空字符串，缺失参数仍表示未提供；格式化使用 `ISettings.Add` 保留空值及首尾空白。原文或解码后的 CR/LF 在清单发布前拒绝。
 
@@ -95,7 +104,7 @@ source 的 CLI 值相对于调用目录；其他受管本地路径相对于最�
 
 `PackageReader.Select` 返回路径与已读描述；同一次准备复用该描述，组件包路径变更后重新读取。Web 资源提取仍重新读取包，容器包文件仍做完整性校验，不建立跨命令包元数据缓存。
 
-支持 Packager 的 tar + 同名 Shell、deb 和 rpm；读取包身份、架构、安装目录、服务文件、`runtimeconfig` 与 Web 元数据。三格式均从 InstallPath 下读取普通 JSON .bindings 文件，限长 1 MiB 并通过共享模型校验，保存在 Descriptor.Bindings。目录候选按当前目录、`.packages` 顺序查找，各层优先发行版原生格式再 tar；只对目标架构和名称前缀匹配项进行选择，候选项多于一个时交互选择，绝不按文件日期选择版本。
+支持 Packager 的 tar + 同名 Shell、deb 和 rpm；读取包身份、架构、安装目录、服务文件、`runtimeconfig` 与 Web 元数据。三格式均从 InstallPath 下读取普通 JSON .bindings 文件，限长 1 MiB 并通过共享模型校验，保存在 Descriptor.Bindings。目录候选按当前目录、`.packages` 顺序查找，各层先按 upstream 选择 DEB 或 RPM，省略时两者同级，再查找 tar；只对目标架构和名称前缀匹配项进行选择，候选项多于一个时交互选择，绝不按文件日期选择版本。
 
 通过 `package` 声明的应用要求唯一且可解析的服务定义、`ExecStart` 和 `WorkingDirectory`。入口为前台参数数组；有歧义的 Shell 包装或复杂命令应在上游修正。应用配置随原包安装进镜像，不按文件扩展名拆成现场配置挂载。
 
@@ -122,8 +131,8 @@ Podman 的 manifest inspect 若把已知 OCI/Docker 单镜像投影为 manifests
 | 缓存层 | 身份与内容 | 失效及更新 |
 | --- | --- | --- |
 | 引擎镜像 | 来源镜像、平台、摘要及已验证关联 | 内容/平台证据不匹配时重新解析；基础服务 tag 不受 --refresh 控制 |
-| 应用公共运行环境 | 按引擎、发行版、架构、运行时家族及主次版本分组；系统文件、curl/CA 和运行时，不含应用 | 签名包含底图 digest、平台与安装配方；校验归档哈希、长度、环境及运行时要求 |
-| bootstrap | 用户缓存中按规范化 source 哈希、发行版、架构及收集脚本哈希隔离的系统包集合 | 显式导入优先，其次缓存；不受 --refresh 控制 |
+| 应用公共运行环境 | 按引擎、upstream、架构、运行时家族及主次版本分组；系统文件、curl/CA 和运行时，不含应用 | 签名包含底图 digest、平台与安装配方；校验归档哈希、长度、环境及运行时要求 |
+| bootstrap | 用户缓存中按规范化 source 哈希、目标发行版、架构、收集脚本、底图、软件源标识和系统匹配条件隔离的系统包集合 | 显式导入优先，其次缓存；不受 --refresh 控制 |
 | run 底图 | 外层引擎中的 systemd/转发工具底图，以配方和架构标识 | 校验归属；不包含任何已安装应用状态 |
 | run 镜像存储 | 按应用隔离的内部 Docker 存储卷 | 仅在完整清理、环境匹配及干净标记成立时复用 |
 
@@ -147,7 +156,7 @@ Podman 构建使用已验证的本地镜像并禁止拉取；Docker 使用独立
 
 ### 运行时与应用健康
 
-`ApplicationPlanner` 从入口 DLL 的 `runtimeconfig` 选择 .NET/ASP.NET Core 运行时；显式 runtime-* 依赖必须匹配。自包含入口不额外安装框架运行时，但仍准备探测依赖。构建安装同主次版本的当前可用补丁，校验不低于包要求的最低补丁，并记录最终镜像实际报告的版本。Ubuntu 22.04 的 .NET 9 及以后运行时使用 `ppa:dotnet/backports`；其他 Debian/Ubuntu 路径使用对应 Microsoft 包源，RPM 路径使用 RHEL 系列包源。
+`ApplicationPlanner` 从入口 DLL 的 `runtimeconfig` 选择 .NET/ASP.NET Core 运行时；显式 runtime-* 依赖必须匹配。自包含入口不额外安装框架运行时，但仍准备探测依赖。构建安装同主次版本的当前可用补丁，校验不低于包要求的最低补丁，并记录最终镜像实际报告的版本。`runtime=system` 使用底图已有的软件源。`ubuntu/版本` 在安装 .NET 9 及以上运行时时启用 `ppa:dotnet/backports`。其他显式配置的软件源使用对应的 Microsoft 仓库。底图是否提供指定版本取决于其架构和可用的软件源。
 
 应用包在构建环境执行原安装流程，服务启动被构建适配控制；最终镜像只保留运行所需文件和前台入口，不把现场执行器作为应用启动器。
 
@@ -157,13 +166,13 @@ Podman 构建使用已验证的本地镜像并禁止拉取；Docker 使用独立
 
 规划时 `ImageReference` 解析名称、标签、仓库摘要或完整本地 ID。制作时先按原引用检查本地引擎与目标 Linux 架构。名称在本地不存在时走已有仓库和镜像源解析流程。能够确认仓库及目标平台清单摘要时，完成清单写入 `image=仓库@摘要`。仅有本地镜像时写入 `image=镜像ID`。指定 ID 必须在本地匹配，指定的仓库摘要也不能降级为标签或本地 ID。两种路径都按确认的 ID 导出镜像，复用现有离线应用协议。
 
-`file!` 和 nginx 共用文件校验与收集逻辑，拒绝链接、缺失文件、非法容器路径及相互覆盖的目标。配置正文不求值，现场从已核验的发行目录只读挂载。显式 `health` 写入 Compose。省略时，制作端检查 Docker 的 `Config.Healthcheck` 或 Podman 的顶层 `Healthcheck`，让引擎执行镜像自带的检查。没有可用命令时拒绝制作。
+镜像应用、基础服务和托管 nginx 的 `file!` 共用文件校验与收集逻辑，拒绝链接、缺失文件、非法容器路径及重叠挂载。清单可以按精确目标路径替换模板的 `[configuration]` 项。配置正文不求值，现场从已核验的发行目录只读挂载。显式 `health` 写入 Compose。省略时，制作端检查 Docker 的 `Config.Healthcheck` 或 Podman 的顶层 `Healthcheck`，让引擎执行镜像自带的检查。没有可用命令时拒绝制作。
 
 ### 应用绑定与健康检查
 
 安装包应用的入口和环境值保留包内配置，Containerizer 不注入或改写 --urls。默认健康命令为 ["CMD-SHELL","kill -0 1"]；应用组件可以用 health 提供以 CMD 或 CMD-SHELL 开头的 JSON 命令数组。只执行明确声明的检查；指标、OTLP 导出及 gRPC 反射均不自动视为业务健康检查。
 
-ApplicationBindings 消费已校验的根 .bindings。每项 ServicePlan.Bindings 保存 owner、身份、别名、原始端点、直接发布模式和选定的代理连接。publish!<binding-id-or-alias> 接受 auto、none 或分号分隔的 transport://字面主机:端口。选择器必须唯一指向一个应用绑定；同时通过 ID 和别名重复覆盖会失败。auto 对已代理绑定只保留内部访问，其余绑定默认按原端口发布到 127.0.0.1。none 取消直接发布但保留代理路由。显式地址必须使用已声明的 TCP/UDP 传输并指向唯一容器端口；包含多个目标端口的绑定需要拆成明确声明。
+`ApplicationPlanner.ConfigureBindings` 读取安装根目录中已校验的 `.bindings`。每项 ServicePlan.Bindings 保存 owner、身份、别名、原始端点、直接发布模式和选定的代理连接。publish!<binding-id-or-alias> 接受 auto、none 或分号分隔的 transport://字面主机:端口。选择器必须唯一指向一个应用绑定；同时通过 ID 和别名重复覆盖会失败。auto 对已代理绑定只保留内部访问，其余绑定默认按原端口发布到 127.0.0.1。none 取消直接发布但保留代理路由。显式地址必须使用已声明的 TCP/UDP 传输并指向唯一容器端口；包含多个目标端口的绑定需要拆成明确声明。
 
 生成的容器网络使用 IPv4。跨容器连接和直接映射因此要求存在 0.0.0.0 声明；同一绑定中符合条件的替代端点可以承担连接。选择保留 scheme、路径及路由选定协议。回环、固定 IP、DNS 和仅 IPv6 的声明不能证明在该网络中可达，需要连接或发布时失败。none 可保留仅内部使用的声明，但不能使经代理的回环后端可达。宿主发布地址可独立使用字面 IPv4 或 IPv6。工具不修改应用配置中的地址。
 
@@ -182,25 +191,62 @@ nginx 主配置按应用 ID 排序 include；资产以只读方式挂载到 conf
 nginx settings 沿用 port=80:18080,443:none。覆盖同时作用于该容器端口的各项已声明传输，因此 TCP 和 QUIC/UDP 可同号。发布要求 IPv4 通配监听，可选 IPv6 通配监听须有一致的站点/默认关系；显式 none 记录在源绑定上。仅通配主机名的 TCP Web 入口需要具体探测名。UDP 保留在 Compose 和交付协议中，不冒充通过 TCP/HTTP 探测。Caddy/haproxy 不消费这套交接资产。
 ### 基础服务
 
+`TemplateCatalog` 在读取参数时保留服务名，并用 `ServiceBuildContext.Reference` 记录目标模板、端口名称、依赖状态、原始 `format`、环境变量名和命令参数位置。`ServicePlanner` 在所有服务完成解析后按服务 ID 查找目标，核对模板并读取对应的容器端口。它只替换运行环境与指定参数位置的值，清单保留原服务名。多个引用共享同一条依赖，随后与静态依赖一起检查循环和安装阶段。草稿中含变量的服务名在制作时解析。
+
+`ServicePlanner` 为使用 `format` 的引用方组件按需创建独立的 Core `TemplateEvaluator`。它使用固定文化区域，关闭命名空间回退和递归求值。唯一的变量来源包含引用方已解析的 `settings` 和本次引用的 `host`、`address`。选择端口时提供数值型 `port`，下一条引用省略端口时移除该变量。引用方的其他引用参数仍以服务名参与求值，结果与参数声明顺序无关。求值失败时报告组件、参数及 Core 错误位置，不输出格式文本或参数值。
+
+规划阶段保留未发布端口的容器端口号。生成交付配置前，制作端移除宿主端口为零的映射，使 `containerizer.json` 与 Compose 记录相同的宿主发布。引用产生的依赖、环境和启动参数参与配置哈希。
+
 `ServiceOptions` 管理环境合并、参数、端口、存储及 Redis/Valkey 持久化/认证命令。`ServiceImagePreparer` 在镜像固定后确认具有模板健康检查或镜像自带健康检查，设置认证环境并解析数字 UID/GID；`ContainerEngine` 保留实际引擎操作。
 
-data-owner 可指定数字 UID:GID 或固定镜像中的账号/组；镜像以 root 入口再降权时仍可明确指定数据账号。持久目录启动前设置归属，同时保留清理标记。RHEL 系列绑定使用私有 SELinux 标签，不通过关闭 SELinux 适配。
+[Consul Server 模板](../templates/consul-server.template)使用 `-bootstrap-expect=1`，通过 `consul operator raft list-peers` 等待选出 Leader，未启用过期读取。[Client 模板](../templates/consul-client.template)将引用的服务名传给 `-retry-join`，不附加 HTTP 端口。Client 通过本机代理执行 `consul catalog nodes` 检查服务目录是否可查询。单查本机成员列表时，尚未连接 Server 的 Client 也能列出自己。
+
+[RocketMQ Broker 模板](../templates/rocketmq-broker.template)检查 Broker 监听端口和内嵌 Proxy 的 Remoting、gRPC 端口。三个端口都可连接时，NameServer 可能还没有路由。健康检查会重试查询，直到 `mqadmin clusterList` 列出本机 Broker 地址。首次成功后在容器私有的 `/dev/shm` 里写入标记，后续只检查端口。只有比 `/proc/1` 更新的标记才有效，即使引擎在重启时保留共享内存，也会重新查询注册状态。健康状态不保证注册持续有效或特定主题能够收发消息。
+
+[Dashboard 模板](../templates/rocketmq-dashboard.template)使用 NameServer 的默认端口和 Broker 的 `remoting` 命名端口，将两个内部地址分别写入环境变量。HTTP 健康检查只验证控制台首页可访问。验证集群连接时，可另行查询 `/cluster/list.query`，检查结果中是否包含预期的 Broker。
+
+data-owner 可指定数字 UID:GID 或固定镜像中的账号/组；镜像以 root 入口再降权时仍可明确指定数据账号。持久目录启动前设置归属，同时保留清理标记。私有绑定挂载请求 SELinux 标签 `Z`，共享目录的写入方和读取方均请求共享标签 `z`。匿名卷不设置标签。目标发行版配置的根字段 `relabel=false` 可省略这些标签，内置 Debian 和 Ubuntu 配置使用此设置。未指定目标时仍请求标签。
+
+`ServiceBuildContext.ApplyData` 将 `data!` 声明转换为 `ServicePlan.Mount`。每个共享目录使用 `<DataRoot>/.shared/<服务名>/<目录名>`，不会改变现有私有数据路径。`Mount.ValidateShares` 在制作和打开归档时核对唯一写入方与所有只读引用。执行器只为写入方创建目录并处理文件归属。读取方使用同一个绝对路径，Compose 禁止自动创建宿主目录。挂载关系参与配置哈希，运行时数据不打入归档，也不参与配置文件校验或权限调整。共享关系不会加入服务调度图。
 
 临时数据使用匿名卷；基础设施启动使用 no-recreate，应用/入口重建时更新相应匿名卷。普通卸载移除本应用容器和临时卷，持久目录另按归属记录管理。
 
+## 发行版配置
+
+`Distribution.Catalog` 从[内置目录](../templates/distributions)和 `source/.containerizer/distributions/<名称>.profile` 读取配置。文件名提供主名称，根字段 `aliases` 提供别名。名称和别名忽略大小写，优先解析内置名称。首次查找项目配置时建立本清单的索引，拒绝名称冲突。`versions` 是必填的逗号分隔列表，按声明顺序取首项为默认版本。显式版本必须在列表内。制作端按规范化的 `名称@版本` 复用结果，现场执行器只消费 JSON。
+
+直接使用 Core Profile 读取文件，禁用导入。节名以空格分层，镜像引用等值中的斜杠保持原义。先应用公共字段，再按键覆盖所选版本的根字段、`release` 和 `bootstrap`。例如 `[versions 10 release]` 可单独替换 `ID`。覆盖节必须对应已声明的版本，不能改写 `aliases` 或 `versions`。每个版本独立使用 Core `TemplateEvaluator`，仅提供 `${version}`，不读取清单、命令行、`.env` 或环境变量。
+
+- `distribution` 约束目标主机并选择引擎依赖。只有 `bootstrap=existing` 可以省略，此时跳过系统版本检查，仍检查 Linux、root、架构、磁盘、端口与所需引擎能力。`[release]` 的键直接使用 `os-release` 的字段名，区分大小写，保留原有大写拼写。其他节的键由 Containerizer 定义。`[release]` 至少包含 `ID` 和 `VERSION_ID`。所有字段逐项匹配，只有 `VERSION_ID` 允许末尾 `.*`，例如 `9.*` 匹配 9 和 9.x。读取 `/etc/os-release`，不存在时读取 `/usr/lib/os-release`。
+- `upstream` 只影响应用包。应用节优先于根级，缺省时按包格式选择。必填字段为 `image`、`format` 和 `manager`。允许的组合是 `deb/apt` 与 `rpm/dnf`。`name` 是可选说明。`runtime=system` 默认使用底图软件源，也可用 `debian/版本`、`ubuntu/版本` 或 `rhel/版本` 选择对应的 .NET 运行时安装流程。
+- `[bootstrap]` 默认 `collection=import`，`engine` 为逗号分隔的候选包名，默认 `docker-ce`，`compose` 默认 `docker-compose-plugin`。集合必须含一个引擎和一个插件，RPM 根依赖也须同时声明两者。`collection=automatic` 使用这两个默认包名，必须提供 Docker 软件源标识 `repository`。收集前在隔离容器中核对底图的系统字段。已有流程无法满足要求时，使用预收集的集合。
+
 ## bootstrap 与交付协议
 
-bootstrap 为目标发行版/架构收集 Docker、Compose 及依赖，记录包名、版本、架构、来源 HTTPS URL、依赖、哈希和长度。Debian/Ubuntu 与 RPM 系列分别使用匹配的包收集脚本。RHEL 不用 Rocky/Alma 包冒充，必须导入经准备的集合。RPM 集合另含 `requirements.txt` 和 `createrepo_c` 生成的 `repodata/`；计划通过 `requirements` 记录根依赖包名，通过 `repository` 记录仓库元数据的相对目录。
+`ManifestFactory` 在清单根字段和命令选项求值后确定 `bootstrap`。未指定模式时，有 `distribution` 则取 `offline`，否则取 `existing`。`upstream`、`imaging` 和制作端引擎均不参与此选择。显式模式优先，缺少 `distribution` 时拒绝 `offline` 和 `online`。计划清单和完成清单都会写入实际模式，回放时沿用该值。
+
+当 `bootstrap=existing` 时，制作端记录 `mode`，仅在指定目标发行版时记录 `profile`，包和根依赖列表为空。此模式跳过导入、缓存和收集。执行器依次检查 Docker 命令、服务版本、Compose 版本和 `docker compose up --help`。任一步失败即停止，不能转入软件包安装。预演创建空白系统，因此在连接外层引擎前拒绝这种容器包。
+
+`alinux@3` 匹配 `ID=alinux`、`VERSION_ID=3`、`ALINUX_MINOR_ID=2104` 和 `PLATFORM_ID=platform:al8`。`anolis@8` 匹配 `ID=anolis` 且 `VERSION_ID` 为 `8` 或以 `8.` 开头的系统。两个配置都通过版本节覆盖与默认版本不同的字段。
+
+`alinux@4` 对应 Alibaba Cloud Linux 4.0.x RPM 版。现场读取 `/etc/os-release`，要求 `ID=alinux`、`VERSION_ID=4`、`ALINUX_MINOR_ID=0` 和 `PLATFORM_ID=platform:alnx4` 同时成立。更新号不参与匹配。目标系统预演使用阿里云的 `alinux4/alinux4` 底图。只有显式选择该 upstream 的应用才使用此底图及其已启用的软件源。
+
+在 `offline` 和 `online` 模式下，bootstrap 为目标发行版和架构准备 Docker、Compose 及依赖，记录包名、版本、架构、来源 HTTPS URL、依赖、哈希和长度。[内置发行版表](../README.zh-Hans.md#内置发行版)列出各配置的收集方式。DEB 收集脚本按发行版代号选择软件源。`BootstrapPackageBuilder` 给两种自动收集脚本传入同一份根依赖列表，包含引擎、Compose、`ca-certificates`、`tar`、`gzip`、`coreutils` 和提供 `findmnt` 的 `util-linux`。传递依赖由 APT 或 DNF 解析。缓存键包含收集命令，列表变更后旧缓存自动失效。需要导入的配置不会尝试其他发行版的软件源。RPM 集合另含 `requirements.txt` 和 `createrepo_c` 生成的 `repodata/`；计划通过 `requirements` 记录根依赖包名，通过 `repository` 记录仓库元数据的相对目录。
 
 显式集合位置为 `source/.containerizer/bootstrap/<distribution>_<architecture>/`，包含 `bootstrap.lock.json` 和 packages。`build/Import-Bootstrap.ps1` 用 Collection、Profile、BaseImageReference、Destination 参数从带 `metadata.tsv` 的集合生成此结构；BaseImageReference 必须是精确 `repository@sha256:...`。导入和缓存均在消费时校验，不因存在锁文件就跳过文件检查。
+
+按发行版配置匹配导入集合中的引擎包名。例如 Amazon Linux 可使用 `docker`，TencentOS Server 可使用 `moby`，openEuler 可使用 `docker-engine`。三者仍须包含 `docker-compose-plugin`。以下以 Alibaba Cloud Linux 为例，使用 `alinux@4_x64` 或 `alinux@4_arm64`，没有匹配的导入时直接失败。原始集合根目录存放 RPM 文件和以下内容。
+
+- `metadata.tsv` 每行六列，依次为文件名、包名、版本、架构、HTTPS 来源地址和依赖描述。列之间用制表符分隔，无标题行。
+- `requirements.txt` 每行一个根包名。集合与根依赖均须包含 `docker-compose-plugin` 以及 `moby`、`docker`、`docker-ce` 三者之一。例如可将 `moby` 和 `docker-compose-plugin` 分两行列出。
+- 对集合目录运行 `createrepo_c` 生成 `repodata/repomd.xml` 和配套索引。导入脚本将根依赖写入锁文件，将包文件、元数据和索引放入 `packages/`。
 
 offline 携带包文件；online 保留同样的锁与元数据，在现场按记录下载并校验，再禁用在线软件源执行本地安装事务。RPM 元数据在两种模式中均随包携带，并纳入容器包完整性校验。执行器将已校验的 RPM 与元数据放入私有缓存仓库，禁用其他仓库，只将根依赖作为 `包名 >= 0` 能力要求交给 DNF；依赖集合是可选候选，不强制逐包安装，已有兼容提供者（如 `coreutils-single`）可继续满足要求。本地仓库不启用 GPG 检查；执行前验证容器包和包文件的 SHA-256 完整性，不启用强制删除或跳过依赖。已有 Docker 时，当前实现检查 daemon、Compose 和命令能力后复用，不按锁逐包重装或自动升级已有引擎。
 
 交付根布局如下；只包含实际需要的可选目录：
 
 ```text
-containerizer                  原生执行器
-zh-Hans/                       本地化资源
+containerizer                  内嵌英文和简体中文资源的原生执行器
 install.sh / uninstall.sh       薄启动入口
 README.md / README.zh-Hans.md   该容器包的操作说明
 name[-tag]@version-arch.container
@@ -213,7 +259,7 @@ config/                        只读运行资产
 migration/                     原始升迁归档及入口
 ```
 
-当前 JSON 协议为 1，属性按模型 camelCase 输出，拒绝未知成员，不保留旧字段别名。包描述和 bootstrap 的完整底图引用叫 `baseImageReference`，布尔属性如 `isInMaintenance`、`isReinstall`、`isExplicitDefault` 直接体现模型语义。
+制作端和执行器统一使用 JSON 协议 1。匹配条件、包管理器和预演镜像保存在 `target`，未限定主机时省略 `distribution`、`target` 和 `bootstrap.profile`。属性按模型 camelCase 输出，拒绝未知成员，不保留旧字段别名。包描述和 bootstrap 的完整底图引用叫 `baseImageReference`，布尔属性如 `isInMaintenance`、`isReinstall`、`isExplicitDefault` 直接体现模型语义。
 
 `containerizer.json` 的哈希是发行内容身份；版本字符串本身不能替代内容身份。Files 列出其他资产的路径、长度、SHA-256；`checksums.sha256` 另包含 JSON 自身的哈希。`SourceHash` 指向内含完成清单。交付打开时检查协议、资产完整性、额外文件、路径、镜像平台、服务身份、Web 依赖关联及挂载约束。校验和用于一致性检测，不是数字签名或来源认证。
 
@@ -228,15 +274,24 @@ Compose 项目名来自规范化 name 加 name 哈希，不包含 tag 或版本�
 | 校验与登记 | 校验交付、Linux/root/发行版/架构、磁盘与端口；检查共享执行器归属/协议能力，持久保存并复验资产，登记原事务 |
 | `PrepareBootstrap` / `PrepareImages` | 准备引擎；离线导入或在线获取固定镜像，核对 ID/平台并设置现场引用 |
 | 维护屏障 | 准备受管目录，先保存 `IsInMaintenance`，再停应用与入口 |
-| `StartInfrastructure` / `CheckLocalInfrastructure` | 首装或普通卸载后重装时启动基础设施；升级时检查既有基础设施健康 |
+| `StartInfrastructure` | 首装或普通卸载后重装时按依赖顺序启动基础服务，每个服务启动前等待其直接依赖健康。升级跳过启动操作 |
+| `CheckLocalInfrastructure` | 普通升迁前检查全部基础服务。显式编排时逐个检查升迁依赖，最后复查全部基础服务 |
 | `ApplyMigration` | 保存尝试记录，调用原升迁入口，成功后再次 check |
 | `ReadyToStart` | --no-start 或既有维护状态下停在此处 |
 | `StartApplications` / `StartIngress` / `CheckHealth` | 依次启动应用、入口并检查健康 |
 | `CommitRelease` | 恢复重启策略、写成功历史及当前发行指针，清除 pending |
 
+制作端和归档读取端共用 `ContainerBundlePlan.Schedule`。它先登记 `provides` 对应的唯一升迁，再遍历服务依赖和按版本排列的升迁。普通服务依赖继承目标最早可启动的位置，`initialized` 还要求提供状态的升迁已经成功。一个服务有多个依赖时取最晚的位置。升迁依赖自身的初始化目标健康，并等待所有更早的升迁。若未声明 `dependencies` 和 `provides`，该升迁隐式依赖全部基础服务。循环依赖诊断列出涉及的服务和升迁序号。
+
+首次安装和重装时，执行器依次启动当前可运行的服务、检查升迁依赖、执行升迁，成功后再启动下一组服务。升级复用已运行的基础服务。恢复时，成功的升迁只复核本地标记，失败的升迁仍须显式重试。执行器不单独保存 `initialized` 标志。
+
+基础服务只能依赖基础服务，缺项、循环及跨阶段的无效基础服务依赖在启动容器前被拒绝。同一服务的重复依赖只检查一次。多个下游共用一个上游时，每个下游启动前都会重新确认上游的当前状态。无依赖的服务启动后可继续启动其他服务，无需先等待自身健康。
+
+`DockerHost.WaitForHealthAsync` 要求容器正在运行且健康状态为 `healthy`，沿用各服务的启动宽限期、检查间隔、重试次数和超时。等待失败会中止当前阶段并阻止后续升迁。`recover` 使用原事务重新检查。显式重启单个基础服务时，在执行重启前检查其直接依赖，检查失败时保留该服务的运行状态。
+
 prepare 在镜像准备后返回 `Prepared`；可能已安装共享执行器及系统依赖，不是纯只读检查。它不进入停机/升迁阶段。再次安装同一已成功发行会检查镜像与健康，不重新执行 SQL。
 
-升级比较 name、distribution、architecture、project、dataRoot；基础设施 ID、image ID/digest、有效配置哈希、bootstrap 包名/版本/哈希集合及根依赖集合必须一致。有效配置涵盖环境、参数、端口、挂载、模板产生的运行字段与配置文件内容。普通卸载再安装也不能绕过这些检查。
+升级比较 name、distribution、architecture、project、dataRoot、包管理器及已记录的系统匹配条件，不能在应用升级时切换到或离开 `existing` 模式。基础设施 ID、image ID/digest、有效配置哈希、bootstrap 包名/版本/哈希集合及根依赖集合必须一致。有效配置涵盖环境、参数、端口、挂载、模板产生的运行字段与配置文件内容。普通卸载再安装也不能绕过这些检查。
 
 ### 维护和失败
 
@@ -276,11 +331,24 @@ TCP 转发通过内部 socat 接到实际宿主发布端口，外层读取真实
 | --- | --- |
 | 源码实现 | 制作端 Windows/Linux 路径处理；Docker/Podman 制作与预演分支；目标 Linux x64/ARM64；发行版接受范围见 README |
 | 自动化验证 | 制作端全部项目目标框架严格构建；两个测试项目；执行器 Linux 测试；配置、缓存、Web、进程取消、安装状态与清理失败路径 |
-| 原生编译 | Linux x64、ARM64 Native AOT 可编译；x64 协议入口可运行；ARM64 编译不代表 ARM64 运行 |
+| 静态执行器 | 在 Alpine、Debian、Ubuntu、Rocky Linux、Alibaba Cloud Linux 3 和 4、Anolis OS 8 的 x64 镜像中用同一文件验证归档校验、子进程、`prepare`、`list` 和 `status`，Docker 与 Compose 使用命令替身。在 Alpine 和 Debian 中另验证 DNS、HTTPS 下载和不受信任证书的拒绝 |
+| ARM64 模拟运行 | 在 Alpine 和 Debian 文件系统中用 QEMU 验证协议、双语诊断和归档校验。使用 QEMU 启动子进程，配合引擎和包管理器命令替身，验证 `prepare`、`list`、`status` 和 HTTPS 证书信任。尚未进行真机验收 |
+| 发行版镜像 | 在[内置发行版](../README.zh-Hans.md#内置发行版)的 x64 镜像中核对包管理器、`os-release` 和 `existing` 包目标条件，运行原生执行器的 `--protocol`、`list` 和中文错误诊断。发行版矩阵的 ARM64 检查限于镜像架构清单和制作计划。引擎安装、应用运行时安装和完整生命周期仍需逐平台验收 |
 | 隔离实际运行 | Windows + rootful Podman 下，Debian 13 x64 的 tar/deb 与 Rocky 9 x64 的 rpm 制作/预演；包含 daemon、Web、离线 bootstrap、隔离 MySQL/对象存储升迁、HTTP/指标访问、端口避让、会话数据隔离及清理 |
+| Consul | 在隔离的 x64 Podman 网络中验证 Leader 选举、Client 加入、服务注册与发现、注销、键值读写，以及重启和重建后的恢复。ARM64 仅核对镜像元数据和清单规划 |
+| RocketMQ | 在隔离的 x64 Podman 网络中验证向 NameServer 注册、查询路由、通过 Remoting 和 gRPC 发送消息，复用数据卷重建 Broker 后读回两条消息。Dashboard 使用默认端口 8082 和自定义容器端口 9191 时均能查询到 Broker 和测试主题。ARM64 仅核对镜像元数据和清单规划 |
+| Canal 与 XXL-JOB | 在隔离的 x64 MySQL 上验证 Canal 的 Binlog Dump 连接、事件指标、表结构历史文件及 XXL-JOB Admin 的数据库连接、控制台和健康接口。未执行实际调度任务 |
+| Elastic 日志链路 | 在 x64 Podman 隔离网络内验证 Filebeat 只读采集、Logstash 转发及 Filebeat 直连两种路径、Elasticsearch HTTPS 证书校验和入库、Kibana 可用状态。另核验制作归档的共享目录与 SELinux 配置，尚未在启用 SELinux 的目标机上验收 |
+| Zipkin | 在 x64 容器中验证健康接口、提交和按 ID 查询追踪数据。以上新增服务的 ARM64 验证限于镜像元数据和规划，XXL-JOB Admin 仅提供 x64 |
+| Alibaba Cloud Linux 4.0.x RPM | x64 发行版镜像中验证系统标识、无 ICU 时的原生执行器协议入口、中英文错误诊断及 Moby 客户端和 Compose 插件命令。验证 `existing`、`offline` 制包及禁用网络的包内仓库 DNF 测试事务。未执行引擎安装或服务启停 |
+| 旧版系统 | 在 Alibaba Cloud Linux 3.2104 和 Anolis OS 8.8、8.10 的 x64 镜像中验证原生执行器协议入口、`list` 和中英文诊断 |
 | 尚无完整目标验收 | 外层 Docker、rootless、其他发行版组合、真实 ARM64、域名 HTTPS 完整应用、独立生产主机及真实业务升迁 |
 
-内置模板的架构列表是输入能力声明，不是每个镜像 tag 的兼容保证。Native AOT 仍有 Linux 系统库依赖；预演底图准备 ICU 等所需库，独立目标也须满足其运行依赖。用专属隔离环境验证软件包事务和生命周期，不把单元测试、交叉编译或共享内核预演描述为生产环境验收。
+[构建环境](../executor/build/setup.sh)使用[公共 Alpine x64 初始化脚本](../../.shared/setup-alpine.sh)和 [Native AOT 发布函数](../../.shared/native-aot.sh)。构建机直接编译 x64 执行器，通过 Alpine 签名仓库准备 ARM64 系统库和头文件。SDK 根据目标 `os-release` 选择 Alpine 工具链，[CMake 配置](../executor/build/openssl.cmake)让 OpenSSL 适配库和最终链接使用同一架构的静态库。ARM64 静态 OpenSSL 交叉编译依赖这项配置，升级 SDK 时须重新验证。
+
+[发布脚本](../executor/build/publish.sh)将 `linux-x64`、`linux-arm64` 映射到对应的 `linux-musl-*` 构建目标。每次发布都使用新的中间目录。脚本检查 ELF 位数、架构和 PIE 标志，发现程序解释器、共享库依赖或 `GLIBC_*` 版本要求时停止交付。工具包为每个架构保留一个执行文件。OpenSSL 等静态库更新后，需要重新构建并交付执行器。HTTPS 仍使用目标环境的证书信任配置。
+
+内置模板的架构列表是输入能力声明，不是每个镜像 tag 的兼容保证。现场执行器采用 .NET 固定区域性模式，独立于系统 ICU。Linux x64 构建会分别在英文和简体中文环境下启动执行器，核对错误退出码和本地化输出。CI 还在 Debian 精简镜像中对同一文件执行 `--protocol` 和 `list`。按 `LC_ALL`、`LC_MESSAGES`、`LANG` 的顺序读取首个非空区域设置，为简体中文选择 `zh-CN` 资源，其他情况使用英文。应用与升迁程序仍有各自的运行依赖。用专属隔离环境验证软件包事务和生命周期，不把单元测试、交叉编译或共享内核预演描述为生产环境验收。
 
 退出码由当前入口保留：0 成功；2 输入；3 平台/能力；4 获取、完整性或执行；5 bootstrap 事务；6 健康；7 升迁、恢复或执行器取消；8 现场锁冲突；9 卸载清理；制作/预演启动取消为 130。具体命令的阶段诊断与残留状态应和退出码一起判断。
 

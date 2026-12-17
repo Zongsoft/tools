@@ -32,22 +32,33 @@ public sealed class MigrationBundle : IDisposable
 {
 	#region 常量定义
 	private const string RUNNER = "Zongsoft.Tools.Migrator.Executor";
+	private const string LOADER = "ld-musl";
+	private const string LIBRARY = ".library";
+	internal const UnixFileMode MODE_600 = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+	private const UnixFileMode MODE_644 = MODE_600 | UnixFileMode.GroupRead | UnixFileMode.OtherRead;
+	internal const UnixFileMode MODE_755 = MODE_644 | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
 	#endregion
 
 	#region 成员字段
 	private readonly List<Entry> _entries = [];
-	private readonly string _temporary = Path.Combine(Path.GetTempPath(), "zongsoft-migration-" + Guid.NewGuid().ToString("N"));
+	private readonly string _temporary;
 	#endregion
 
 	#region 构造函数
-	private MigrationBundle() => Directory.CreateDirectory(_temporary);
+	private MigrationBundle(MigrationPlan plan)
+	{
+		this.Runtime = plan.Runtime;
+		this.Fingerprint = plan.Fingerprint();
+		_temporary = Directory.CreateTempSubdirectory("zongsoft-migration-").FullName;
+	}
 	#endregion
 
 	#region 公共属性
 	/// <summary>获取生成文件的只读视图；文件只在本对象释放前有效。</summary>
 	public IReadOnlyList<Entry> Entries => _entries;
-	public string Runtime { get; private set; }
-	public string Fingerprint { get; private set; }
+	public string Runtime { get; }
+	public string Fingerprint { get; }
+	internal bool IsWindows => this.Runtime == "win-x64";
 	#endregion
 
 	#region 公共方法
@@ -59,23 +70,31 @@ public sealed class MigrationBundle : IDisposable
 	public static MigrationBundle Build(MigrationPlan plan, string defaultStateDirectory, string runtimeDirectory = null)
 	{
 		plan.Validate();
-		var bundle = new MigrationBundle { Runtime = plan.Runtime, Fingerprint = plan.Fingerprint() };
+		var bundle = new MigrationBundle(plan);
 
 		try
 		{
-			bundle.AddRuntime(plan.Runtime, runtimeDirectory ?? GetRuntimeDirectory());
-			foreach(var script in plan.Steps.SelectMany(step => step.Scripts))
-				bundle.AddText(script.Path, script.Content, Utility.Unix.Mode644, false);
+			bundle.AddRuntime(runtimeDirectory ?? GetRuntimeDirectory());
 
-			bundle.AddText("migration.json", plan.Serialize(), UnixFileMode.UserRead | UnixFileMode.UserWrite);
-			bundle.AddText("id", plan.Fingerprint(), Utility.Unix.Mode644);
-			var windows = plan.Runtime == "win-x64";
-			bundle.AddText("migrate." + (windows ? "cmd" : "sh"), windows ? CreateWindowsEntry() : CreateUnixEntry(defaultStateDirectory), Utility.Unix.Mode755, false);
+			foreach(var script in plan.Steps.SelectMany(step => step.Scripts))
+				bundle.AddText(script.Path, script.Content, MODE_644, false);
+
+			bundle.AddText("migration.json", plan.Serialize(), MODE_600);
+			bundle.AddText("id", bundle.Fingerprint, MODE_644);
+
+			if(bundle.IsWindows)
+				bundle.AddText("migrate.cmd", CreateWindowsEntry(), MODE_755, false);
+			else
+				bundle.AddText("migrate.sh", bundle.CreateUnixEntry(defaultStateDirectory), MODE_755, false);
+
 			return bundle;
 		}
 		catch { bundle.Dispose(); throw; }
 	}
 
+	// Shell 的命令替换会丢弃末尾换行，先检查字节数再比较指纹。
+	internal string GetUnixMarkerCheck(string path) =>
+		$$"""[ -f "{{path}}" ] && [ "$(wc -c < "{{path}}")" -eq {{this.Fingerprint.Length}} ] && [ "$(cat "{{path}}")" = '{{this.Fingerprint}}' ]""";
 	#endregion
 
 	#region 私有方法
@@ -85,17 +104,32 @@ public sealed class MigrationBundle : IDisposable
 		return Directory.Exists(directory) ? directory : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", ".migrator"));
 	}
 
-	private void AddRuntime(string runtime, string directory)
+	private void AddRuntime(string directory)
 	{
-		directory = Path.Combine(directory, runtime);
-		var runner = RUNNER + (runtime == "win-x64" ? ".exe" : "");
-		var executable = Path.Combine(directory, runner);
+		directory = Path.Combine(directory, this.Runtime);
+		var runner = this.IsWindows ? RUNNER + ".exe" : RUNNER;
+		Validate(directory, runner, this.Runtime);
 
-		if(!File.Exists(executable))
-			throw new FileNotFoundException(Properties.Resources.MigrationRuntimeMissing_Message, executable);
+		if(!this.IsWindows)
+			Validate(directory, LOADER, this.Runtime);
 
-		using(var stream = File.OpenRead(executable))
+		foreach(var path in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories).OrderBy(path => path, StringComparer.Ordinal))
 		{
+			if(Path.GetExtension(path).ToLowerInvariant() is ".pdb" or ".dbg" or ".dwo" or ".lib" or ".exp")
+				continue;
+
+			var relative = Path.GetRelativePath(directory, path).Replace('\\', '/');
+			this.AddFile(path, $"{LIBRARY}/{relative}", relative == runner || relative == LOADER ? MODE_755 : MODE_644);
+		}
+
+		static void Validate(string directory, string name, string runtime)
+		{
+			var executable = Path.Combine(directory, name);
+
+			if(!File.Exists(executable))
+				throw new FileNotFoundException(Properties.Resources.MigrationRuntimeMissing_Message, executable);
+
+			using var stream = File.OpenRead(executable);
 			using var reader = new BinaryReader(stream);
 			var valid = false;
 
@@ -121,23 +155,14 @@ public sealed class MigrationBundle : IDisposable
 			}
 
 			if(!valid)
-				throw new InvalidDataException(string.Format(Properties.Resources.MigrationRuntimeInvalid_Message, runner, runtime));
-		}
-
-		foreach(var path in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories).OrderBy(path => path, StringComparer.Ordinal))
-		{
-			if(Path.GetExtension(path).ToLowerInvariant() is ".pdb" or ".dbg" or ".dwo" or ".lib" or ".exp")
-				continue;
-
-			var relative = Path.GetRelativePath(directory, path).Replace('\\', '/');
-			this.AddFile(path, relative, relative == runner ? Utility.Unix.Mode755 : Utility.Unix.Mode644);
+				throw new InvalidDataException(string.Format(Properties.Resources.MigrationRuntimeInvalid_Message, name, runtime));
 		}
 	}
 
 	private void AddFile(string path, string name, UnixFileMode mode)
 	{
 		var file = new FileInfo(path);
-		_entries.Add(new(path, name, file.Length, Utility.Unix.GetTimestamp(file.LastWriteTimeUtc), mode));
+		_entries.Add(new(path, name, file.Length, new DateTimeOffset(file.LastWriteTimeUtc).ToUnixTimeSeconds(), mode));
 	}
 
 	private void AddText(string name, string text, UnixFileMode mode, bool normalize = true)
@@ -147,18 +172,23 @@ public sealed class MigrationBundle : IDisposable
 		this.AddFile(path, name, mode);
 	}
 
-	private static string CreateUnixEntry(string state) => ($$"""
+	private string CreateUnixEntry(string state) => ($$"""
 		#!/bin/sh
 		set -eu
 		BASE_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-		STATE_DIR=${2:-{{Quote(state ?? "")}}}
+		STATE_DIR=${2:-{{ShellUtility.QuoteArgument(state)}}}
 		if [ -z "$STATE_DIR" ]; then exit 2; fi
 		if [ "${1:-apply}" = check ]; then
-			if cmp -s "$STATE_DIR/ready" "$BASE_DIR/id"; then exit 0; fi
-			{{MessageScript(() => Properties.Resources.MigrationNotCompleted)}}
+			if {{this.GetUnixMarkerCheck("$STATE_DIR/ready")}} &&
+				{{this.GetUnixMarkerCheck("$BASE_DIR/id")}}; then
+				exit 0
+			fi
+			{{ShellUtility.GetErrorScript(nameof(Properties.Resources.MigrationNotCompleted))}}
 			exit 1
 		fi
-		exec "$BASE_DIR/{{RUNNER}}" "${1:-apply}" "$BASE_DIR/migration.json" "$STATE_DIR"
+		LIBRARY_DIR="$BASE_DIR/{{LIBRARY}}"
+		export ICU_DATA="$LIBRARY_DIR"
+		exec "$LIBRARY_DIR/{{LOADER}}" --library-path "$LIBRARY_DIR" "$LIBRARY_DIR/{{RUNNER}}" "${1:-apply}" "$BASE_DIR/migration.json" "$STATE_DIR"
 		""" + "\n").ReplaceLineEndings("\n");
 
 	private static string CreateWindowsEntry() => ($$"""
@@ -167,33 +197,9 @@ public sealed class MigrationBundle : IDisposable
 		set "ACTION=%~1"
 		if not defined ACTION set "ACTION=apply"
 		if "%~2"=="" exit /b 2
-		"%~dp0{{RUNNER}}.exe" "%ACTION%" "%~dp0migration.json" "%~2"
+		"%~dp0{{LIBRARY}}\{{RUNNER}}.exe" "%ACTION%" "%~dp0migration.json" "%~2"
 		exit /b %errorlevel%
 		""" + "\n").ReplaceLineEndings("\r\n");
-
-	#endregion
-
-	#region 脚本方法
-	internal static string Quote(string value) => "'" + value.Replace("'", "'\"'\"'") + "'";
-	private static string MessageScript(Func<string> message)
-	{
-		var culture = System.Globalization.CultureInfo.CurrentUICulture;
-
-		try
-		{
-			//同步读取两种资源后恢复当前执行上下文，不修改生成资源类的全局 Culture。
-			System.Globalization.CultureInfo.CurrentUICulture = System.Globalization.CultureInfo.GetCultureInfo("zh-Hans");
-			var chinese = message();
-			System.Globalization.CultureInfo.CurrentUICulture = System.Globalization.CultureInfo.InvariantCulture;
-			return $$$$"""
-				case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in
-					zh*) printf '%s\n' {{{{Quote(chinese)}}}} ;;
-					*) printf '%s\n' {{{{Quote(message())}}}} ;;
-				esac >&2
-				""";
-		}
-		finally { System.Globalization.CultureInfo.CurrentUICulture = culture; }
-	}
 	#endregion
 
 	#region 释放资源

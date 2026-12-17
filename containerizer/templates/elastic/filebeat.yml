@@ -1,0 +1,11 @@
+filebeat.inputs:
+  - type: filestream
+    id: shared-logs
+    paths:
+      - "${LOG_PATH}"
+
+output.logstash:
+  hosts: ["${LOGSTASH_HOST}"]
+
+http.enabled: true
+http.host: 127.0.0.1

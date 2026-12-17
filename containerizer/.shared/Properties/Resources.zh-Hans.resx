@@ -13,7 +13,7 @@
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms</value>
   </resheader>
   <data name="ApplicationBuilder.1.Message" xml:space="preserve">
-    <value>安装包需要匹配的发行版系列。</value>
+    <value>应用安装包的格式必须与 upstream 指定的底图配置匹配。</value>
   </data>
   <data name="ApplicationBuilder.10.Message" xml:space="preserve">
     <value>显式运行时约束与 runtimeconfig.json 冲突。</value>
@@ -32,12 +32,6 @@
   </data>
   <data name="ApplicationBuilder.6.Message" xml:space="preserve">
     <value>安装包的 systemd 环境声明不受支持。</value>
-  </data>
-  <data name="ApplicationBuilder.7.Message" xml:space="preserve">
-    <value>安装包监听地址无法转换为容器绑定。</value>
-  </data>
-  <data name="ApplicationBuilder.8.Message" xml:space="preserve">
-    <value>无法从包元数据推导应用健康检查。</value>
   </data>
   <data name="ApplicationBuilder.9.Message" xml:space="preserve">
     <value>入口 runtimeconfig.json 缺失或存在歧义。</value>
@@ -74,12 +68,6 @@
   </data>
   <data name="Arguments.9.Message" xml:space="preserve">
     <value>此命令不接受位置参数。</value>
-  </data>
-  <data name="BootstrapBuilder.1.Message" xml:space="preserve">
-    <value>没有可用的基础镜像配置档。</value>
-  </data>
-  <data name="BootstrapBuilder.2.Message" xml:space="preserve">
-    <value>RHEL bootstrap 需要对应的授权 BaseOS/AppStream 依赖集合，不能使用 UBI/Rocky 包替代。请先导入并验证匹配的 RHEL 配置档。</value>
   </data>
   <data name="BootstrapBuilder.3.Message" xml:space="preserve">
     <value>Bootstrap 包元数据不完整。</value>
@@ -420,9 +408,6 @@
   <data name="Manifest.11.Message" xml:space="preserve">
     <value>nginx 简写与显式组件冲突。</value>
   </data>
-  <data name="Manifest.12.Message" xml:space="preserve">
-    <value>已有清单的有效内容不同：{0}</value>
-  </data>
   <data name="Manifest.13.Message" xml:space="preserve">
     <value>变量求值失败：{0}（{1}）。</value>
   </data>
@@ -609,6 +594,15 @@
   <data name="Selection.PackagePrompt" xml:space="preserve">
     <value>请选择一个安装包序号：</value>
   </data>
+  <data name="ServiceReference.Missing.Message" xml:space="preserve">
+    <value>{0} 的设置 {1} 引用了清单中不存在的服务 {2}。</value>
+  </data>
+  <data name="ServiceReference.Port.Message" xml:space="preserve">
+    <value>{0} 的设置 {1} 引用了服务 {2} 未声明的端口 {3}。</value>
+  </data>
+  <data name="ServiceReference.Template.Message" xml:space="preserve">
+    <value>{0} 的设置 {1} 要求服务 {2} 使用模板 {3}。</value>
+  </data>
   <data name="ServiceSource.1.Message" xml:space="preserve">
     <value>{0} 需要显式受支持模板：{1}</value>
   </data>
@@ -623,9 +617,6 @@
   </data>
   <data name="ServiceSource.13.Message" xml:space="preserve">
     <value>不支持此模板协议版本。</value>
-  </data>
-  <data name="ServiceSource.14.Message" xml:space="preserve">
-    <value>应用配置必须来自安装包。</value>
   </data>
   <data name="ServiceSource.2.Message" xml:space="preserve">
     <value>{0}：未知模板键 {1}。</value>
@@ -655,7 +646,7 @@
     <value>{0}：应用绑定、端口发布或健康检查配置无效（{1}）。</value>
   </data>
   <data name="Manifest.19.Message" xml:space="preserve">
-    <value>无效或未验证的 Linux 发行版配置。</value>
+    <value>请指定目标发行版 distribution。仅当 bootstrap=existing 时可以省略。</value>
   </data>
   <data name="NodeBuilder.Readme" xml:space="preserve">
     <value># {0} {1}
@@ -753,9 +744,6 @@
   </data>
   <data name="Run.Daemon" xml:space="preserve">
     <value>  {0}：内部健康检查通过；请通过日志验证业务行为。</value>
-  </data>
-  <data name="Run.WebMetadata.Message" xml:space="preserve">
-    <value>{0} 缺少 Web 入口元信息；请重新制作容器包后再验证本机 Web 就绪。</value>
   </data>
   <data name="Run.TooManyPorts.Message" xml:space="preserve">
     <value>验证环境声明的发布端口过多。</value>
@@ -861,4 +849,31 @@
   <data name="Web.Plan" xml:space="preserve"><value>  {0} / {1}：{2}；主机名={3}；发布={4}</value></data>
   <data name="Run.WebInterfaces" xml:space="preserve"><value>  本机网卡/端口（局域网可达性未探测；具名站点仍需正确的 Host/SNI）：{0}</value></data>
   <data name="BindingsInvalid.Message" xml:space="preserve"><value>绑定文档在“{0}”处无效（规则：{1}）。</value></data>
+  <data name="BootstrapBuilder.Import.Message" xml:space="preserve">
+    <value>请将匹配的 {1} 依赖集合导入 {0}。目标主机已安装 Docker 和 Compose 时可指定 bootstrap=existing。</value>
+  </data>
+  <data name="DockerHost.ExistingEngine.Message" xml:space="preserve">
+    <value>此容器包要求目标主机已安装 Docker 和 Compose 插件（bootstrap=existing）。</value>
+  </data>
+  <data name="Run.ExistingEngine.Message" xml:space="preserve">
+    <value>本机预演从空白主机开始。请用 bootstrap=offline 或 online 制作带引擎依赖的容器包。</value>
+  </data>
+  <data name="Distribution.Invalid.Message" xml:space="preserve">
+    <value>Linux 发行版配置“{0}”缺失或无效，相关字段为“{1}”。</value>
+  </data>
+  <data name="Distribution.Help" xml:space="preserve">
+    <value>未指定 distribution 时 bootstrap 默认为 existing，指定后默认为 offline。offline 和 online 都需要指定目标发行版。upstream 为应用安装包指定构建底图，默认按包格式选择。</value>
+  </data>
+  <data name="Dependency.Invalid.Message" xml:space="preserve">
+    <value>服务依赖或初始化声明“{0}”无效。</value>
+  </data>
+  <data name="Dependency.Duplicate.Message" xml:space="preserve">
+    <value>多个提供者重复声明了“{0}”。</value>
+  </data>
+  <data name="Dependency.Missing.Message" xml:space="preserve">
+    <value>没有升迁任务提供“{0}”。</value>
+  </data>
+  <data name="Dependency.Override.Message" xml:space="preserve">
+    <value>不能用 --migration 替换已声明依赖或提供状态的升迁任务。</value>
+  </data>
 </root>

@@ -298,7 +298,7 @@ partial class Deployer
 			{
 				Render(operation);
 			}
-			else if(DeploymentUtility.CopyFile(source, operation.Output, this.Overwrite))
+			else if(DeploymentUtility.CopyFile(source, operation.Output, _overwrite))
 			{
 				this.Session.Counter.Success();
 				operation.Status = "Copied";
@@ -315,12 +315,12 @@ partial class Deployer
 		void Render(DeploymentPlan.Operation operation)
 		{
 			var exists = File.Exists(operation.Output);
-			if(exists && this.Overwrite == Overwrite.Never)
+			if(exists && _overwrite == Overwrite.Never)
 			{
 				this.Session.Counter.Skip();
 				operation.Status = "Skipped";
 			}
-			else if(exists && this.Overwrite != Overwrite.Alway && DeploymentSession.Hash(operation.Output) == operation.ContentHash)
+			else if(exists && _overwrite != Overwrite.Alway && DeploymentSession.Hash(operation.Output) == operation.ContentHash)
 			{
 				this.Session.Counter.Skip();
 				operation.Status = "Unchanged";

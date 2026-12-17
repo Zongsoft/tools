@@ -44,10 +44,10 @@ internal sealed partial class RuntimeEnvironmentCache(ContainerEngine engine, st
 	#endregion
 
 	#region 公共方法
-	public async Task<ImagePlan> PrepareAsync(string distribution, string architecture, string runtime, string directory, CancellationToken cancellation)
+	public async Task<ImagePlan> PrepareAsync(Distribution distribution, string architecture, string runtime, string directory, CancellationToken cancellation)
 	{
 		var recipe = GetRecipe(distribution, runtime);
-		var profile = GetProfile(distribution, architecture, runtime);
+		var profile = GetProfile(distribution.Id, architecture, runtime);
 		var root = Path.Combine(cacheRoot ?? BuildStorage.CacheRoot, "runtime", engine.Executable, profile);
 
 		Files.EnsureNoLinks(root);
@@ -55,11 +55,11 @@ internal sealed partial class RuntimeEnvironmentCache(ContainerEngine engine, st
 
 		using var cacheLock = await BuildStorage.AcquireLockAsync(root, cacheRoot, cancellation);
 		using var timing = Utility.MeasureOutput(_output, Properties.Resources.Run_Elapsed, profile);
-		var baselineKey = $"{distribution}/{architecture}";
+		var baselineKey = $"{distribution.Image}/{architecture}";
 
 		if(!_baseImages.TryGetValue(baselineKey, out var baseline))
 		{
-			baseline = await engine.ResolveAsync(BootstrapPackageBuilder.GetBaseImage(distribution), null, null, architecture, cancellation, refresh);
+			baseline = await engine.ResolveAsync(distribution.Image, null, null, architecture, cancellation, refresh);
 			_baseImages.Add(baselineKey, baseline);
 		}
 
@@ -68,10 +68,10 @@ internal sealed partial class RuntimeEnvironmentCache(ContainerEngine engine, st
 
 		Files.EnsureNoLinks(metadata);
 
-		var cached = ReadRecord(metadata, root, signature, runtime);
 		var rebuild = refresh && !_refreshedProfiles.Contains(profile);
+		var cached = rebuild ? null : ReadRecord(metadata, root, signature, runtime);
 
-		if(cached != null && !rebuild)
+		if(cached != null)
 			_output(Utility.FormatOutput(Properties.Resources.RuntimeCache_Hit, profile));
 		else
 		{
@@ -120,21 +120,21 @@ internal sealed partial class RuntimeEnvironmentCache(ContainerEngine engine, st
 		return $"{distribution}-{architecture}-{line}";
 	}
 
-	private static string GetRecipe(string distribution, string runtime) =>
-		$"{GetProbeInstallCommand(distribution, runtime == null || !Distribution.IsDebianFamily(distribution))}{GetRuntimeInstallCommand(distribution, runtime)}rm -rf /tmp/* /var/tmp/* /var/log/* /var/cache/apt/* /var/cache/dnf/*";
+	private static string GetRecipe(Distribution distribution, string runtime) =>
+		$"{GetProbeInstallCommand(distribution, runtime == null || distribution.Format != "deb" || distribution.Runtime == "system")}{GetRuntimeInstallCommand(distribution, runtime)}rm -rf /tmp/* /var/tmp/* /var/log/* /var/cache/apt/* /var/cache/dnf/*";
 
-	private static string GetProbeInstallCommand(string distribution, bool required)
+	private static string GetProbeInstallCommand(Distribution distribution, bool required)
 	{
 		if(!required)
 			return string.Empty;
 
-		if(Distribution.IsDebianFamily(distribution))
+		if(distribution.Format == "deb")
 			return "apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && ";
 
 		return "dnf install -y ca-certificates && (command -v curl >/dev/null 2>&1 || dnf install -y curl-minimal) && ";
 	}
 
-	private static string GetRuntimeInstallCommand(string distribution, string runtime)
+	private static string GetRuntimeInstallCommand(Distribution distribution, string runtime)
 	{
 		if(runtime == null)
 			return string.Empty;
@@ -145,15 +145,18 @@ internal sealed partial class RuntimeEnvironmentCache(ContainerEngine engine, st
 
 		var number = Versioning.Version.Number.Parse(match.Groups[2].Value);
 		var name = $"{match.Groups[1].Value}-{number.Major}.{number.Minor}";
-		var parts = distribution.Split('@');
+		var repository = distribution.Runtime;
 
-		if(distribution == "ubuntu@22.04" && number.Major >= 9)
+		if(repository.StartsWith("ubuntu/", StringComparison.Ordinal) && number.Major >= 9)
 			return $"apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gnupg software-properties-common && add-apt-repository -y ppa:dotnet/backports && apt-get update && apt-get install -y --no-install-recommends {name} && ";
 
-		if(parts[0] is "ubuntu" or "debian")
-			return $"apt-get update && apt-get install -y ca-certificates curl && curl -fsSL https://packages.microsoft.com/config/{parts[0]}/{parts[1]}/packages-microsoft-prod.deb -o /tmp/microsoft.deb && dpkg -i /tmp/microsoft.deb && apt-get update && apt-get install -y --no-install-recommends {name} && ";
+		if(repository == "system")
+			return distribution.Format == "deb" ? $"apt-get install -y --no-install-recommends {name} && " : $"dnf install -y {name} && ";
 
-		return $"rpm --import https://packages.microsoft.com/keys/microsoft.asc && rpm -U https://packages.microsoft.com/config/rhel/9/packages-microsoft-prod.rpm && dnf install -y {name} && ";
+		if(distribution.Format == "deb")
+			return $"apt-get update && apt-get install -y ca-certificates curl && curl -fsSL https://packages.microsoft.com/config/{repository}/packages-microsoft-prod.deb -o /tmp/microsoft.deb && dpkg -i /tmp/microsoft.deb && apt-get update && apt-get install -y --no-install-recommends {name} && ";
+
+		return $"rpm --import https://packages.microsoft.com/keys/microsoft.asc && rpm -U https://packages.microsoft.com/config/{repository}/packages-microsoft-prod.rpm && dnf install -y {name} && ";
 	}
 
 	private async Task<Record> CreateEnvironmentAsync(string root, ImagePlan baseline, string recipe, string signature, string runtime, CancellationToken cancellation)

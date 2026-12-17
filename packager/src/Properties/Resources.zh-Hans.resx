@@ -126,23 +126,14 @@
   <data name="PackageFileAlreadyExists.Message" xml:space="preserve">
     <value>输出文件“{0}”已存在。若要替换它，请添加 --overwrite；也可指定其他 --output 目录。</value>
   </data>
-  <data name="VariableUndefined.Message" xml:space="preserve">
-    <value>在 '{1}' 表达式中的 '{0}' 变量未定义。</value>
-  </data>
   <data name="HostLocateFailed.Message" xml:space="preserve">
     <value>后台宿主程序定位失败。</value>
-  </data>
-  <data name="FileNotExist.Message" xml:space="preserve">
-    <value>指定的 '{0}' 文件不存在。</value>
   </data>
   <data name="PathNotExist.Message" xml:space="preserve">
     <value>指定的 '{0}' 源路径不存在。</value>
   </data>
   <data name="PackageEntryConflicted.Message" xml:space="preserve">
     <value>源文件 ‘{0}’ 与包条目 ‘{1}’ 发生冲突。</value>
-  </data>
-  <data name="InvalidVersion.Message" xml:space="preserve">
-    <value>无效的版本号。</value>
   </data>
   <data name="DirectoryNotExist.Message" xml:space="preserve">
     <value>指定的 '{0}' 目录不存在。</value>
@@ -167,12 +158,6 @@
   </data>
   <data name="MigrationInstallPathFixed" xml:space="preserve">
     <value>升迁安装包使用固定安装路径；请使用 --install-path 重新打包。</value>
-  </data>
-  <data name="MySqlDelimiterInvalid.Message" xml:space="preserve">
-    <value>MySQL DELIMITER 分隔符无效。</value>
-  </data>
-  <data name="SqlServerGoRepeatUnsupported.Message" xml:space="preserve">
-    <value>不支持带重复次数的 GO 批次。</value>
   </data>
   <data name="SourceVersionLoadFailed.Message" xml:space="preserve">
     <value>无法加载源身份文件“{0}”。</value>

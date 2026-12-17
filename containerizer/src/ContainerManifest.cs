@@ -34,8 +34,13 @@ namespace Zongsoft.Tools.Containerizer;
 internal sealed partial class ContainerManifest(bool planning = false)
 {
 	#region 静态字段
-	internal static readonly string[] RootKeys = ["name", "tag", "version", "engine", "stage", "distribution", "architecture", "bootstrap", "imaging", "source", "output", "title", "description"];
-	private static readonly string[] _componentKeys = ["package", "image", "tag", "timestamp", "repository", "size", "digest", "imaging", "settings", "dependences", "template", "identity", "health"];
+	internal static readonly string[] RootKeys = ["name", "tag", "version", "engine", "stage", "distribution", "upstream", "architecture", "bootstrap", "imaging", "source", "output", "title", "description"];
+	private static readonly string[] _componentKeys = ["package", "upstream", "image", "tag", "timestamp", "repository", "size", "digest", "imaging", "settings", "dependences", "dependencies", "template", "identity", "health"];
+	#endregion
+
+	#region 成员字段
+	private Distribution.Catalog _distributions;
+	private ServiceDefaults _defaults = new();
 	#endregion
 
 	#region 公共属性
@@ -43,20 +48,20 @@ internal sealed partial class ContainerManifest(bool planning = false)
 	/// <summary>获取或设置配置值求值时使用的模板评估器。</summary>
 	public TemplateEvaluator Evaluator { get; set; } = Utility.CreateEvaluator();
 	public List<Component> Components { get; } = [];
-	public List<string> Migrations { get; } = [];
+	public List<ContainerBundlePlan.Migration> Migrations { get; } = [];
 	public string InputPath { get; private set; }
 	public string SourceBaseDirectory { get; private set; }
 	public bool IsComplete => this["stage"] == "complete";
 	public bool IsPlanning { get; } = planning;
 	public string InputHash { get; private set; }
-	public ServiceDefaults Defaults { get; private set; } = new();
 	public string this[string key] { get => this.Root.GetValueOrDefault(key); set => this.Root[key] = value; }
-	public string Stem => $"{this["name"]}{(string.IsNullOrEmpty(this["tag"]) ? "" : $"-{this["tag"]}")}@{this["version"]}";
-	public string ReleaseName => $"{this.Stem}-{this["architecture"]}";
+	public string ReleaseName => $"{this["name"]}{(string.IsNullOrEmpty(this["tag"]) ? "" : $"-{this["tag"]}")}@{this["version"]}-{this["architecture"]}";
 	public string ManifestPath => Path.Combine(this["output"], $"{this.ReleaseName}.container");
 	#endregion
 
 	#region 公共方法
+	public Distribution GetDistribution(string value) => (_distributions ??= new(this["source"])).Load(value);
+
 	public string ResolvePath(string path) => Path.GetFullPath(path, this["source"]);
 
 	/// <summary>加载容器清单，并在指令执行前求值指令参数。</summary>
@@ -69,7 +74,7 @@ internal sealed partial class ContainerManifest(bool planning = false)
 		var result = new ContainerManifest(planning) { InputPath = Path.GetFullPath(path), InputHash = Files.Hash(path) };
 		var declarations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-		var migrations = new SortedDictionary<int, string>();
+		var migrations = new SortedDictionary<int, ContainerBundlePlan.Migration>();
 		var profile = Profile.Load(path, Utility.ConfigureDirectiveEvaluation(new ProfileOptions
 		{
 			Directives = { ProfileDirectiveOptions.Import(ProfileDirectiveBehavior.Strict) },
@@ -80,8 +85,31 @@ internal sealed partial class ContainerManifest(bool planning = false)
 		{
 			if(entry.Name.StartsWith("migration#", StringComparison.OrdinalIgnoreCase))
 			{
-				if(!int.TryParse(entry.Name.AsSpan(10), NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number < 1 || !migrations.TryAdd(number, entry.Value))
+				var keys = entry.Name[10..].Split('.', 2);
+				if(!int.TryParse(keys[0], NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number < 1)
 					throw CreateException(entry, Properties.Resources.Manifest_MigrationSequence_Message);
+
+				if(!migrations.TryGetValue(number, out var migration))
+					migrations.Add(number, migration = new());
+
+				var field = keys.Length == 1 ? "" : keys[1].ToLowerInvariant();
+				if(string.IsNullOrWhiteSpace(entry.Value))
+					throw CreateException(entry, Properties.Resources.Manifest_MigrationSequence_Message);
+
+				switch(field)
+				{
+					case "" when keys.Length == 1 && migration.Archive == null:
+						migration.Archive = entry.Value;
+						break;
+					case "dependencies" when migration.Dependencies.Count == 0:
+						migration.Dependencies.AddRange(SplitDependencies(entry.Value));
+						break;
+					case "provides" when migration.Provides.Count == 0:
+						migration.Provides.AddRange(SplitDependencies(entry.Value));
+						break;
+					default:
+						throw CreateException(entry, Properties.Resources.Manifest_MigrationSequence_Message);
+				}
 			}
 			else if(RootKeys.Contains(entry.Name, StringComparer.OrdinalIgnoreCase))
 			{
@@ -93,7 +121,13 @@ internal sealed partial class ContainerManifest(bool planning = false)
 				throw CreateException(entry, string.Format(Properties.Resources.Manifest_UnknownRootKey_Message, entry.Name));
 		}
 
-		result.Migrations.AddRange(migrations.Values);
+		foreach(var pair in migrations)
+		{
+			if(pair.Value.Archive == null)
+				throw new ContainerizationException(2, string.Format(Properties.Resources.Dependency_Invalid_Message, $"migration#{pair.Key}"));
+
+			result.Migrations.Add(pair.Value);
+		}
 
 		foreach(var section in profile.Sections)
 		{
@@ -134,9 +168,9 @@ internal sealed partial class ContainerManifest(bool planning = false)
 
 	public void ApplyDefaults(ServiceDefaults defaults)
 	{
-		this.Defaults = defaults ?? throw new ArgumentNullException(nameof(defaults));
+		_defaults = defaults ?? throw new ArgumentNullException(nameof(defaults));
 		foreach(var component in this.Components)
-			this.Defaults.Apply(component, this.Evaluator);
+			_defaults.Apply(component, this.Evaluator);
 	}
 
 	public void Normalize()
@@ -154,7 +188,7 @@ internal sealed partial class ContainerManifest(bool planning = false)
 		}
 
 		this.NormalizeDependencies();
-		MigrationInput.Validate(this.Migrations, this["architecture"]);
+		MigrationInput.Validate(this.Migrations.Select(migration => migration.Archive).ToArray(), this["architecture"]);
 	}
 
 	public string Prepare(string directory, bool planning = false)
@@ -183,9 +217,11 @@ internal sealed partial class ContainerManifest(bool planning = false)
 		throw new ContainerizationException(2, string.Format(Properties.Resources.Manifest_13_Message, error.Expression, error.Code));
 	}
 
+	internal static string[] SplitDependencies(string value) => value.Split(';', StringSplitOptions.TrimEntries);
+
 	internal static void ValidateIdentity(string value)
 	{
-		if(string.IsNullOrEmpty(value) || !GetIdentityRegex().IsMatch(value) || value.Contains("..", StringComparison.Ordinal))
+		if(!ContainerBundle.IsValidIdentity(value))
 			throw new ContainerizationException(2, Properties.Resources.Manifest_14_Message);
 	}
 
@@ -235,13 +271,15 @@ internal sealed partial class ContainerManifest(bool planning = false)
 			if(key.StartsWith("environment!", StringComparison.OrdinalIgnoreCase))
 				return true;
 			if(key.StartsWith("file!", StringComparison.OrdinalIgnoreCase))
-				return component.IsImage || !component.IsApplication && (component["template"] ?? component.Name) == "nginx";
+				return !component.IsPackage;
+			if(key.StartsWith("data!", StringComparison.OrdinalIgnoreCase))
+				return !component.IsApplication;
 			if(key.StartsWith("publish!", StringComparison.OrdinalIgnoreCase) || key.StartsWith("probe-host!", StringComparison.OrdinalIgnoreCase))
 				return component.IsPackage;
 
 			return key.ToLowerInvariant() switch
 			{
-				"package" or "dependences" => component.IsPackage,
+				"package" or "upstream" or "dependences" => component.IsPackage,
 				"image" => component.IsImage,
 				"health" => component.IsApplication,
 				_ => !component.IsApplication && IsComponentKey(key),
@@ -253,6 +291,7 @@ internal sealed partial class ContainerManifest(bool planning = false)
 	{
 		component["package"] = this.ResolvePath(component["package"]);
 		var metadata = component.ReadPackage();
+		component.ResolveUpstream(this);
 
 		if(metadata.Web != null && !(component["dependences"] ?? "").Split(';', StringSplitOptions.TrimEntries).Any(value => value == "nginx" || value.StartsWith("nginx@", StringComparison.Ordinal)))
 			component["dependences"] = string.IsNullOrEmpty(component["dependences"]) ? "nginx" : component["dependences"] + ";nginx";
@@ -284,17 +323,18 @@ internal sealed partial class ContainerManifest(bool planning = false)
 					throw WebPackage.CreateException(component.Name, ".bindings/sites");
 
 				var existing = this.Components.Concat(additions).FirstOrDefault(item => item.Name.Equals("nginx", StringComparison.OrdinalIgnoreCase));
+				var implicitService = existing == null;
+				existing ??= new() { Name = "nginx" };
 
-				if(existing == null)
+				if(version != null)
 				{
-					existing = new() { Name = "nginx" };
-					if(version != null)
-					{
-						ImageReference.ValidateTag(version);
-						existing["tag"] = version;
-					}
+					ImageReference.ValidateTag(version);
+					existing["tag"] ??= version;
+				}
 
-					this.Defaults.Apply(existing, this.Evaluator);
+				if(implicitService)
+				{
+					_defaults.Apply(existing, this.Evaluator);
 					additions.Add(existing);
 				}
 
@@ -327,7 +367,16 @@ internal sealed partial class ContainerManifest(bool planning = false)
 		}
 
 		for(int index = 0; index < this.Migrations.Count; index++)
-			text.Append("migration#").Append(index + 1).Append('=').AppendLine(GetRelativePath(this["source"], this.Migrations[index]));
+		{
+			var migration = this.Migrations[index];
+			var key = $"migration#{index + 1}";
+			text.Append(key).Append('=').AppendLine(GetRelativePath(this["source"], migration.Archive));
+
+			if(migration.Dependencies.Count > 0)
+				text.Append(key).Append(".dependencies=").AppendLine(string.Join(';', migration.Dependencies));
+			if(migration.Provides.Count > 0)
+				text.Append(key).Append(".provides=").AppendLine(string.Join(';', migration.Provides));
+		}
 
 		foreach(var component in this.Components)
 		{
@@ -346,7 +395,7 @@ internal sealed partial class ContainerManifest(bool planning = false)
 
 	// 生成的路径还会经过模板求值，统一使用目录分隔符 /，避免把 Windows 分隔符当作转义字符。
 	private static string GetRelativePath(string relativeTo, string path) => Path.GetRelativePath(relativeTo, path).Replace(Path.DirectorySeparatorChar, '/');
-	private static bool IsComponentKey(string key) => _componentKeys.Contains(key, StringComparer.OrdinalIgnoreCase) || key.StartsWith("environment!", StringComparison.OrdinalIgnoreCase) || key.StartsWith("file!", StringComparison.OrdinalIgnoreCase) || key.StartsWith("probe-host!", StringComparison.OrdinalIgnoreCase) || key.StartsWith("publish!", StringComparison.OrdinalIgnoreCase);
+	private static bool IsComponentKey(string key) => _componentKeys.Contains(key, StringComparer.OrdinalIgnoreCase) || key.StartsWith("environment!", StringComparison.OrdinalIgnoreCase) || key.StartsWith("file!", StringComparison.OrdinalIgnoreCase) || key.StartsWith("data!", StringComparison.OrdinalIgnoreCase) || key.StartsWith("probe-host!", StringComparison.OrdinalIgnoreCase) || key.StartsWith("publish!", StringComparison.OrdinalIgnoreCase);
 	private string GetImageIdentity(Component component) => Files.HashText(string.Join("\n", component["repository"] ?? "", component["tag"] ?? "", "linux", this["architecture"] ?? ""));
 	private static ContainerizationException CreateException(ProfileItem item, string message) => new(2, string.Format(Properties.Resources.Manifest_16_Message, item.Profile.FilePath, item.LineNumber + 1, message));
 
@@ -381,62 +430,7 @@ internal sealed partial class ContainerManifest(bool planning = false)
 		}
 	}
 
-	[GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*$")]
+	[GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$")]
 	private static partial Regex GetEnvironmentNameRegex();
-
-	[GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9_.-]*$")]
-	private static partial Regex GetIdentityRegex();
-	#endregion
-
-	#region 嵌套类型
-	internal sealed class Component
-	{
-		#region 成员字段
-		private string _packagePath;
-		#endregion
-
-		#region 构造函数
-		public Component() { }
-		public Component(PackageReader.Candidate candidate)
-		{
-			ArgumentNullException.ThrowIfNull(candidate);
-			this.Name = candidate.Package.Name;
-			this["package"] = _packagePath = candidate.Path;
-			this.Package = candidate.Package;
-		}
-		#endregion
-
-		#region 公共属性
-		public string Name { get; init; }
-		public Dictionary<string, string> Values { get; } = new(ComponentKeyComparer.Instance);
-		public PackageReader.Descriptor Package { get; private set; }
-		public string this[string key] { get => this.Values.GetValueOrDefault(key); set => this.Values[key] = value; }
-		public IReadOnlyDictionary<string, string> Settings => ServiceSettings.Parse(this["settings"]);
-		public bool IsApplication => this.IsPackage || this.IsImage;
-		public bool IsPackage => this.Values.ContainsKey("package");
-		public bool IsImage => this.Values.ContainsKey("image");
-		#endregion
-
-		#region 公共方法
-		public PackageReader.Descriptor ReadPackage()
-		{
-			if(this.Package == null || _packagePath != this["package"])
-			{
-				this.Package = PackageReader.Read(this["package"]);
-				_packagePath = this["package"];
-			}
-
-			return this.Package;
-		}
-		#endregion
-	}
-
-	private sealed class ComponentKeyComparer : IEqualityComparer<string>
-	{
-		public static readonly ComponentKeyComparer Instance = new();
-		public bool Equals(string left, string right) => StringComparer.Ordinal.Equals(NormalizeKey(left), NormalizeKey(right));
-		public int GetHashCode(string value) => StringComparer.Ordinal.GetHashCode(NormalizeKey(value));
-		private static string NormalizeKey(string value) => value.StartsWith("file!", StringComparison.OrdinalIgnoreCase) ? "FILE!" + value[5..] : value.ToUpperInvariant();
-	}
 	#endregion
 }

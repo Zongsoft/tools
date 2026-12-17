@@ -509,12 +509,14 @@ public sealed class RunContextTest : IDisposable
 			Name = name,
 			Architecture = "x64",
 			Distribution = "debian@13",
+			Target = new ContainerManifest().GetDistribution("debian@13").Target,
+			Bootstrap = new() { Profile = "debian@13_x64", Packages = [new() { Path = "packages/docker-ce.deb" }] },
 			Project = $"containerizer-{name}-{Files.HashText(name)[..8]}",
 			DataRoot = Installation.Paths.GetDataPath(name),
 		};
 
 		plan.Services.Add(new() { Id = "redis", Image = new() { Id = $"sha256:{new string('a', 64)}", Platform = "linux/amd64", Mode = "online", Reference = $"containerizer/{plan.Project}/redis:fixture" } });
-		string[] files = ["containerizer", "compose.yaml", "install.sh", "uninstall.sh"];
+		string[] files = ["containerizer", "compose.yaml", "install.sh", "uninstall.sh", "packages/docker-ce.deb"];
 
 		foreach(var file in files)
 		{

@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading.Tasks;
 using System.Formats.Tar;
 using System.IO.Compression;
 using System.Collections.Generic;
@@ -166,7 +167,7 @@ public sealed class ContainerManifestTest : IDisposable
 	{
 		var path = this.Write("input.container", "name=example\nmigration#10=ten\nmigration#2=two\n[redis]\n\n[]\ntag=data\n");
 		var manifest = ContainerManifest.Read(path);
-		Assert.Equal(["two", "ten"], manifest.Migrations);
+		Assert.Equal(["two", "ten"], manifest.Migrations.Select(item => item.Archive));
 		Assert.Equal("data", manifest["tag"]);
 	}
 
@@ -186,15 +187,208 @@ public sealed class ContainerManifestTest : IDisposable
 	[InlineData("debian", "debian@13")]
 	[InlineData("debian@12", "debian@12")]
 	[InlineData("redhat", "rhel@9")]
+	[InlineData("REDHAT@9", "rhel@9")]
+	[InlineData("rhel", "rhel@9")]
+	[InlineData("almalinux", "almalinux@9")]
+	[InlineData("alinux", "alinux@4")]
+	[InlineData("ALINUX@4", "alinux@4")]
+	[InlineData("ALINUX@3", "alinux@3")]
 	[InlineData("ubuntu", "ubuntu@22.04")]
-	public void DistributionDefaultsAreFixed(string input, string expected) => Assert.Equal(expected, Distribution.Normalize(input));
+	[InlineData("rocky", "rocky@9")]
+	[InlineData("redhat@10", "rhel@10")]
+	[InlineData("centos", "centos@9")]
+	[InlineData("centos-stream@10", "centos@10")]
+	[InlineData("oracle", "oracle@9")]
+	[InlineData("ol@10", "oracle@10")]
+	[InlineData("oraclelinux", "oracle@9")]
+	[InlineData("amazon", "amazon@2023")]
+	[InlineData("amzn", "amazon@2023")]
+	[InlineData("amazonlinux", "amazon@2023")]
+	[InlineData("tencentos", "tencentos@4")]
+	[InlineData("openEuler", "openeuler@24.03")]
+	[InlineData("anolis", "anolis@23")]
+	[InlineData("anolisos", "anolis@23")]
+	[InlineData("anolisos@8", "anolis@8")]
+	[InlineData("fedora", "fedora@45")]
+	public void DistributionDefaultsAreFixed(string input, string expected) => Assert.Equal(expected, new ContainerManifest().GetDistribution(input).Id);
 
 	[Theory]
+	[InlineData("debian@")]
+	[InlineData("redhat@11")]
+	[InlineData("debian@13@12")]
+	[InlineData("../debian")]
 	[InlineData("debian@11")]
 	[InlineData("debian@14")]
 	[InlineData("rocky@8")]
+	[InlineData("alinux@2")]
+	[InlineData("anolis@7")]
+	[InlineData("fedora@43")]
+	[InlineData("ubuntu@26.10")]
+	[InlineData("amzn@2")]
+	[InlineData("ol@8")]
+	[InlineData("alinux@4.2404")]
+	[InlineData("alinux@9")]
 	[InlineData("ubuntu@latest")]
-	public void UnvalidatedDistributionProfilesFail(string input) => Assert.Throws<ContainerizationException>(() => Distribution.Normalize(input));
+	public void UnvalidatedDistributionProfilesFail(string input) => Assert.Throws<ContainerizationException>(() => new ContainerManifest().GetDistribution(input).Id);
+
+	[Theory]
+	[InlineData("debian", "13")]
+	[InlineData("debian@12", "12")]
+	public void DebianVersionsShareOneTemplate(string input, string version)
+	{
+		var profile = new ContainerManifest().GetDistribution(input);
+		Assert.Equal($"debian@{version}", profile.Id);
+		Assert.Equal($"docker.io/library/debian:{version}", profile.Image);
+		Assert.Equal($"debian/{version}", profile.Runtime);
+		Assert.Equal(version, profile.Target.Release["VERSION_ID"]);
+		Assert.Equal("debian", profile.Repository);
+	}
+
+	[Theory]
+	[InlineData("ubuntu@24.04", "ubuntu", "24.04", "ubuntu")]
+	[InlineData("ubuntu@26.04", "ubuntu", "26.04", "ubuntu")]
+	[InlineData("rocky@10", "rocky", "10.3", "centos")]
+	[InlineData("almalinux@10", "almalinux", "10.3", "centos")]
+	[InlineData("rhel@9", "rhel", "9.9", null)]
+	[InlineData("rhel@10", "rhel", "10.3", null)]
+	[InlineData("centos@9", "centos", "9", "centos")]
+	[InlineData("centos@10", "centos", "10", "centos")]
+	[InlineData("oracle@9", "ol", "9.9", null)]
+	[InlineData("oracle@10", "ol", "10.3", null)]
+	[InlineData("amazon@2023", "amzn", "2023", null)]
+	[InlineData("tencentos@4", "tencentos", "4", null)]
+	[InlineData("openeuler@22.03", "openEuler", "22.03", null)]
+	[InlineData("openeuler@24.03", "openEuler", "24.03", null)]
+	[InlineData("anolis@23", "anolis", "23", null)]
+	[InlineData("anolis@8", "anolis", "8.8", null)]
+	[InlineData("anolis@8", "anolis", "8.10", null)]
+	[InlineData("fedora@44", "fedora", "44", null)]
+	[InlineData("fedora@45", "fedora", "45", null)]
+	public void DistributionProfilesMatchReleaseFieldsAndSelectCollectors(string input, string id, string version, string repository)
+	{
+		var profile = new ContainerManifest().GetDistribution(input);
+		Assert.Equal(input, profile.Id);
+		Assert.Equal(repository, profile.Repository);
+		Assert.Equal(id == "ubuntu" ? "apt" : "dnf", profile.Target.Manager);
+		Assert.DoesNotContain("${", profile.Image, StringComparison.Ordinal);
+
+		var release = ContainerBundlePlan.TargetSystem.ReadRelease([$"ID=\"{id}\"", $"VERSION_ID=\"{version}\""]);
+		Assert.True(profile.Target.Matches(release));
+		release["ID"] = "different";
+		Assert.False(profile.Target.Matches(release));
+		release["ID"] = id;
+		release["VERSION_ID"] = "999";
+		Assert.False(profile.Target.Matches(release));
+	}
+
+	[Theory]
+	[InlineData("alinux@3", "3", "2104", "platform:al8")]
+	[InlineData("alinux@4", "4", "0", "platform:alnx4")]
+	public void AlibabaCloudLinuxMatchesTheRpmEdition(string input, string version, string minor, string platform)
+	{
+		var profile = new ContainerManifest().GetDistribution(input);
+		Assert.False(profile.IsAutomatic);
+		Assert.Equal("dnf", profile.Target.Manager);
+		var release = ContainerBundlePlan.TargetSystem.ReadRelease(["ID=alinux", $"VERSION_ID={version}", $"ALINUX_MINOR_ID={minor}", $"PLATFORM_ID={platform}"]);
+		Assert.True(profile.Target.Matches(release));
+		release["ALINUX_MINOR_ID"] = "2404";
+		Assert.False(profile.Target.Matches(release));
+		release["ALINUX_MINOR_ID"] = minor;
+		release.Remove("PLATFORM_ID");
+		Assert.False(profile.Target.Matches(release));
+	}
+
+	[Theory]
+	[InlineData("alinux@3", "alibaba-cloud-linux-3-registry.cn-hangzhou.cr.aliyuncs.com/alinux3/alinux3:latest")]
+	[InlineData("alinux@4", "alibaba-cloud-linux-4-registry.cn-hangzhou.cr.aliyuncs.com/alinux4/alinux4:latest")]
+	[InlineData("anolis@8", "docker.io/openanolis/anolisos:8")]
+	[InlineData("rhel@9", "registry.access.redhat.com/ubi9/ubi:latest")]
+	[InlineData("rhel@10", "registry.access.redhat.com/ubi10/ubi:latest")]
+	[InlineData("centos@10", "quay.io/centos/centos:stream10")]
+	[InlineData("openeuler@24.03", "docker.io/openeuler/openeuler:24.03-lts-sp4")]
+	[InlineData("tencentos@4", "docker.io/tencentos/tencentos4-minimal:latest")]
+	public void DistributionsSelectPublishedImageTags(string input, string image) => Assert.Equal(image, new ContainerManifest().GetDistribution(input).Image);
+
+	[Fact]
+	public void OnlyFilePathsAreCaseSensitiveInComponentKeys()
+	{
+		var component = new ContainerManifest.Component();
+		component["file!/etc/App.conf"] = "first";
+		component["FILE!/etc/app.conf"] = "second";
+		component["environment!Host"] = "localhost";
+
+		Assert.Equal("first", component["FILE!/etc/App.conf"]);
+		Assert.Equal("second", component["file!/etc/app.conf"]);
+		Assert.Equal("localhost", component["ENVIRONMENT!HOST"]);
+	}
+
+	[Fact]
+	public void VersionOverridesAreScopedToTheSelectedHostOrUpstream()
+	{
+		this.Write(".env", "version=99\n");
+		this.Write(".containerizer/distributions/lab.profile", """
+			name=Lab
+			versions=9,10.1
+			aliases=demo,example
+			format=rpm
+			manager=dnf
+			image=registry.example.com/linux:${version}
+			runtime=rhel/${version}
+
+			[release]
+			ID=lab
+			VERSION_ID=${version}.*
+			VARIANT_ID=server
+
+			[bootstrap]
+			collection=import
+
+			[versions 10.1]
+			image=registry.example.com/next:${version}
+
+			[versions 10.1 release]
+			ID=next
+
+			[versions 10.1 bootstrap]
+			collection=automatic
+			repository=centos
+			""");
+		var manifest = ManifestFactory.Create(CreateContext("redis", "--name:example", "--source:" + _root, "--version:2.5", "--distribution:demo", "--upstream:EXAMPLE@10.1"), planning: true);
+		Assert.Equal("lab@9", manifest["distribution"]);
+		Assert.Equal("lab@10.1", manifest["upstream"]);
+		Assert.Equal("2.5", manifest.Evaluator.Evaluate("${version}"));
+
+		var host = manifest.GetDistribution("lab@9");
+		var upstream = manifest.GetDistribution("lab@10.1");
+		Assert.Same(host, manifest.GetDistribution("DEMO@9"));
+		Assert.Same(upstream, manifest.GetDistribution("example@10.1"));
+		Assert.Equal("registry.example.com/linux:9", host.Image);
+		Assert.Equal("rhel/9", host.Runtime);
+		Assert.Equal("lab", host.Target.Release["ID"]);
+		Assert.Equal("9.*", host.Target.Release["VERSION_ID"]);
+		Assert.False(host.IsAutomatic);
+		Assert.Equal("registry.example.com/next:10.1", upstream.Image);
+		Assert.Equal("rhel/10.1", upstream.Runtime);
+		Assert.Equal("next", upstream.Target.Release["ID"]);
+		Assert.Equal("10.1.*", upstream.Target.Release["VERSION_ID"]);
+		Assert.Equal("server", upstream.Target.Release["VARIANT_ID"]);
+		Assert.True(upstream.IsAutomatic);
+		Assert.Equal("centos", upstream.Repository);
+
+		var file = manifest.Prepare(_root, planning: true);
+		var replay = ManifestFactory.Create(CreateContext(file), make: true);
+		Assert.Equal("lab@9", replay["distribution"]);
+		Assert.Equal("lab@10.1", replay["upstream"]);
+	}
+
+	[Fact]
+	public void ProjectAliasesCannotHideAnotherDistribution()
+	{
+		this.Write(".containerizer/distributions/one.profile", "versions=1\naliases=two\n");
+		this.Write(".containerizer/distributions/two.profile", "versions=1\n");
+		var error = Assert.Throws<ContainerizationException>(() => ManifestFactory.Create(CreateContext("redis", "--name:example", "--source:" + _root, "--distribution:two"), planning: true));
+		Assert.Contains("aliases", error.Message, StringComparison.Ordinal);
+	}
 
 	[Fact]
 	public void ExplicitOverridesPreserveSourceAndPackageSelections()
@@ -250,7 +444,7 @@ public sealed class ContainerManifestTest : IDisposable
 		this.Write("workspace/source/.migration/example(migrate)@1.0_linux-x64.sh", "never executed");
 		var manifest = ManifestFactory.Create(CreateContext(package, "redis", "--name:example", "--distribution:debian", "--source:" + source, "--output:../../releases/delivery", "--version:1.0"), planning: true);
 		manifest.Components.Single(component => component.Name == "redis")["template"] = template;
-		manifest.Migrations.Add(migration);
+		manifest.Migrations.Add(new() { Archive = migration });
 
 		Directory.CreateDirectory(manifest["output"]);
 		var path = manifest.Prepare(manifest["output"], planning: true);
@@ -261,7 +455,114 @@ public sealed class ContainerManifestTest : IDisposable
 		Assert.Equal(Path.Combine(_root, "releases", "delivery"), Path.GetFullPath(restored["output"]));
 		Assert.Equal(Path.GetFullPath(package), restored.Components.Single(component => component.IsApplication)["package"]);
 		Assert.Equal(Path.GetFullPath(template), restored.ResolvePath(restored.Components.Single(component => component.Name == "redis")["template"]));
-		Assert.Equal(Path.GetFullPath(migration), Assert.Single(restored.Migrations));
+		Assert.Equal(Path.GetFullPath(migration), Assert.Single(restored.Migrations).Archive);
+	}
+
+	[Fact]
+	public void PackageProfilesAreIndependentOfTheHostAndSurviveReplay()
+	{
+		var files = new Dictionary<string, string> { [".bindings"] = Encoding.UTF8.GetString(new BindingDocument().Serialize()) };
+		PackageFixtures.Write(Path.Combine(_root, "one.deb"), "one", files);
+		PackageFixtures.Write(Path.Combine(_root, "two.rpm"), "two", files);
+		this.WriteTarPackage("three.tar.gz", "three", "x64");
+		var input = this.Write("mixed.container", "name=example\nversion=1.0\ndistribution=alinux\nbootstrap=existing\noutput=delivery\n[one]\npackage=one.deb\n[two]\npackage=two.rpm\n[three]\npackage=three.tar.gz\n");
+		var manifest = ManifestFactory.Create(CreateContext(input, "--source:" + _root));
+		Assert.Equal(["debian@13", "rocky@9", "debian@13"], manifest.Components.Select(item => item.ResolveUpstream(manifest).Id));
+
+		manifest["upstream"] = "debian@12";
+		Assert.Equal(2, Assert.Throws<ContainerizationException>(manifest.Normalize).Code);
+		manifest.Components[1]["upstream"] = "rocky";
+		manifest.Normalize();
+		this.Save(manifest);
+		var replay = ManifestFactory.Create(CreateContext(manifest.ManifestPath), make: true);
+		Assert.Equal("alinux@4", replay["distribution"]);
+		Assert.Equal(["debian@12", "rocky@9", "debian@12"], replay.Components.Select(item => item.ResolveUpstream(replay).Id));
+	}
+
+	[Fact]
+	public void DirectorySelectionUsesTheUpstreamAndRejectsAmbiguousNativePackages()
+	{
+		var files = new Dictionary<string, string> { [".bindings"] = Encoding.UTF8.GetString(new BindingDocument().Serialize()) };
+		PackageFixtures.Write(Path.Combine(_root, "example.deb"), "example", files);
+		PackageFixtures.Write(Path.Combine(_root, "example.rpm"), "example", files);
+		string[] args = [_root, "--name:example", "--source:" + _root, "--distribution:rocky", "--bootstrap:existing"];
+		Assert.Throws<ContainerizationException>(() => ManifestFactory.Create(CreateContext(args)));
+		var manifest = ManifestFactory.Create(CreateContext([.. args, "--upstream:debian"]));
+		Assert.Equal("deb", Assert.Single(manifest.Components).Package.Format);
+		Assert.Equal("debian@13", manifest["upstream"]);
+	}
+
+	[Theory]
+	[InlineData("", "existing")]
+	[InlineData("distribution=${test_target}", "offline")]
+	[InlineData("distribution=${test_target}\nbootstrap=${test_mode}", "existing")]
+	public void ManifestDeterminesBootstrapAfterEvaluatingVariables(string options, string expected)
+	{
+		this.Write(".env", "test_target=debian\ntest_mode=existing\n");
+		var input = this.Write("service.container", $"name=example\nsource=.\n{options}\n[redis]\n");
+		var manifest = ManifestFactory.Create(CreateContext(input), make: true);
+		Assert.Equal(options.Length == 0 ? null : "debian@13", manifest["distribution"]);
+		Assert.Equal(expected, manifest["bootstrap"]);
+		Assert.Equal("offline", manifest["imaging"]);
+	}
+
+	[Theory]
+	[InlineData("offline")]
+	[InlineData("online")]
+	public void EnginePackagesRequireATargetDistribution(string mode)
+	{
+		var failure = Assert.Throws<ContainerizationException>(() => ManifestFactory.Create(CreateContext("redis", "--source:" + _root, "--name:example", "--bootstrap:" + mode)));
+		Assert.Equal(2, failure.Code);
+
+		var input = this.Write("service.container", $"name=example\nsource=.\nupstream=debian\nbootstrap={mode}\n[redis]\n");
+		var error = Assert.Throws<ContainerizationException>(() => ManifestFactory.Create(CreateContext(input), planning: true));
+		Assert.Equal(2, error.Code);
+		Assert.Contains("distribution", error.Message, StringComparison.OrdinalIgnoreCase);
+	}
+
+	[Theory]
+	[InlineData("[worker]\nimage=example/worker\nupstream=debian")]
+	[InlineData("[redis]\nupstream=debian")]
+	public void OnlyPackagesCanOverrideTheUpstream(string component)
+	{
+		var input = this.Write("invalid.container", "name=example\nbootstrap=existing\n" + component);
+		Assert.Equal(2, Assert.Throws<ContainerizationException>(() => ManifestFactory.Create(CreateContext(input))).Code);
+	}
+
+	[Theory]
+	[InlineData("versions=42", "")]
+	[InlineData("versions=42", "versions=42,")]
+	[InlineData("versions=42", "versions=42,42")]
+	[InlineData("versions=42", "versions=42,../bad")]
+	[InlineData("versions=42", "versions=41")]
+	[InlineData("versions=42", "versions=42\naliases=redhat")]
+	[InlineData("versions=42", "versions=42\naliases=foo,Foo")]
+	[InlineData("versions=42", "versions=42\naliases=bad@42")]
+	[InlineData("collection=import", "collection=import\n[versions 41]\nimage=example.com/local:41")]
+	[InlineData("collection=import", "collection=import\n[versions 42]\nversions=43")]
+	[InlineData("collection=import", "collection=import\n[versions 42 unknown]\nkind=test")]
+	[InlineData("collection=import", "collection=import\n[versions 42 bootstrap]\nengine=bad;echo")]
+	[InlineData("collection=import", "collection=import\n[versions 42 release]\nID=a\nID=b")]
+	[InlineData("collection=import", "collection=import\n[versions/42]\nimage=example.com/local:42")]
+	[InlineData("collection=import", "collection=import\n[versions/42/release]\nID=another")]
+	[InlineData("collection=import", "collection=import\n[versions/42/bootstrap]\nengine=docker")]
+	[InlineData("VERSION_ID=42", "VERSION_ID=${name}")]
+	[InlineData("VERSION_ID=42", "VERSION_ID=${HOME}")]
+	[InlineData("manager=apt", "manager=dnf")]
+	[InlineData("manager=apt", "manager=apt\nrelabel=bad")]
+	[InlineData("manager=apt", "manager=apt\nmanager=apt")]
+	[InlineData("VERSION_ID=42", "VERSION_ID=*")]
+	[InlineData("VERSION_ID=42", "")]
+	[InlineData("image=example.com/local:42", "image=example.com/local:42 RUN echo")]
+	[InlineData("format=deb", "format=deb\nruntime=debian/13 && echo")]
+	[InlineData("format=deb", "format=deb\ncommand=echo")]
+	[InlineData("collection=import", "collection=automatic\nrepository=debian;echo")]
+	public void InvalidDistributionProfilesFailDuringPlanning(string before, string after)
+	{
+		const string PROFILE = "versions=42\nimage=example.com/local:42\nformat=deb\nmanager=apt\n[release]\nID=local\nVERSION_ID=42\n[bootstrap]\ncollection=import\n";
+		this.Write(".containerizer/distributions/local.profile", PROFILE.Replace(before, after, StringComparison.Ordinal));
+		var error = Assert.Throws<ContainerizationException>(() => ManifestFactory.Create(CreateContext("redis", "--name:example", "--source:" + _root, "--distribution:local@42"), planning: true));
+		Assert.Equal(2, error.Code);
 	}
 
 	[Fact]
@@ -280,9 +581,9 @@ public sealed class ContainerManifestTest : IDisposable
 	{
 		var first = this.WriteTarPackage("example@1.0.tar.gz", "example", "x64");
 		this.WriteTarPackage(".packages/example@2.0.tar.gz", "example", "x64");
-		Assert.Equal(first, PackageReader.Select(_root, "example", "debian@13", "x64").Path);
+		Assert.Equal(first, PackageReader.Select(_root, "example", "deb", "x64").Path);
 		this.WriteTarPackage("example@3.0.tar.gz", "example", "x64");
-		Assert.Throws<ContainerizationException>(() => PackageReader.Select(_root, "example", "debian@13", "x64"));
+		Assert.Throws<ContainerizationException>(() => PackageReader.Select(_root, "example", "deb", "x64"));
 	}
 
 	[Theory]
@@ -309,7 +610,7 @@ public sealed class ContainerManifestTest : IDisposable
 	public void SelectedPackageMetadataIsReusedWithinOnePreparation()
 	{
 		var path = this.WriteTarPackage("example.tar.gz", "example", "x64");
-		var candidate = PackageReader.Select(path, "example", "debian@13", "x64");
+		var candidate = PackageReader.Select(path, "example", "deb", "x64");
 		var manifest = new ContainerManifest { ["source"] = _root, ["architecture"] = "x64" };
 		manifest.Components.Add(new(candidate));
 
@@ -327,7 +628,7 @@ public sealed class ContainerManifestTest : IDisposable
 	{
 		var first = this.WriteTarPackage("first.tar.gz", "first", "x64");
 		var second = this.WriteTarPackage("second.tar.gz", "second", "x64");
-		var candidate = PackageReader.Select(first, "example", "debian@13", "x64");
+		var candidate = PackageReader.Select(first, "example", "deb", "x64");
 		var component = new ContainerManifest.Component(candidate) { ["package"] = second };
 		var manifest = new ContainerManifest { ["source"] = _root, ["architecture"] = "x64" };
 		manifest.Components.Add(component);
@@ -360,6 +661,47 @@ public sealed class ContainerManifestTest : IDisposable
 
 
 
+	[Theory]
+	[InlineData("tools", "SAMPLE-QUEUE", "2.4")]
+	[InlineData("tools/net/any", "SAMPLE-QUEUE@stable", "stable")]
+	public async Task PlanDiscoversServicesInTheToolTemplateDirectoryAsync(string location, string argument, string expected)
+	{
+		var directory = Directory.CreateDirectory(Path.Combine(_root, location)).FullName;
+		var assembly = typeof(ContainerManifest).Assembly.Location;
+
+		foreach(var file in Directory.EnumerateFiles(AppContext.BaseDirectory, "*.dll"))
+			File.Copy(file, Path.Combine(directory, Path.GetFileName(file)));
+
+		foreach(var extension in new[] { ".deps.json", ".runtimeconfig.json" })
+		{
+			var file = Path.ChangeExtension(assembly, extension);
+			File.Copy(file, Path.Combine(directory, Path.GetFileName(file)));
+		}
+
+		const string TEMPLATE = "version=1\nimage=example.com/services/queue\ntag=2.4\nhealth=[\"CMD\",\"probe\"]\n";
+		this.Write("tools/templates/Sample-Queue.TEMPLATE", TEMPLATE);
+		this.Write("tools/templates/unused.template", "version=invalid");
+		this.Write("tools/templates/invalid name.template", "version=invalid");
+		this.Write("tools/templates/nested/sample-queue.template", "version=invalid");
+		this.Write("source/templates/sample-queue.template", "version=invalid");
+		this.Write("source/templates/local.template", TEMPLATE);
+
+		var source = Path.Combine(_root, "source");
+		var runner = new ProcessRunner();
+		var host = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
+		var tool = Path.Combine(directory, Path.GetFileName(assembly));
+		var result = await runner.RunAsync(host, [tool, "plan", argument, "--name:example", "--version:1.0"], source, TestContext.Current.CancellationToken);
+		Assert.True(result.ExitCode == 0, result.Error + result.Output);
+
+		var component = Assert.Single(ContainerManifest.Read(Assert.Single(Directory.GetFiles(source, "*.container"))).Components);
+		Assert.Equal("sample-queue", component.Name);
+		Assert.Equal(expected, component["tag"]);
+		Assert.Equal("example.com/services/queue", component["repository"]);
+
+		result = await runner.RunAsync(host, [tool, "plan", "local", "--name:local", "--version:1.0"], source, TestContext.Current.CancellationToken);
+		Assert.NotEqual(0, result.ExitCode);
+	}
+
 	[Fact]
 	public void AllBuiltinTemplatesParseWithoutUnknownProtocolFields()
 	{
@@ -371,12 +713,13 @@ public sealed class ContainerManifestTest : IDisposable
 		foreach(var path in Directory.EnumerateFiles(Path.GetDirectoryName(TemplateCatalog.Find("redis.template")), "*.template"))
 		{
 			var name = Path.GetFileNameWithoutExtension(path);
+			Assert.True(TemplateCatalog.Contains(name), name);
 			var component = new ContainerManifest.Component { Name = name };
-			component["template"] = name;
 			var source = TemplateCatalog.Read(component, manifest);
-			Assert.Equal(name, source.Plan.Id);
+			Assert.Equal(name.ToLowerInvariant(), source.Plan.Id);
 			Assert.NotEmpty(source.Plan.Health.Test);
-			Assert.NotEmpty(source.ImageRepository);
+			Assert.NotEmpty(source.Plan.Image.Repository);
+			Assert.NotEmpty(source.Plan.Image.SourceTag);
 		}
 	}
 

@@ -42,6 +42,19 @@ internal static class Program
 			return arguments.Length == 0 ? 2 : 0;
 		}
 
+		// Invariant globalization does not infer the UI language from the POSIX locale.
+		foreach(var variable in new[] { "LC_ALL", "LC_MESSAGES", "LANG" })
+		{
+			var locale = Environment.GetEnvironmentVariable(variable);
+			if(string.IsNullOrWhiteSpace(locale))
+				continue;
+
+			if(locale.Split('.', '@')[0].Replace('_', '-').ToLowerInvariant() is "zh" or "zh-cn" or "zh-sg" or "zh-hans" or "zh-hans-cn" or "zh-hans-sg")
+				Properties.Resources.Culture = System.Globalization.CultureInfo.GetCultureInfo("zh-CN");
+
+			break;
+		}
+
 		using var cancellation = new CancellationTokenSource();
 		Console.CancelKeyPress += OnCancel;
 

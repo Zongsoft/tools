@@ -520,7 +520,7 @@ public sealed partial class MigrateCommandTest
 		arguments.Add("--output=out with spaces");
 		arguments.Add("--title=Release Candidate");
 		arguments.Add("db.migration");
-		var line = CommandLine.Parse(Program.GetCommandLine(arguments.Skip(1).ToArray()))[0];
+		var line = CommandLine.Parse(Utility.FormatCommand("migrate", arguments.Skip(1).ToArray()))[0];
 		Assert.Equal("out with spaces", Assert.Single(line.Options, option => option.Name == "output").Value);
 		Assert.Equal("Release Candidate", Assert.Single(line.Options, option => option.Name == "title").Value);
 		var previousOverwrite = Environment.GetEnvironmentVariable("overwrite");

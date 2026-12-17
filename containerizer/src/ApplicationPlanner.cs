@@ -26,7 +26,7 @@ using Zongsoft.Tools.Containerizer.Protocol;
 
 namespace Zongsoft.Tools.Containerizer;
 
-internal static class ApplicationPlanner
+internal static partial class ApplicationPlanner
 {
 	#region 公共方法
 	public static ServiceBuildContext Create(ContainerManifest.Component component, ContainerManifest manifest)
@@ -49,10 +49,10 @@ internal static class ApplicationPlanner
 		else
 		{
 			ResolveEntry(component.ReadPackage(), source);
-			ApplicationBindings.Configure(source, manifest);
+			ConfigureBindings(source, manifest);
 		}
 
-		ApplicationHealth.Configure(source);
+		ConfigureHealth(source);
 
 		return source;
 	}
@@ -134,5 +134,36 @@ internal static class ApplicationPlanner
 			source.Plan.StopSignal = signal[1];
 	}
 
+	private static void ConfigureHealth(ServiceBuildContext source)
+	{
+		var text = source.Component["health"];
+		if(text == null)
+		{
+			if(!source.Component.IsImage)
+				source.Plan.Health.Test = ["CMD-SHELL", "kill -0 1"];
+
+			return;
+		}
+
+		try
+		{
+			var command = JsonSerializer.Deserialize(text, ProtocolJson.Default.StringArray);
+			if(!IsValid(command))
+				throw CreateException(source, "health");
+
+			source.Plan.Health.Test = command;
+		}
+		catch(JsonException)
+		{
+			throw CreateException(source, "health");
+		}
+
+		static bool IsValid(string[] command) =>
+			command is ["CMD", _, ..] or ["CMD-SHELL", _] &&
+			!string.IsNullOrWhiteSpace(command[1]) && !Array.Exists(command, value => value == null);
+	}
+
+	private static ContainerizationException CreateException(ServiceBuildContext source, string field) =>
+		new(2, string.Format(Properties.Resources.ApplicationHealth_Invalid_Message, source.Plan.Id, field));
 	#endregion
 }

@@ -65,6 +65,13 @@ public static class NugetUtility
 	/// <param name="evaluator">接收默认包源、用户目录及包缓存目录的部署变量。</param>
 	public static void Initialize(TemplateEvaluator evaluator)
 	{
+		if(OperatingSystem.IsWindows())
+		{
+			NormalizePath(USERPROFILE_ENVIRONMENT);
+			NormalizePath(NUGET_SERVER_ENVIRONMENT);
+			NormalizePath(NUGET_PACKAGES_ENVIRONMENT);
+		}
+
 		if(!evaluator.TryGetVariable(NUGET_SERVER_ENVIRONMENT, out _))
 			evaluator.SetVariable(NUGET_SERVER_ENVIRONMENT, NUGET_SERVER_URL);
 
@@ -73,6 +80,13 @@ public static class NugetUtility
 
 		if(!evaluator.TryGetOption(NUGET_PACKAGES_ENVIRONMENT, out var directory) || string.IsNullOrWhiteSpace(directory))
 			evaluator.SetVariable(NUGET_PACKAGES_ENVIRONMENT, DEFAULT_PACKAGES_DIRECTORY);
+
+		// Windows 路径中的反斜杠不能作为模板转义符解析。显式模板保留其转义规则。
+		void NormalizePath(string name)
+		{
+			if(evaluator.TryGetVariable(name, out var value) && value is string path && path.Contains('\\') && !path.Contains("${", StringComparison.Ordinal))
+				evaluator.SetVariable(name, path.Replace('\\', '/'));
+		}
 	}
 	#endregion
 
@@ -96,7 +110,7 @@ public static class NugetUtility
 	{
 		var directory = evaluator.GetOption(NUGET_PACKAGES_ENVIRONMENT);
 		if(string.IsNullOrEmpty(directory))
-			directory = evaluator.Evaluate(DEFAULT_PACKAGES_DIRECTORY);
+			directory = DEFAULT_PACKAGES_DIRECTORY;
 		return Path.GetFullPath(directory, evaluator.GetOption(Deployer.SOURCE_OPTION) ?? Environment.CurrentDirectory);
 	}
 

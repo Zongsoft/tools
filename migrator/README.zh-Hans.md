@@ -73,7 +73,7 @@ dotnet-migrate --name:<名称> --platform:<平台> [选项...] <输入.migration
 
 至少一个位置参数；每个参数支持变量、通配符及 `;`/`|` 列表。路径按参数位置展开，各模式按固定前缀下的相对路径 Ordinal 排序。缺失路径逐项警告，全缺失或无任务则失败；存在但无效的输入仍报错。只接受 `.migration`（INI 内容），导入同样检查扩展名；参数使用 `.ini`。SQL 内容和 `text:` 字面文本不展开变量。摘要与描述的文件相对当前目录。
 
-> - Linux 支持 glibc x64/arm64；
+> - Linux 只需按 CPU 选择 `x64` 或 `arm64`。同一架构的归档可用于 glibc 系统和 Alpine 等 musl 系统。请通过生成的脚本启动，以使用[随包的加载器、运行库和 ICU 数据](docs/implementation.zh-Hans.md#native-aot-构建脚本)。精简系统需提供 `sh`、`tar`、`gzip` 和 `mktemp`、`dirname`、`wc`、`cat`、`rm` 等基本命令行工具。TLS 连接使用目标环境信任的 CA 证书。
 > - Windows 规范化为 win，仅支持 x64。
 > - Unix 必须指定具体系统，osx/xos/macos 尚无运行器，均不生成产物。
 
@@ -81,7 +81,7 @@ dotnet-migrate --name:<名称> --platform:<平台> [选项...] <输入.migration
 
 hosting 根目录的 `migrate.cmd` 是交互入口：默认名称 `zongsoft`、平台 `linux`、架构 `x64`、方案 `default`，Edition 可空，但必须输入版本号、版本文件或目录。首次路径留空选择 `.deploy/${scheme}/migration/${version}/*.migration`；输入文件名时自动加上该目录，有目录分隔符的路径按工作目录定位。可连续输入多个文件，之后留空结束；裸 `*` 不接受，使用 `*.migration`。脚本自行切换到 hosting 根目录，所以其 `.env` 变量作用域与上例相同。
 
-上例生成 `.migration/zongsoft(migrate)@1.0.0_linux-x64.tar.gz` 和同名 `.sh`。当前默认输入包含 MySQL SQL 和 Amazon S3 桶定义，连接参数使用 `.deploy/default/migration/` 中的 `.ini`。归档内的计划、内部入口和原生执行器直接位于根部，SQL 在 `.artifacts/mysql/`；hosting 的输出目录 `.migration/` 不会作为归档内层目录。只制作时不连接目标服务，源版本文件不回写；脚本不覆盖已有同名产物，覆盖需直接调用工具并指定 `--overwrite`。
+上例生成 `.migration/zongsoft(migrate)@1.0.0_linux-x64.tar.gz` 和同名 `.sh`。当前默认输入包含 MySQL SQL 和 Amazon S3 桶定义，连接参数使用 `.deploy/default/migration/` 中的 `.ini`。归档根目录存放计划、指纹和内部入口。执行器及其依赖在 `.library/`，SQL 在 `.artifacts/mysql/`。只制作时不连接目标服务，源版本文件不回写；脚本不覆盖已有同名产物，覆盖需直接调用工具并指定 `--overwrite`。
 
 制作完成后，在宿主 `pack.cmd` 的升迁提示中填写 `zongsoft`，打包器会沿源目录祖先链查找配套产物；名称独立于宿主名称，但 Edition、版本及 RID 必须与安装包匹配。Windows x64 的升迁包可以独立使用；当前安装包集成使用 Linux x64/arm64 产物。安装包只把归档和外部脚本收纳到安装根 `.migration/`，执行时解压到独立临时目录。默认持久状态目录是启动脚本旁的 `.migration/<升迁名称>/`，它独立于归档布局；安装包调用时则显式传入 `/var/lib/<包名>/packager`。完整脚本流程见 [hosting README](https://github.com/Zongsoft/hosting/blob/main/README.zh-Hans.md#安装包与升迁包)。
 
@@ -448,7 +448,9 @@ MySQL 连接始终开启 `AllowUserVariables=true`，支持同一会话里的 `S
 .migration/zongsoft(migrate)@1.0.0_linux-x64.sh
 ```
 
-归档根目录包含 `migration.json`、`id`、`migrate.sh`（Windows 为 `migrate.cmd`）、原生执行器及其依赖；SQL 批次位于 `.artifacts/<provider>/`。外部不再套 `.migration/` 目录。启动脚本直接解压到独立临时目录，执行结束后清理；持久状态目录独立于归档内部布局。两个输出先暂存再发布；替换已有文件须指定 --overwrite，发布失败会恢复原输出。
+归档根目录只有三个文件，分别是计划 `migration.json`、指纹 `id` 和内部入口 `migrate.sh`（Windows 为 `migrate.cmd`）。`.library/` 存放原生执行器及其依赖，`.artifacts/<provider>/` 存放 SQL 批次。手动解压或复制时请保留这些隐藏目录。
+
+启动脚本直接解压到独立临时目录，执行结束后清理；持久状态目录独立于归档内部布局。两个输出先暂存再发布；替换已有文件须指定 --overwrite，发布失败会恢复原输出。
 
 > 🚨 注意：固定值和 `${...}` 的求值结果会写入归档。需要在目标机提供的凭据请使用 `@{...}`，并限制归档和执行环境的访问权限。
 
@@ -520,7 +522,7 @@ SQL 校验和只用于在外部资源操作之前验证包内文件与当前计�
 
 ## 构建与测试
 
-生成端目标为 .NET 10/11，执行器为 .NET 11 Native AOT。普通 build/test 不启动原生发布。显式 `dotnet cake --compilation Release --target executor` 使用独立 Rocky Linux 9/glibc 2.34 Pod 构建 Linux 双架构，并在 Windows 本机发布 win-x64；缓存和挂载定义见 executor/build/migrator.linux-x64.yaml。工具使用仓库根 `.editorconfig`，Pod 与 CI 将该文件只读挂载到 `/.editorconfig`，并将根 `Directory.Build.props` 和 `Directory.Packages.props` 只读挂载到容器根目录。Linux 发布使用 `-p:ZongsoftGuidelinesSynchronization=` 禁用配置同步。Cake 使用相对 YAML 路径，修改 DNS 或挂载配置后需在无构建运行时重建专用 Pod，不能只 start。原生产物统一位于 `executor/src/bin/<配置>/net11.0/<RID>/publish/`；完整工具包要求同一配置下三个 RID 均已发布。普通构建和独立发布通过文件链接将它们收录到程序目录的 `.migrator/<RID>/`。NuGet 工具包在 `tools/.migrator/<RID>/` 仅保存一份，供两个目标框架共用；生成端在本地 `.migrator/` 目录不存在时定位此共享目录。CI 分别在 Linux、Windows 准备发布目录后汇集制包。日志和符号分别保存在各 RID 目录的 logs/ 与 symbols/，不收录到工具包。
+生成端目标为 .NET 10/11，执行器为 .NET 11 Native AOT。普通 build/test 不启动原生发布。显式 `dotnet cake --compilation Release --target executor` 在独立 Alpine Pod 中构建两个 Linux 架构，并在 Windows 本机发布 win-x64；缓存和挂载定义见 executor/build/migrator.linux-x64.yaml。工具使用仓库根 `.editorconfig`，Pod 与 CI 将该文件和仓库 `.shared` 分别只读挂载到 `/.editorconfig` 和 `/.shared`，并将根 `Directory.Build.props` 和 `Directory.Packages.props` 只读挂载到容器根目录。Linux 发布使用 `-p:ZongsoftGuidelinesSynchronization=` 禁用配置同步。Cake 使用相对 YAML 路径，修改 DNS 或挂载配置后需在无构建运行时重建专用 Pod，不能只 start。原生产物统一位于 `executor/src/bin/<配置>/net11.0/<RID>/publish/`；完整工具包要求同一配置下三个 RID 均已发布。普通构建和独立发布通过文件链接将它们收录到程序目录的 `.migrator/<RID>/`。NuGet 工具包在 `tools/.migrator/<RID>/` 仅保存一份，供两个目标框架共用；生成端在本地 `.migrator/` 目录不存在时定位此共享目录。CI 分别在 Linux、Windows 准备发布目录后汇集制包。日志和符号分别保存在各 RID 目录的 logs/ 与 symbols/，不收录到工具包。
 
 ```powershell
 dotnet build Zongsoft.Tools.Migrator.slnx -p:ZongsoftCodeStyleStrict=true

@@ -109,17 +109,8 @@
   <data name="ParameterUnknown.Message" xml:space="preserve">
     <value>升迁器“{1}”不支持参数“{0}”。</value>
   </data>
-  <data name="TrustServerCertificateUnsupported.Message" xml:space="preserve">
-    <value>仅 mssql 支持 TrustServerCertificate 参数。</value>
-  </data>
   <data name="S3ServerInvalid.Message" xml:space="preserve">
     <value>S3 的 Server 地址无效。</value>
-  </data>
-  <data name="DatabasePathInvalid.Message" xml:space="preserve">
-    <value>Database 必须为目标操作系统的绝对路径。</value>
-  </data>
-  <data name="DatabasePortInvalid.Message" xml:space="preserve">
-    <value>数据库 Port 端口无效。</value>
   </data>
   <data name="ParameterValueInvalid.Message" xml:space="preserve">
     <value>参数“{0}”无效。</value>

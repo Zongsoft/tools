@@ -1,0 +1,13 @@
+version=1
+image=docker.io/openzipkin/zipkin
+tag=3.6.1
+kind=infrastructure
+platforms=x64;arm64
+health=["CMD-SHELL","wget -Y off -qO- http://127.0.0.1:9411/health | grep -q 'UP'"]
+
+[ports]
+default=127.0.0.1:9411:9411
+
+[settings sampling]
+environment=COLLECTOR_SAMPLE_RATE
+default=1.0

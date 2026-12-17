@@ -106,23 +106,14 @@
   <data name="PackageFileAlreadyExists.Message" xml:space="preserve">
     <value>The output file '{0}' already exists. Use --overwrite to replace it, or choose another --output directory.</value>
   </data>
-  <data name="VariableUndefined.Message" xml:space="preserve">
-    <value>The '{0}' variable in the '{1}' expression is undefined.</value>
-  </data>
   <data name="HostLocateFailed.Message" xml:space="preserve">
     <value>The daemon host location failed.</value>
-  </data>
-  <data name="FileNotExist.Message" xml:space="preserve">
-    <value>The '{0}' file does not exist.</value>
   </data>
   <data name="PathNotExist.Message" xml:space="preserve">
     <value>The source path '{0}' does not exist.</value>
   </data>
   <data name="PackageEntryConflicted.Message" xml:space="preserve">
     <value>The source file '{0}' conflicts with an existing package entry '{1}'.</value>
-  </data>
-  <data name="InvalidVersion.Message" xml:space="preserve">
-    <value>The version number is invalid.</value>
   </data>
   <data name="DirectoryNotExist.Message" xml:space="preserve">
     <value>The '{0}' directory does not exist.</value>
@@ -147,12 +138,6 @@
   </data>
   <data name="MigrationInstallPathFixed" xml:space="preserve">
     <value>Migration packages use a fixed installation path; rebuild with --install-path.</value>
-  </data>
-  <data name="MySqlDelimiterInvalid.Message" xml:space="preserve">
-    <value>Invalid MySQL DELIMITER.</value>
-  </data>
-  <data name="SqlServerGoRepeatUnsupported.Message" xml:space="preserve">
-    <value>Repeated GO batches are not supported.</value>
   </data>
   <data name="SourceVersionLoadFailed.Message" xml:space="preserve">
     <value>Cannot load the source identity file "{0}".</value>
