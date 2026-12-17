@@ -280,6 +280,7 @@ internal sealed partial class ContainerManifest(bool planning = false)
 			return key.ToLowerInvariant() switch
 			{
 				"package" or "upstream" or "dependences" => component.IsPackage,
+				"dependencies" => !component.IsPackage,
 				"image" => component.IsImage,
 				"health" => component.IsApplication,
 				_ => !component.IsApplication && IsComponentKey(key),

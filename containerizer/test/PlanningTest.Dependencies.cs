@@ -8,6 +8,68 @@ namespace Zongsoft.Tools.Containerizer.Tests;
 partial class PlanningTest
 {
 	[Fact]
+	public void ImageDependenciesSurvivePlanningAndResolveForwardReferences()
+	{
+		var input = this.Write("input.container", $"""
+			name=demo
+			version=1.0
+			source=.
+			migration#1={this.WriteMigration("1.0")}
+			migration#1.provides=store:initialized
+
+			[api]
+			image=team/api:1
+			dependencies=worker:healthy;store;worker
+
+			[worker]
+			image=team/worker:1
+			dependencies=store:initialized
+
+			[store]
+			template=mysql
+			settings=root-password=test;port=none
+			""");
+		var draft = new ContainerBundleBuilder(new RejectRunner()).Plan(ManifestFactory.Create(CreateContext(input), planning: true));
+		var manifest = ManifestFactory.Create(CreateContext(draft), make: true);
+		var sources = ServicePlanner.Prepare(manifest);
+
+		Assert.Equal("worker:healthy;store;worker", manifest.Components[0]["dependencies"]);
+		Assert.Null(manifest.Components[0]["dependences"]);
+		Assert.Equal(["worker", "store"], sources[0].Plan.Dependencies);
+		Assert.Equal(["store:initialized"], sources[1].Plan.Dependencies);
+		Assert.Null(sources[1].Plan.Health.Test);
+	}
+
+	[Theory]
+	[InlineData("missing", "", "missing")]
+	[InlineData("api", "", "api → api")]
+	[InlineData("worker", "dependencies=api:healthy", "api → worker → api")]
+	[InlineData("worker:ready", "", "worker:ready")]
+	[InlineData("worker:initialized", "", "worker:initialized")]
+	[InlineData("redis:initialized", "", "redis:initialized")]
+	public void InvalidImageDependenciesAreRejectedBeforeWritingTheDraft(string dependency, string worker, string detail)
+	{
+		var input = this.Write("input.container", $"""
+			name=demo
+			version=1.0
+			source=.
+			[api]
+			image=team/api:1
+			dependencies={dependency}
+			[worker]
+			image=team/worker:1
+			{worker}
+			[redis]
+			""");
+		var manifest = ManifestFactory.Create(CreateContext(input), planning: true);
+		var error = Assert.Throws<ContainerizationException>(() => new ContainerBundleBuilder(new RejectRunner()).Plan(manifest));
+
+		Assert.Equal(2, error.Code);
+		Assert.Contains(detail, error.Message);
+		Assert.False(File.Exists(manifest.ManifestPath));
+	}
+
+	[Fact]
 	public void InitializedReferenceRetainsItsPortAndMigrationAcrossReplay()
 	{
 		this.Write("client.template", """

@@ -95,7 +95,9 @@ partial class ContainerBundlePlan
 			{
 				if(!targets.TryGetValue(dependency.Name, out target))
 					throw new ContainerizationException(code, string.Format(Properties.Resources.NodeBuilder_6_Message, dependency.Name));
-				if(GetRank(target.Kind) > GetRank(kind) || dependency.Initialized && target.Kind != "infrastructure")
+				if(dependency.Initialized && target.Kind != "infrastructure")
+					throw new ContainerizationException(code, string.Format(Properties.Resources.Dependency_Invalid_Message, dependency));
+				if(GetRank(target.Kind) > GetRank(kind))
 					throw new ContainerizationException(code, Properties.Resources.NodeBuilder_9_Message);
 
 				int stage = Visit(target);

@@ -116,15 +116,16 @@ partial class InstallationManager
 
 			installation.Status = "ReadyToStart";
 			store.Save(installation);
-
-			if(!suppressStart)
-				await this.ActivateAsync(installation, bundle, cancellation);
 		}
 		catch(Exception exception)
 		{
 			await this.FailAsync(installation, exception, requiresMaintenance);
 			throw;
 		}
+
+		// 激活阶段自行记录失败并进入维护，避免重复停机。
+		if(!suppressStart)
+			await this.ActivateAsync(installation, bundle, cancellation);
 	}
 
 	private async Task PrepareInfrastructureAsync(Installation installation, ContainerBundle bundle, string retry, CancellationToken cancellation)
@@ -170,17 +171,35 @@ partial class InstallationManager
 				return;
 
 			foreach(var service in services)
-			{
-				await this.WaitForDependenciesAsync(bundle, service, cancellation);
-				await host.StartServiceAsync(bundle, service, cancellation);
-			}
+				await this.StartServiceAsync(installation, bundle, service, cancellation);
 		});
 	}
 
-	private async Task WaitForDependenciesAsync(ContainerBundle bundle, ServicePlan service, CancellationToken cancellation)
+	private async Task StartServiceAsync(Installation installation, ContainerBundle bundle, ServicePlan service, CancellationToken cancellation)
 	{
+		await this.WaitForDependenciesAsync(installation, bundle, service, cancellation);
+		await host.StartServiceAsync(bundle, service, cancellation);
+
+		if(service.Kind != "infrastructure")
+			await host.WaitForHealthAsync(bundle, service, cancellation);
+	}
+
+	private async Task WaitForDependenciesAsync(Installation installation, ContainerBundle bundle, ServicePlan service, CancellationToken cancellation)
+	{
+		if(service.Kind == "ingress" || service.Dependencies.Count == 0)
+			return;
+
+		var dependencies = service.Dependencies.Select(value => ServicePlan.Dependency.Parse(value, 4)).ToArray();
+
+		// 安装事务已经执行或复核过升迁，单独启动、重启当前发行时须重新核对初始化标记。
+		if(installation.Pending == null)
+		{
+			foreach(var index in dependencies.Where(item => item.Initialized).Select(item => bundle.Schedule.Providers[item.Name]).Distinct())
+				await this.CheckMigrationAsync(installation, bundle, bundle.Plan.Migrations[index], cancellation);
+		}
+
 		// 每次启动前重新确认直接依赖，避免沿用其他服务启动时的健康状态。
-		foreach(var dependency in service.Dependencies.Select(value => ServicePlan.Dependency.Parse(value, 4).Name).Distinct(StringComparer.Ordinal))
+		foreach(var dependency in dependencies.Select(item => item.Name).Distinct(StringComparer.Ordinal))
 			await host.WaitForHealthAsync(bundle, bundle.Schedule.Services[dependency], cancellation);
 	}
 

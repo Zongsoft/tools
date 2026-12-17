@@ -379,7 +379,13 @@ public sealed class ContainerBundleBuilderTest : IDisposable
 	public async Task ExistingImageCanOverrideHealthAlongsideAPackageAndInfrastructureAsync()
 	{
 		var manifest = this.CreateApplication("podman");
-		manifest.Components.Insert(1, new() { Name = "worker", ["image"] = "team/worker:dev", ["health"] = "[\"CMD\",\"/app/check\"]" });
+		manifest.Components.Insert(1, new()
+		{
+			Name = "worker",
+			["image"] = "team/worker:dev",
+			["health"] = "[\"CMD\",\"/app/check\"]",
+			["dependencies"] = "application:healthy;redis",
+		});
 		var runner = new BuildRunner { ImageHealth = ["NONE"] };
 		var archive = await this.CreateBuilder(runner).BuildAsync(manifest, TestContext.Current.CancellationToken);
 		var directory = Path.Combine(_root, "mixed-images");
@@ -390,10 +396,28 @@ public sealed class ContainerBundleBuilderTest : IDisposable
 		Assert.Null(bundle.Plan.Services[1].Package);
 		Assert.Equal(BuildRunner.WorkerId, bundle.Plan.Services[1].Image.Id);
 		Assert.Equal("images/worker.tar", bundle.Plan.Services[1].Image.Archive);
+		Assert.Equal(["application", "redis"], bundle.Plan.Services[1].Dependencies);
+		Assert.Equal(["application", "redis", "worker"], bundle.Schedule.Services.Keys);
+		Assert.Equal("application:healthy;redis", ContainerManifest.Read(manifest.ManifestPath).Components[1]["dependencies"]);
 		using var compose = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "compose.yaml")));
 		var worker = compose.RootElement.GetProperty("services").GetProperty("worker");
 		Assert.Equal("/app/check", worker.GetProperty("healthcheck").GetProperty("test")[1].GetString());
 		Assert.False(worker.TryGetProperty("entrypoint", out _));
+	}
+
+	[Fact]
+	public async Task ImageDependencyWithoutAHealthCheckFailsBeforePublicationAsync()
+	{
+		var manifest = this.CreateManifest("offline");
+		manifest.Components.Clear();
+		manifest.Components.Add(new() { Name = "api", ["image"] = "team/worker:dev", ["health"] = "[\"CMD\",\"/app/check\"]", ["dependencies"] = "worker" });
+		manifest.Components.Add(new() { Name = "worker", ["image"] = "team/worker:dev" });
+		var runner = new BuildRunner { ImageHealth = ["NONE"] };
+		var failure = await Assert.ThrowsAsync<ContainerizationException>(() => this.CreateBuilder(runner).BuildAsync(manifest, TestContext.Current.CancellationToken));
+
+		Assert.Equal(2, failure.Code);
+		Assert.Contains("worker", failure.Message);
+		Assert.False(File.Exists(manifest.ManifestPath));
 	}
 
 	[Theory]

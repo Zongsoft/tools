@@ -87,10 +87,7 @@ partial class InstallationManager
 				await this.WaitForInfrastructureHealthAsync(bundle, cancellation);
 
 				foreach(var service in bundle.Schedule.Services.Values.Where(service => service.Kind != "infrastructure"))
-				{
-					await host.StartServiceAsync(bundle, service, cancellation);
-					await host.WaitForHealthAsync(bundle, service, cancellation);
-				}
+					await this.StartServiceAsync(installation, bundle, service, cancellation);
 
 				await host.RestoreRestartPoliciesAsync(bundle, cancellation);
 				installation.IsInMaintenance = false;
@@ -118,10 +115,7 @@ partial class InstallationManager
 				await this.ExecutePhaseAsync(installation, kind == "application" ? "StartApplications" : "StartIngress", async () =>
 				{
 					foreach(var service in bundle.Schedule.Services.Values.Where(service => service.Kind == kind))
-					{
-						await host.StartServiceAsync(bundle, service, cancellation);
-						await host.WaitForHealthAsync(bundle, service, cancellation);
-					}
+						await this.StartServiceAsync(installation, bundle, service, cancellation);
 				});
 			}
 
@@ -170,18 +164,7 @@ partial class InstallationManager
 
 		foreach(var service in services)
 		{
-			if(service.Kind == "infrastructure")
-			{
-				foreach(var value in service.Dependencies)
-				{
-					var dependency = ServicePlan.Dependency.Parse(value, 4);
-					if(dependency.Initialized)
-						await this.CheckMigrationAsync(installation, bundle, bundle.Plan.Migrations[bundle.Schedule.Providers[dependency.Name]], cancellation);
-				}
-
-				await this.WaitForDependenciesAsync(bundle, service, cancellation);
-			}
-
+			await this.WaitForDependenciesAsync(installation, bundle, service, cancellation);
 			await host.RestartServiceAsync(bundle, service, cancellation);
 		}
 	}

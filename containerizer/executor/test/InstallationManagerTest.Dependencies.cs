@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 
 using Zongsoft.Tools.Containerizer.Protocol;
@@ -8,6 +9,119 @@ namespace Zongsoft.Tools.Containerizer.Executor.Tests;
 
 partial class InstallationManagerTest
 {
+	[Fact]
+	public async Task ImageApplicationWaitsForCurrentUpstreamHealthBeforeStartingAsync()
+	{
+		var path = this.CreateImageDependencyBundle();
+		var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var checks = 0;
+		_host.CheckingHealth = (service, cancellation) =>
+		{
+			if(service.Id != "worker" || ++checks != 2)
+				return Task.CompletedTask;
+
+			entered.SetResult();
+			return ready.Task.WaitAsync(cancellation);
+		};
+
+		var operation = this.RunAsync("install", path);
+
+		try
+		{
+			await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+			Assert.Equal([
+				"stop", "start:redis", "health:redis", "migration:apply", "migration:check",
+				"health:redis", "health:redis", "health:redis", "start:worker", "health:worker", "health:worker",
+			], _host.Calls);
+		}
+		finally
+		{
+			ready.SetResult();
+		}
+
+		await operation;
+		Assert.Contains("start:web", _host.Calls);
+		Assert.Equal("Installed", _store.Load("example").Status);
+	}
+
+	[Fact]
+	public async Task FailedImageDependencyBlocksActivationAndRecoveryRechecksWithoutReapplyingAsync()
+	{
+		var checks = 0;
+		_host.CheckingHealth = (service, _) => service.Id == "worker" && ++checks == 2 ?
+			throw new ContainerizationException(6, service.Id) : Task.CompletedTask;
+		var error = await Assert.ThrowsAsync<ContainerizationException>(() => this.RunAsync("install", this.CreateImageDependencyBundle()));
+
+		Assert.Equal(6, error.Code);
+		Assert.DoesNotContain("start:web", _host.Calls);
+		var failed = _store.Load("example");
+		Assert.True(failed.IsInMaintenance);
+		Assert.True(failed.Pending.Failed);
+		Assert.Equal("StartApplications", failed.Pending.Phase);
+		Assert.Single(failed.Pending.Events, item => item.Result == "Failed" && item.ExitCode == 6);
+
+		_host.CheckingHealth = null;
+		await this.RunAsync("recover", "--name", "example");
+		Assert.Equal(failed.Pending.Id, _store.Load("example").Pending.Id);
+		Assert.DoesNotContain("start:web", _host.Calls);
+		await this.RunAsync("start", "--name", "example");
+		Assert.Contains("start:web", _host.Calls);
+		Assert.Equal(1, _host.MigrationApplyCount);
+	}
+
+	[Fact]
+	public async Task ImageRestartChecksOnlyDirectDependenciesAndKeepsTheRunningApplicationOnFailureAsync()
+	{
+		await this.RunAsync("install", this.CreateImageDependencyBundle());
+		_host.Calls.Clear();
+		_host.CheckingHealth = (service, _) => throw new ContainerizationException(6, service.Id);
+		var error = await Assert.ThrowsAsync<ContainerizationException>(() => this.RunAsync("restart", "web", "--name", "example"));
+		Assert.Equal(6, error.Code);
+		Assert.Equal(["health:worker"], _host.Calls);
+		Assert.Equal("Installed", _store.Load("example").Status);
+
+		_host.Calls.Clear();
+		_host.CheckingHealth = null;
+		await this.RunAsync("restart", "--name", "example");
+		Assert.Equal(["migration:check", "health:redis", "restart:worker", "health:worker", "restart:web"], _host.Calls);
+	}
+
+	[Theory]
+	[InlineData("start")]
+	[InlineData("restart")]
+	public async Task MissingInitializationRecordBlocksImageApplicationsAsync(string command)
+	{
+		await this.RunAsync("install", this.CreateImageDependencyBundle());
+		var installation = _store.Load("example");
+		installation.Migrations.Clear();
+		_store.Save(installation);
+		_host.Calls.Clear();
+
+		var error = await Assert.ThrowsAsync<ContainerizationException>(() => this.RunAsync(command, "--name", "example"));
+		Assert.Equal(7, error.Code);
+		Assert.DoesNotContain(_host.Calls, call => call.StartsWith("start:", StringComparison.Ordinal) || call.StartsWith("restart:", StringComparison.Ordinal));
+		Assert.Equal(1, _host.MigrationApplyCount);
+	}
+
+	[Theory]
+	[InlineData("web")]
+	[InlineData("web:initialized")]
+	[InlineData("unknown")]
+	[InlineData("redis:ready")]
+	public async Task InvalidImageGraphFailsBeforeHostOperationsAsync(string dependency)
+	{
+		var path = this.CreateImageDependencyBundle();
+		var plan = Files.Load(Path.Combine(path, ContainerBundlePlan.FileName), ProtocolJson.Default.ContainerBundlePlan);
+		plan.Services.Single(service => service.Id == "worker").Dependencies = [dependency];
+		SavePlan(path, plan);
+
+		var failure = await Assert.ThrowsAsync<ContainerizationException>(() => this.RunAsync("install", path));
+		Assert.Equal(4, failure.Code);
+		Assert.Empty(_host.Calls);
+		Assert.Null(_store.Load("example", false));
+	}
+
 	[Fact]
 	public async Task InitializedDependenciesOrderMigrationsAndServicesAsync()
 	{
@@ -127,6 +241,30 @@ partial class InstallationManagerTest
 		Assert.Equal(4, error.Code);
 		Assert.Empty(_host.Calls);
 		Assert.Null(_store.Load("example", false));
+	}
+
+	private string CreateImageDependencyBundle()
+	{
+		var directory = this.CreateBundle("1.0", true);
+		var plan = Files.Load(Path.Combine(directory, ContainerBundlePlan.FileName), ProtocolJson.Default.ContainerBundlePlan);
+		var web = plan.Services.Single(service => service.Id == "web");
+		web.Dependencies.Add("worker");
+		plan.Services.Add(new()
+		{
+			Id = "worker",
+			Kind = "application",
+			Dependencies = ["redis:initialized"],
+			Image = new()
+			{
+				Id = web.Image.Id,
+				Archive = web.Image.Archive,
+				Platform = web.Image.Platform,
+				Reference = $"containerizer/{plan.Project}/worker:locked",
+			},
+		});
+		plan.Migrations[0].Provides.Add("redis:initialized");
+		SavePlan(directory, plan);
+		return directory;
 	}
 
 	private string CreateInitializationBundle(string version = "1.0", bool second = false)

@@ -565,8 +565,8 @@ Root fields are `name`, `tag`, `version`, `engine`, `distribution`, `upstream`, 
 | `template` | Built-in template name or custom template path; defaults to the component name. See the [template reference](docs/templates.md). |
 | `upstream` | Overrides the root build environment for a `package` component only. |
 | `environment!NAME` | Explicit container environment value. An application may override package service values; an infrastructure component must not contradict a parameter mapping. |
-| `dependencies` | Semicolon-separated infrastructure dependencies. Entries accept `service`, `service:healthy` or `service:initialized`. See [Migrations](#migrations). |
-| `dependences` | Application declarations of `nginx[@tag]` or `runtime-*`; runtimes must match the package metadata. This is not a general service dependency list. |
+| `dependencies` | Local startup dependencies for infrastructure services and `image` applications. Separate `component`, `component:healthy` or `infrastructure-service:initialized` entries with semicolons. See [Migrations](#migrations). |
+| `dependences` | Only for `package` components. Declares `nginx[@tag]` or `runtime-*`. Runtimes must match the package metadata. |
 | `probe-host!SITE` | Concrete probe hostname for a Web site that declares only wildcard names. |
 | `file!/absolute/container/path` | Mount a maker-side file read-only for an infrastructure service, managed nginx or an image application. An exact target match replaces a template configuration file. |
 | `data!/absolute/container/path` | An infrastructure service or managed nginx declares a shared directory with `name`. Readers use `service:name`. See [Shared data directories](docs/templates.md#shared-data-directories). |
@@ -599,6 +599,18 @@ dotnet-containerize make .containerized/example@1.0-x64.container
 `plan` checks the manifest and local configuration files, retains tags and leaves the engine untouched. `make` looks for a local image first and resolves a missing name through the registry. Omitting the tag selects `latest`. The container keeps the image’s entrypoint, arguments, working directory and user. `environment!` overrides individual variables. `file!` copies the file unchanged from the final `source` directory and mounts it read-only. Protect bundles containing sensitive files.
 
 Omit `health` if the image already provides a valid `HEALTHCHECK`. An explicit check takes precedence. The build fails if neither exists. Application images always travel in the bundle, even with `imaging=online`.
+
+If a gateway needs to wait until `worker` can accept requests, add this component to the same manifest. The example assumes the gateway image has a built-in health check.
+
+```ini
+[gateway]
+image=team/gateway:release
+dependencies=worker:healthy
+```
+
+`worker` and `worker:healthy` mean the same thing. The target can be another application (`image` or `package`) or an infrastructure service anywhere in the manifest. Choose an upstream health check that reflects readiness to serve requests. If the gateway also needs a database initialized by a [migration](#migrations), use `dependencies=worker:healthy;store:initialized` and declare `migration#1.provides=store:initialized` on the migration.
+
+`plan` rejects missing targets, cycles, invalid states, missing initialization providers and dependencies on managed ingress. Applications still start after all migrations finish and all infrastructure is healthy. The executor rechecks direct dependencies before each gateway start or restart. A failed check blocks the operation. Restarting the gateway alone leaves its upstreams running. Supply connection addresses through application configuration.
 
 **Repeat a build** with the completed manifest and a separate output directory. Its `image` value pins a repository digest or a local image ID, so moving a tag cannot change the selection. You can also supply `repository@sha256:FULL_DIGEST` or `sha256:FULL_LOCAL_ID` directly. The latter must exist on the maker. **Upgrade** by selecting the new image in the source manifest and incrementing the bundle version. When reusing a tag, build or pull its new image locally first.
 

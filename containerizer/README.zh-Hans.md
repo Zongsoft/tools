@@ -565,8 +565,8 @@ settings=port=16379;storage=persistent;persistence=both
 | `template` | 内置模板名称或自定义模板路径；省略时使用组件名。见[模板参考](docs/templates.zh-Hans.md)。 |
 | `upstream` | 仅适用于 `package`，覆盖根级构建环境。 |
 | `environment!NAME` | 显式容器环境值。应用可覆盖包内服务环境；基础服务不得与参数映射的环境值冲突。 |
-| `dependencies` | 基础服务的本机依赖，以分号分隔。每项为 `服务名`、`服务名:healthy` 或 `服务名:initialized`，见[升迁](#升迁)。 |
-| `dependences` | 应用的 `nginx[@tag]` 或 `runtime-*` 声明；运行时须与包内元数据一致。它不是通用服务依赖列表。 |
+| `dependencies` | 基础服务或 `image` 应用的本机启动依赖，以分号分隔。每项为 `组件名`、`组件名:healthy` 或 `基础服务名:initialized`，见[升迁](#升迁)。 |
+| `dependences` | 仅用于 `package` 的 `nginx[@tag]` 或 `runtime-*` 声明。运行时须与包内元数据一致。 |
 | `probe-host!站点名` | 用于仅声明通配域名的 Web 站点的具体探测主机名。 |
 | `file!/容器绝对路径` | 为基础服务、托管 nginx 或镜像应用提供制作端文件，只读挂载。同路径可替换模板自带配置。 |
 | `data!/容器绝对路径` | 基础服务或托管 nginx 用 `目录名` 声明共享目录，其他服务用 `服务名:目录名` 只读挂载。见[共享数据目录](docs/templates.zh-Hans.md#共享数据目录)。 |
@@ -599,6 +599,18 @@ dotnet-containerize make .containerized/example@1.0-x64.container
 `plan` 检查清单和本地配置文件，保留标签，不连接引擎。`make` 优先使用本地同名镜像，找不到时再从仓库获取。省略标签时使用 `latest`。容器沿用镜像的启动命令、参数、工作目录和运行用户。`environment!` 覆盖指定环境变量，`file!` 将相对于最终 `source` 的文件原样打包并只读挂载。文件内容可能包含敏感信息。
 
 如果镜像自带有效的 `HEALTHCHECK`，可以省略 `health`。显式声明的检查优先，两者都没有时制作失败。即使设置 `imaging=online`，应用镜像仍随包交付。
+
+如果网关需要等到 `worker` 可以接收请求后再启动，可在同一清单中加入以下组件。示例假定网关镜像自带健康检查。
+
+```ini
+[gateway]
+image=team/gateway:release
+dependencies=worker:healthy
+```
+
+`worker` 和 `worker:healthy` 含义相同。目标可以是本清单的另一个应用（`image` 或 `package`）或基础服务，声明顺序不限。上游健康检查应能反映业务就绪状态。若网关还需要由[升迁](#升迁)初始化的数据库，可写成 `dependencies=worker:healthy;store:initialized`，并在升迁中声明 `migration#1.provides=store:initialized`。
+
+`plan` 会拒绝缺失的目标、循环依赖、无效状态、缺少初始化提供者以及对托管入口的依赖。所有应用仍在升迁完成且全部基础服务健康后启动。执行器在每次启动或重启网关前重新检查直接依赖，检查失败就不启动或重启网关。单独重启网关不会连带重启上游。连接地址仍需通过应用配置传入。
 
 **重做同一版**时，使用完成清单并指定新的输出目录。清单中的 `image` 已固定为仓库摘要或本地镜像 ID，回放不会跟随标签变化。也可以直接填写 `仓库@sha256:完整摘要` 或 `sha256:完整本地镜像ID`。本地 ID 只在制作端查找。**升级应用**时，在源清单中选择新镜像并递增容器包版本。如果沿用同一个标签，先在制作端构建或拉取新镜像。
 

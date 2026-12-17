@@ -77,7 +77,7 @@ internal static class ServicePlanner
 			if(source.Component["dependencies"] is not string dependencies)
 				continue;
 
-			if(source.Plan.Kind != "infrastructure")
+			if(source.Plan.Kind != "infrastructure" && !source.Component.IsImage)
 				throw new ContainerizationException(2, string.Format(Properties.Resources.Manifest_8_Message, source.Plan.Id, "dependencies"));
 
 			foreach(var dependency in ContainerManifest.SplitDependencies(dependencies))
