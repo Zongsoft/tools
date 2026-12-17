@@ -5,7 +5,7 @@
 		<PackAsTool>true</PackAsTool>
 		<ToolCommandName>dotnet-regular</ToolCommandName>
 		<PackageId>Zongsoft.Tools.Regular</PackageId>
-		<Version>2.0.0</Version>
+		<Version>2.1.0</Version>
 		<PackageDescription>The Zongsoft Regular Expression .NET Tool.</PackageDescription>
 		<Product>Zongsoft Regular Expression Tool</Product>
 		<Description>A Windows regular expression tester for matches, groups, and captures.</Description>

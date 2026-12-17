@@ -2,7 +2,7 @@
 	<PropertyGroup>
 		<OutputType>WinExe</OutputType>
 		<TargetFrameworks>net10.0-windows;net11.0-windows</TargetFrameworks>
-		<Version>2.0.0</Version>
+		<Version>2.1.0</Version>
 		<RootNamespace>Zongsoft.Regular</RootNamespace>
 		<UseWindowsForms>true</UseWindowsForms>
 	</PropertyGroup>
