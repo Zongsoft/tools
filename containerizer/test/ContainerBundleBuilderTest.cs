@@ -14,7 +14,7 @@ using Zongsoft.Tools.Containerizer.Protocol;
 
 namespace Zongsoft.Tools.Containerizer.Tests;
 
-public sealed class ContainerBundleBuilderTest : IDisposable
+public sealed partial class ContainerBundleBuilderTest : IDisposable
 {
 	private readonly string _root = Path.Combine(Path.GetTempPath(), "containerizer-build-tests-" + Guid.NewGuid().ToString("N"));
 	private static readonly string _digest = "sha256:" + new string('a', 64);
@@ -405,12 +405,71 @@ public sealed class ContainerBundleBuilderTest : IDisposable
 		Assert.False(worker.TryGetProperty("entrypoint", out _));
 	}
 
-	[Fact]
-	public async Task ImageDependencyWithoutAHealthCheckFailsBeforePublicationAsync()
+	[Theory]
+	[InlineData("backend:healthy;worker;redis:initialized")]
+	[InlineData("backend:healthy;worker;BACKEND;redis:initialized;worker:healthy;REDIS:initialized")]
+	public async Task PackageDependenciesSurvivePackingAndReplayAsync(string dependencies)
 	{
-		var manifest = this.CreateManifest("offline");
-		manifest.Components.Clear();
-		manifest.Components.Add(new() { Name = "api", ["image"] = "team/worker:dev", ["health"] = "[\"CMD\",\"/app/check\"]", ["dependencies"] = "worker" });
+		this.CreateApplication("podman");
+		var prefix = Path.Combine(_root, "example(migrate)@1.0_linux-x64");
+		File.WriteAllText(prefix + ".tar.gz", "migration fixture");
+		File.WriteAllText(prefix + ".sh", "launcher fixture");
+		var input = Path.Combine(_root, "mixed.container");
+		File.WriteAllText(input, $"""
+			name=example
+			version=1.0
+			source=.
+			output=delivery
+			engine=podman
+			migration#1=example(migrate)@1.0_linux-x64.tar.gz
+			migration#1.provides=redis:initialized
+			[application]
+			package=application.tar.gz
+			dependencies={dependencies}
+			[backend]
+			package=application.tar.gz
+			dependencies=redis:healthy
+			[worker]
+			image=team/worker:dev
+			health=["CMD","/app/probe"]
+			[redis]
+			""");
+
+		var builder = this.CreateBuilder(new BuildRunner());
+		var draft = builder.Plan(ManifestFactory.Create(CreateContext(input), planning: true));
+		var archive = await builder.BuildAsync(ManifestFactory.Create(CreateContext(draft), make: true), TestContext.Current.CancellationToken);
+		using var bundle = ContainerBundle.Open(archive);
+		var replay = ManifestFactory.Create(CreateContext(draft, "--output:replay"), make: true);
+		Assert.Equal(dependencies, replay.Components[0]["dependencies"]);
+		using var second = ContainerBundle.Open(await builder.BuildAsync(replay, TestContext.Current.CancellationToken));
+
+		foreach(var item in new[] { bundle, second })
+		{
+			var services = item.Schedule.Services;
+			Assert.Equal(["redis", "backend", "worker", "application"], services.Keys);
+			Assert.NotNull(services["application"].Package);
+			Assert.NotNull(services["backend"].Package);
+			Assert.Null(services["worker"].Package);
+			Assert.Equal(["backend", "worker", "redis:initialized"], services["application"].Dependencies);
+			Assert.Equal(["redis"], services["backend"].Dependencies);
+			Assert.Equal(0, item.Schedule.Providers["redis"]);
+		}
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task ImageDependencyWithoutAHealthCheckFailsBeforePublicationAsync(bool package)
+	{
+		var manifest = package ? this.CreateApplication("podman") : this.CreateManifest("offline");
+		if(package)
+			manifest.Components[0]["dependencies"] = "worker";
+		else
+		{
+			manifest.Components.Clear();
+			manifest.Components.Add(new() { Name = "api", ["image"] = "team/worker:dev", ["health"] = "[\"CMD\",\"/app/check\"]", ["dependencies"] = "worker" });
+		}
+
 		manifest.Components.Add(new() { Name = "worker", ["image"] = "team/worker:dev" });
 		var runner = new BuildRunner { ImageHealth = ["NONE"] };
 		var failure = await Assert.ThrowsAsync<ContainerizationException>(() => this.CreateBuilder(runner).BuildAsync(manifest, TestContext.Current.CancellationToken));
@@ -668,7 +727,6 @@ public sealed class ContainerBundleBuilderTest : IDisposable
 	public async Task ManagedIngressCanShareLogsWithAnEarlierInfrastructureServiceAsync()
 	{
 		var manifest = this.CreateApplication("podman");
-		manifest.Components[0]["dependences"] = "nginx";
 		manifest.Components[1]["data!/logs"] = "nginx:access";
 		manifest.Components.Add(new() { Name = "nginx", ["data!/var/log/site"] = "access" });
 		var document = WebFixtures.CreateDocument(new WebFixtures.Site("api", ["http://0.0.0.0:80"]));
@@ -693,7 +751,6 @@ public sealed class ContainerBundleBuilderTest : IDisposable
 	public async Task PackagedWebTemplateBecomesProtectedIngressConfigurationAsync(string engine)
 	{
 		var manifest = this.CreateApplication(engine);
-		manifest.Components[0]["dependences"] = "nginx";
 		manifest.Components.Add(new() { Name = "nginx" });
 		var document = WebFixtures.CreateDocument(new WebFixtures.Site("api", ["http://0.0.0.0:80"]));
 		var configuration = WebFixtures.Template(document);
@@ -788,7 +845,6 @@ public sealed class ContainerBundleBuilderTest : IDisposable
 	{
 		var manifest = this.CreateManifest("offline");
 		Directory.Delete(Path.Combine(_root, ".containerizer"), true);
-		manifest.Components[0].Values.Remove("dependences");
 		var runner = new BuildRunner { FailCreate = true };
 		var exception = await Assert.ThrowsAsync<ContainerizationException>(() => this.CreateBuilder(runner).BuildAsync(manifest, CancellationToken.None));
 		Assert.Contains("create failed", exception.Message);
@@ -832,7 +888,9 @@ public sealed class ContainerBundleBuilderTest : IDisposable
 			writer.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, "application.service") { DataStream = service });
 			using var bindings = new MemoryStream(new BindingDocument().Serialize());
 			writer.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, ".bindings") { DataStream = bindings });
-			using var contents = new MemoryStream(Encoding.UTF8.GetBytes(payload));
+			using var application = new MemoryStream("""{"version":1,"service":"application.service","directory":".","command":["/opt/application/application"]}"""u8.ToArray());
+			writer.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, ".application") { DataStream = application });
+			using var contents = new MemoryStream(Encoding.UTF8.GetBytes("#!/bin/sh\n# " + payload + "\nexit 0\n"));
 			writer.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, "application") { DataStream = contents });
 		}
 
@@ -893,6 +951,12 @@ public sealed class ContainerBundleBuilderTest : IDisposable
 		public bool FailExport { get; set; }
 		public bool CancelExport { get; set; }
 		public bool OmitMetadata { get; set; }
+		public string ImageUser { get; init; }
+		public Func<bool, ProcessResult> Probe { get; set; }
+		public Func<bool, ProcessResult> FrameworkProbe { get; set; }
+		public ProcessResult PythonCheck { get; init; }
+		public List<string> RuntimeRecipes { get; } = [];
+		public Action<string> ExportFilesystem { get; init; }
 		public bool RegistryImage { get; init; }
 		public string[] ImageHealth { get; init; }
 		public string ImageFailure { get; init; }
@@ -903,7 +967,9 @@ public sealed class ContainerBundleBuilderTest : IDisposable
 		public Func<bool> Published { get; set; }
 		public CancellationTokenSource Cancellation { get; set; }
 		public List<string[]> Calls { get; } = [];
+		public Action Connecting { get; init; }
 		public List<string> PackageHashes { get; } = [];
+		public List<string> ScriptHashes { get; } = [];
 		public string Dockerfile { get; private set; }
 		public HashSet<string> Images { get; } = [];
 		public HashSet<string> FinalImages { get; } = [];
@@ -911,20 +977,53 @@ public sealed class ContainerBundleBuilderTest : IDisposable
 
 		public Task<ProcessResult> RunAsync(string executable, IReadOnlyList<string> arguments, string directory, CancellationToken cancellation, int timeoutSeconds = 900)
 		{
+			if(this.Calls.Count == 0)
+				this.Connecting?.Invoke();
+
 			this.Calls.Add(arguments.ToArray());
+			if(arguments[0] == "manifest" && arguments[1] == "inspect")
+				return Task.FromResult(new ProcessResult(0, JsonSerializer.Serialize(new { digest = _digest }), ""));
+
 			if(arguments[0] == "build" || arguments.Take(2).SequenceEqual(["buildx", "build"]))
 			{
 				this.Dockerfile = File.ReadAllText(Path.Combine(directory, "Dockerfile"));
 				if(arguments.Contains("final"))
-					this.Workspace = Directory.GetParent(directory).FullName;
+					this.Workspace = Directory.GetParent(directory).Parent.FullName;
+				else if(!arguments.Contains("installed"))
+					this.RuntimeRecipes.Add(this.Dockerfile);
 				var tag = arguments[Array.IndexOf(arguments.ToArray(), "-t") + 1];
 				this.Images.Add(tag);
 
 				if(arguments.Contains("final"))
 				{
 					this.FinalImages.Add(tag);
-					this.PackageHashes.Add(Files.Hash(Path.Combine(directory, "input", "application.tar.gz")));
+					var package = Directory.EnumerateFiles(Path.Combine(directory, "input")).Single(path => !path.EndsWith(".sh", StringComparison.Ordinal));
+					this.PackageHashes.Add(Files.Hash(package));
+
+					if(package.EndsWith(".tar.gz", StringComparison.Ordinal))
+						this.ScriptHashes.Add(Files.Hash(package[..^7] + ".sh"));
 				}
+			}
+
+			if(arguments[0] == "run" && this.Probe != null)
+			{
+				this.Containers.Add(arguments[Array.IndexOf(arguments.ToArray(), "--name") + 1]);
+				var image = arguments[Array.IndexOf(arguments.ToArray(), "--entrypoint") + 2];
+
+				if(arguments.Contains("/bin/cat"))
+				{
+					if(this.FrameworkProbe != null)
+						return Task.FromResult(this.FrameworkProbe(this.FinalImages.Contains(image)));
+
+					var version = arguments[^1].Split('/')[^2];
+					return Task.FromResult(new ProcessResult(0, JsonSerializer.Serialize(new
+					{
+						runtimeOptions = new { framework = new { name = "Microsoft.NETCore.App", version } },
+					}), ""));
+				}
+
+				return Task.FromResult(arguments.Contains("-c") && this.PythonCheck != null ?
+					this.PythonCheck : this.Probe(this.FinalImages.Contains(image)));
 			}
 
 			if(arguments[0] == "create")
@@ -935,12 +1034,20 @@ public sealed class ContainerBundleBuilderTest : IDisposable
 			}
 
 			if(arguments[0] == "export")
-				File.WriteAllText(arguments[Array.IndexOf(arguments.ToArray(), "--output") + 1], "public runtime files");
+			{
+				var path = arguments[Array.IndexOf(arguments.ToArray(), "--output") + 1];
+				if(Path.GetFileName(path) == "filesystem.tar" && this.ExportFilesystem != null)
+					this.ExportFilesystem(path);
+				else
+					File.WriteAllText(path, "public runtime files");
+			}
 
 			if(arguments[0] == "cp")
 			{
 				if(arguments[1].EndsWith("/etc/passwd", StringComparison.Ordinal))
 					File.WriteAllText(arguments[^1], "redis:x:999:999::/home/redis:/bin/sh\n");
+				else if(arguments[1].EndsWith("/etc/group", StringComparison.Ordinal))
+					File.WriteAllText(arguments[^1], "redis:x:999:\nstorage:x:200:\n");
 			}
 
 			if(arguments[0] is "image" or "container")
@@ -990,8 +1097,9 @@ public sealed class ContainerBundleBuilderTest : IDisposable
 					}
 
 					var application = this.FinalImages.Contains(arguments[^1]) || arguments[^1] == ApplicationId;
-					var repository = arguments[^1].StartsWith("docker.io/library/debian", StringComparison.Ordinal) ? "docker.io/library/debian" : arguments[^1].StartsWith("docker.io/library/nginx", StringComparison.Ordinal) ? "docker.io/library/nginx" : "docker.io/library/redis";
-					return Task.FromResult(new ProcessResult(0, JsonSerializer.Serialize(new[] { new { Id = application ? ApplicationId : "sha256:" + new string('b', 64), Os = "linux", Architecture = "amd64", Digest = _digest, RepoDigests = new[] { repository + "@" + _digest }, Config = new { User = "root" }, Created = this.OmitMetadata ? null : "2026-09-15T13:30:05.4441212+08:00", Size = this.OmitMetadata ? (long?)null : 123456 } }), ""));
+					var user = application ? this.ImageUser ?? this.Dockerfile.Split('\n').LastOrDefault(line => line.StartsWith("USER ", StringComparison.Ordinal))?[5..].Trim() : "root";
+					var repository = arguments[^1].StartsWith("docker.io/rockylinux/rockylinux", StringComparison.Ordinal) ? "docker.io/rockylinux/rockylinux" : arguments[^1].StartsWith("docker.io/library/debian", StringComparison.Ordinal) ? "docker.io/library/debian" : arguments[^1].StartsWith("docker.io/library/nginx", StringComparison.Ordinal) ? "docker.io/library/nginx" : "docker.io/library/redis";
+					return Task.FromResult(new ProcessResult(0, JsonSerializer.Serialize(new[] { new { Id = application ? ApplicationId : "sha256:" + new string('b', 64), Os = "linux", Architecture = "amd64", Digest = _digest, RepoDigests = new[] { repository + "@" + _digest }, Config = new { User = user }, Created = this.OmitMetadata ? null : "2026-09-15T13:30:05.4441212+08:00", Size = this.OmitMetadata ? (long?)null : 123456 } }), ""));
 				}
 			}
 

@@ -12,7 +12,7 @@ using Zongsoft.Services;
 
 namespace Zongsoft.Tools.Packager.Tests;
 
-public sealed class PackageCommandTest
+public sealed partial class PackageCommandTest
 {
 	#region 命令选项
 	[Theory]
@@ -90,7 +90,7 @@ public sealed class PackageCommandTest
 	public async Task Command_OptionalDotNetOptions_PackFilesAndResolveHostsAsync(string format, string sourceKind)
 	{
 		using var directory = new MigrationTestDirectory();
-		const string SERVICE = "[Service]\nExecStart=/usr/bin/example\n";
+		const string SERVICE = "[Service]\nWorkingDirectory=/opt/example\nExecStart=/usr/bin/example\n";
 
 		if(sourceKind is "files" or "service")
 		{
@@ -342,10 +342,13 @@ public sealed class PackageCommandTest
 		Assert.Equal("example@1.0.0", File.ReadAllText(identifier));
 	}
 
-	private static async Task<string> PackAsync(string format, string source, params string[] options)
+	private static Task<string> PackAsync(string format, string source, params string[] options) =>
+		ExecuteAsync(format, source, ["--daemon:none", "--install-path:/opt/example", .. options]);
+
+	private static async Task<string> ExecuteAsync(string format, string source, params string[] options)
 	{
 		CommandBase<CommandContext> command = format switch { "tar" => new TarCommand(), "deb" => new DebCommand(), _ => new RpmCommand() };
-		string[] arguments = ["--source:" + source.Replace('\\', '/'), "--platform:Linux", "--daemon:none", "--install-path:/opt/example", .. options];
+		string[] arguments = ["--source:" + source.Replace('\\', '/'), "--platform:Linux", .. options];
 		var line = CommandLine.Parse(Utility.FormatCommand(format, arguments))[0];
 		var context = new CommandContext(new CommandExecutor(), line, command, null);
 		var field = typeof(Terminal).GetField("_default", BindingFlags.NonPublic | BindingFlags.Static);

@@ -442,7 +442,7 @@ environment=DATABASE_ADDRESS
 required=true
 ```
 
-With `settings=mysql=store`, the client receives `DATABASE_ADDRESS=store:3306` and waits for `store:initialized`. When a template targets the same service more than once, `initialized` takes precedence. A component can override this requirement with `dependencies=store:healthy` in the manifest. See [Migrations](../README.md#migrations) for the corresponding migration declaration.
+With `settings=mysql=store`, the client receives `DATABASE_ADDRESS=store:3306` and waits for `store:initialized`. When a template targets the same service more than once, `initialized` takes precedence. A component can override this requirement with `dependencies=store:healthy` in the manifest. Repeating the same explicit state for a target has no additional effect. Declaring both states for that target in one component is an error. See [Migrations](../README.md#migrations) for the corresponding migration declaration.
 
 #### Formatting a service reference
 

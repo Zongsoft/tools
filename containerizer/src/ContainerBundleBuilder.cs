@@ -80,15 +80,40 @@ internal sealed partial class ContainerBundleBuilder(IProcessRunner runner, stri
 	public async Task<string> BuildAsync(ContainerManifest manifest, CancellationToken cancellation)
 	{
 		using var timing = Utility.MeasureOutput(_output, Properties.Resources.Run_Elapsed, Properties.Resources.Build_Total);
-		var sources = ServicePlanner.Prepare(manifest, _output);
-		var executor = FindExecutor(manifest["architecture"], executorPath);
 		var workspace = Path.Combine(Path.GetTempPath(), $"containerizer-build-{Guid.NewGuid().ToString("N")}");
+
+		try
+		{
+			Files.CreatePrivateDirectory(workspace);
+			return await this.BuildAsync(manifest, workspace, cancellation);
+		}
+		finally
+		{
+			try
+			{
+				if(Directory.Exists(workspace))
+					Directory.Delete(workspace, true);
+			}
+			catch(Exception exception)
+			{
+				_error(Utility.FormatOutput(Properties.Resources.NodeBuilder_FailedBuild_Message, CommandOutletColor.DarkRed, workspace, exception.Message));
+			}
+		}
+	}
+	#endregion
+
+	#region 私有方法
+	private async Task<string> BuildAsync(ContainerManifest manifest, string workspace, CancellationToken cancellation)
+	{
+		var applications = Path.Combine(workspace, "applications");
+		var sources = ServicePlanner.Prepare(manifest, _output, new(applications, cancellation));
+		var executor = FindExecutor(manifest["architecture"], executorPath);
 		var delivery = Path.Combine(workspace, "node");
 
 		var engine = await ContainerEngine.ConnectAsync(manifest["engine"], runner, cancellation, error: _error);
 		engine.Mirrors = RegistryMirrorSettings.Read(manifest["output"]);
 
-		var buildResources = new BuildResources(engine, _error);
+		await using var buildResources = new BuildResources(engine, _error);
 		var environments = new RuntimeEnvironmentCache(engine, cacheRoot, refresh, _output, _error);
 
 		var distribution = manifest["distribution"] == null ? null : manifest.GetDistribution(manifest["distribution"]);
@@ -106,65 +131,47 @@ internal sealed partial class ContainerBundleBuilder(IProcessRunner runner, stri
 			Services = sources.Select(source => source.Plan).ToList(),
 		};
 
-		try
-		{
-			Files.CreatePrivateDirectory(workspace);
-			Files.CreatePrivateDirectory(delivery);
-			WebIngress.Render(sources, workspace);
+		Files.CreatePrivateDirectory(delivery);
+		WebIngress.Render(sources, workspace);
 
-			await ResolveImagesAsync();
-			await PrepareImagesAsync();
+		await ResolveImagesAsync();
+		await PrepareImagesAsync();
 
-			ServicePlanner.Validate(sources, manifest.Migrations);
+		ServicePlanner.Validate(sources, manifest.Migrations);
 
-			PrepareConfiguration();
+		PrepareConfiguration();
 
-			_output(Utility.FormatOutput(Properties.Resources.NodeBuilder_ResolveBootstrap));
+		_output(Utility.FormatOutput(Properties.Resources.NodeBuilder_ResolveBootstrap));
 
-			using(Utility.MeasureOutput(_output, Properties.Resources.Run_Elapsed, Properties.Resources.NodeBuilder_ResolveBootstrap))
-				node.Bootstrap = await new BootstrapPackageBuilder(engine, cacheRoot, _error).BuildAsync(manifest, workspace, delivery, cancellation);
+		using(Utility.MeasureOutput(_output, Properties.Resources.Run_Elapsed, Properties.Resources.NodeBuilder_ResolveBootstrap))
+			node.Bootstrap = await new BootstrapPackageBuilder(engine, cacheRoot, _error).BuildAsync(manifest, workspace, delivery, cancellation);
 
-			CollectMigrations();
-			File.Copy(executor, Path.Combine(delivery, "containerizer"));
+		CollectMigrations();
+		File.Copy(executor, Path.Combine(delivery, "containerizer"));
 
-			Files.Write(Path.Combine(delivery, "install.sh"), CreateLauncher("install"), true);
-			Files.Write(Path.Combine(delivery, "uninstall.sh"), CreateLauncher("uninstall"), true);
-			Files.Write(Path.Combine(delivery, "README.md"), CreateInstructions(node, manifest.ReleaseName));
-			Files.Write(Path.Combine(delivery, "README.zh-Hans.md"), CreateInstructionsZhHans(node, manifest.ReleaseName));
-			ComposeWriter.Write(node, sources, delivery);
-			var prepared = manifest.Prepare(workspace);
-			node.SourceHash = Files.Hash(prepared);
-			File.Copy(prepared, Path.Combine(delivery, Path.GetFileName(prepared)));
+		Files.Write(Path.Combine(delivery, "install.sh"), CreateLauncher("install"), true);
+		Files.Write(Path.Combine(delivery, "uninstall.sh"), CreateLauncher("uninstall"), true);
+		Files.Write(Path.Combine(delivery, "README.md"), CreateInstructions(node, manifest.ReleaseName));
+		Files.Write(Path.Combine(delivery, "README.zh-Hans.md"), CreateInstructionsZhHans(node, manifest.ReleaseName));
+		ComposeWriter.Write(node, sources, delivery);
+		var prepared = manifest.Prepare(workspace);
+		node.SourceHash = Files.Hash(prepared);
+		File.Copy(prepared, Path.Combine(delivery, Path.GetFileName(prepared)));
 
-			SavePlan();
+		SavePlan();
 
-			var archivePath = Path.Combine(workspace, $"{manifest.ReleaseName}.tar.gz");
+		var archivePath = Path.Combine(workspace, $"{manifest.ReleaseName}.tar.gz");
 
-			using(Utility.MeasureOutput(_output, Properties.Resources.Run_Elapsed, Properties.Resources.Build_Compression))
-				Files.Archive(delivery, archivePath);
+		using(Utility.MeasureOutput(_output, Properties.Resources.Run_Elapsed, Properties.Resources.Build_Compression))
+			Files.Archive(delivery, archivePath);
 
-			cancellation.ThrowIfCancellationRequested();
-			using var publishLock = BuildStorage.AcquireLock(manifest["output"], cacheRoot);
-			var defaults = ServiceDefaults.Prepare(manifest, workspace);
+		cancellation.ThrowIfCancellationRequested();
+		using var publishLock = BuildStorage.AcquireLock(manifest["output"], cacheRoot);
+		var defaults = ServiceDefaults.Prepare(manifest, workspace);
 
-			using(Utility.MeasureOutput(_output, Properties.Resources.Run_Elapsed, Properties.Resources.Build_Publish))
-				BuildStorage.Publish(manifest, prepared, archivePath, defaults);
-			return Path.Combine(manifest["output"], Path.GetFileName(archivePath));
-		}
-		finally
-		{
-			await buildResources.DisposeAsync();
-
-			try
-			{
-				if(Directory.Exists(workspace))
-					Directory.Delete(workspace, true);
-			}
-			catch(Exception exception)
-			{
-				_error(Utility.FormatOutput(Properties.Resources.NodeBuilder_FailedBuild_Message, CommandOutletColor.DarkRed, workspace, exception.Message));
-			}
-		}
+		using(Utility.MeasureOutput(_output, Properties.Resources.Run_Elapsed, Properties.Resources.Build_Publish))
+			BuildStorage.Publish(manifest, prepared, archivePath, defaults);
+		return Path.Combine(manifest["output"], Path.GetFileName(archivePath));
 
 		async Task ResolveImagesAsync()
 		{
@@ -225,7 +232,7 @@ internal sealed partial class ContainerBundleBuilder(IProcessRunner runner, stri
 				_output(Utility.FormatOutput(Properties.Resources.NodeBuilder_PrepareImage, source.Plan.Id));
 
 				if(source.Component.IsPackage)
-					await builder.BuildAsync(source, manifest, workspace, delivery, CreateImageReference(node, source.Plan.Id), cancellation);
+					await builder.BuildAsync(source, manifest, applications, delivery, CreateImageReference(node, source.Plan.Id), cancellation);
 
 				await preparer.PrepareAsync(source, workspace, cancellation);
 

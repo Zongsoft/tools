@@ -40,7 +40,11 @@ internal static class Files
 	public static string Hash(string path)
 	{
 		using var stream = File.OpenRead(path);
+		return Hash(stream);
+	}
 
+	public static string Hash(Stream stream)
+	{
 		#if CONTAINERIZER
 		return global::System.Convert.ToHexString(Checksum.Compute("SHA256", stream).Value.Span).ToLowerInvariant();
 		#else

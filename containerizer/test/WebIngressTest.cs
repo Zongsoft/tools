@@ -23,7 +23,7 @@ public sealed class WebIngressTest : IDisposable
 		var sources = ServicePlanner.Prepare(manifest);
 		var app = sources.Single(source => source.Plan.Id == "web");
 		var nginx = sources.Single(source => source.Plan.Id == "nginx");
-		Assert.Equal("nginx", manifest.Components[0]["dependences"]);
+		Assert.Empty(app.Plan.Dependencies);
 		Assert.Empty(app.Plan.Ports);
 		Assert.Equal(["CMD-SHELL", "kill -0 1"], app.Plan.Health.Test);
 		Assert.Equal([80, 8080], nginx.Plan.Ports.Select(port => port.Container));
@@ -47,14 +47,15 @@ public sealed class WebIngressTest : IDisposable
 	}
 
 	[Fact]
-	public void UnversionedIngressAcceptsAnExplicitDependencyTagAndRejectsConflicts()
+	public void ManagedIngressUsesItsOwnTagAndRejectsAnUnrelatedTemplate()
 	{
 		var manifest = this.CreateManifest(WebFixtures.CreateDocument(new WebFixtures.Site("api", ["http://0.0.0.0:80"])));
-		manifest.Components[0]["dependences"] = "nginx@latest";
+		var ingress = manifest.Components.Single(component => component.Name == "nginx");
+		ingress["tag"] = "latest";
 		manifest.Normalize();
 		Assert.Equal("latest", ServicePlanner.Prepare(manifest).Single(source => source.Plan.Id == "nginx").Component["tag"]);
 
-		manifest.Components[0]["dependences"] = "nginx@other";
+		ingress["template"] = "redis";
 		Assert.Throws<ContainerizationException>(() => manifest.Normalize());
 	}
 
@@ -63,13 +64,11 @@ public sealed class WebIngressTest : IDisposable
 	{
 		var manifest = this.CreateManifest(WebFixtures.CreateDocument(new WebFixtures.Site("api", ["http://0.0.0.0:80"])));
 		var names = manifest.Components.Select(component => component.Name).ToArray();
-		var dependences = manifest.Components[0]["dependences"];
 
 		manifest.Normalize();
 		manifest.Normalize();
 
 		Assert.Equal(names, manifest.Components.Select(component => component.Name));
-		Assert.Equal(dependences, manifest.Components[0]["dependences"]);
 		Assert.Single(manifest.Components, component => component.Name == "nginx");
 		Assert.Single(ServicePlanner.Prepare(manifest).Single(source => source.Plan.Id == "nginx").Plan.Dependencies);
 	}
@@ -186,14 +185,17 @@ public sealed class WebIngressTest : IDisposable
 		Assert.Throws<InvalidDataException>(() => WebFixtures.CreateDocument(first with { Default = true }, second with { Default = true }).Serialize());
 	}
 
-	[Fact]
-	public void ResourcesAreCollectedOnceAndExternalInputsUseSourceAndReadonlyTargets()
+	[Theory]
+	[InlineData("tar.gz")]
+	[InlineData("deb")]
+	[InlineData("rpm")]
+	public void ResourcesAreCollectedOnceAndExternalInputsUseSourceAndReadonlyTargets(string format)
 	{
 		var relative = "{{zongsoft:file:" + Convert.ToBase64String(Encoding.UTF8.GetBytes("./.certificates/site.pem")) + "}}";
 		var external = "{{zongsoft:file:" + Convert.ToBase64String(Encoding.UTF8.GetBytes("/etc/tls/Trust.pem")) + "}}";
 		var document = WebFixtures.CreateDocument(new WebFixtures.Site("api", ["http://0.0.0.0:80"]));
 		var template = WebFixtures.Template(document) + $"ssl_certificate \"{relative}\";\nssl_certificate_key \"{relative}\";\nproxy_ssl_trusted_certificate \"{external}\";";
-		var manifest = this.CreateManifest(document, template: template, files: new() { [".certificates/site.pem"] = "private fixture" });
+		var manifest = this.CreateManifest(document, template: template, files: new() { [".certificates/site.pem"] = "private fixture" }, format: format);
 		File.WriteAllText(Path.Combine(_root, "trust.pem"), "trust fixture");
 		manifest.Components.Single(component => component.Name == "nginx")["file!/etc/tls/Trust.pem"] = "./trust.pem";
 		var sources = ServicePlanner.Prepare(manifest);
@@ -206,6 +208,20 @@ public sealed class WebIngressTest : IDisposable
 		Assert.Equal(2, text.Split(owned.Key).Length - 1);
 		Assert.Contains("/etc/tls/Trust.pem", text);
 		Assert.DoesNotContain("private fixture", text);
+	}
+
+	[Theory]
+	[InlineData("site.pem")]
+	[InlineData("site.pem.link")]
+	public void RpmWebResourceMustNotBeAHardLink(string file)
+	{
+		var marker = "{{zongsoft:file:" + Convert.ToBase64String(Encoding.UTF8.GetBytes("./" + file)) + "}}";
+		var document = WebFixtures.CreateDocument(new WebFixtures.Site("api", ["http://0.0.0.0:80"]));
+		var template = WebFixtures.Template(document) + $"ssl_certificate \"{marker}\";";
+		var path = WebFixtures.WritePackage(Path.Combine(_root, "web.rpm"), "web", document, template, new() { ["site.pem"] = "fixture" }, "opt/web/site.pem");
+		var manifest = ManifestFactory.Create(CreateContext(path, "--source:" + _root, "--name:example", "--version:1.0", "--distribution:rocky"));
+		var error = Assert.Throws<ContainerizationException>(() => ServicePlanner.Prepare(manifest));
+		Assert.Contains(file, error.Message);
 	}
 
 	[Fact]
@@ -506,10 +522,10 @@ public sealed class WebIngressTest : IDisposable
 		return directory;
 	}
 
-	private ContainerManifest CreateManifest(BindingDocument bindings, string settings = null, string template = null, Dictionary<string, string> files = null)
+	private ContainerManifest CreateManifest(BindingDocument bindings, string settings = null, string template = null, Dictionary<string, string> files = null, string format = "tar.gz")
 	{
-		var path = WebFixtures.WritePackage(Path.Combine(_root, "web.tar.gz"), "web", bindings, template ?? WebFixtures.Template(bindings), files);
-		var manifest = ManifestFactory.Create(CreateContext(path, "--source:" + _root, "--name:example", "--version:1.0", "--distribution:debian"));
+		var path = WebFixtures.WritePackage(Path.Combine(_root, "web." + format), "web", bindings, template ?? WebFixtures.Template(bindings), files);
+		var manifest = ManifestFactory.Create(CreateContext(path, "--source:" + _root, "--name:example", "--version:1.0", format == "rpm" ? "--distribution:rocky" : "--distribution:debian"));
 		if(settings != null)
 			manifest.Components.Single(component => component.Name == "nginx")["settings"] = settings;
 		return manifest;

@@ -57,7 +57,8 @@ internal sealed class ServiceImagePreparer(ContainerEngine engine, Action<Comman
 			user = null;
 
 		var mounts = context.Plan.Mounts.Where(mount => !mount.ReadOnly && !mount.Temporary && (mount.User != null || user != null)).ToArray();
-		if(mounts.Length == 0)
+		var resolveUser = context.Component.IsImage && context.Plan.User != null && !ApplicationUser.IsNumeric(context.Plan.User);
+		if(!resolveUser && mounts.Length == 0)
 			return;
 
 		var directory = Path.Combine(workspace, "ownership", context.Plan.Id);
@@ -65,6 +66,12 @@ internal sealed class ServiceImagePreparer(ContainerEngine engine, Action<Comman
 		await using var resources = new BuildResources(engine, error);
 		var container = resources.RegisterContainer();
 		await engine.RunAsync(["create", "--name", container, "--entrypoint", "/bin/true", context.Plan.Image.Id], null, cancellation);
+
+		if(resolveUser)
+		{
+			await ApplicationUser.ResolveAsync(engine, context, container, directory, cancellation);
+			return;
+		}
 
 		var passwd = Path.Combine(directory, "passwd");
 		var groups = Path.Combine(directory, "group");

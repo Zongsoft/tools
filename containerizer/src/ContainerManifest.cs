@@ -35,7 +35,7 @@ internal sealed partial class ContainerManifest(bool planning = false)
 {
 	#region 静态字段
 	internal static readonly string[] RootKeys = ["name", "tag", "version", "engine", "stage", "distribution", "upstream", "architecture", "bootstrap", "imaging", "source", "output", "title", "description"];
-	private static readonly string[] _componentKeys = ["package", "upstream", "image", "tag", "timestamp", "repository", "size", "digest", "imaging", "settings", "dependences", "dependencies", "template", "identity", "health"];
+	private static readonly string[] _componentKeys = ["package", "upstream", "image", "tag", "timestamp", "repository", "size", "digest", "imaging", "settings", "runtime", "runtime-id", "runtime-sha256", "libraries", "dependencies", "template", "identity", "health", "user", "user-id", "writable"];
 	#endregion
 
 	#region 成员字段
@@ -187,7 +187,7 @@ internal sealed partial class ContainerManifest(bool planning = false)
 				this.NormalizeApplication(component);
 		}
 
-		this.NormalizeDependencies();
+		this.NormalizeIngress();
 		MigrationInput.Validate(this.Migrations.Select(migration => migration.Archive).ToArray(), this["architecture"]);
 	}
 
@@ -268,10 +268,8 @@ internal sealed partial class ContainerManifest(bool planning = false)
 
 		static bool IsAllowed(Component component, string key)
 		{
-			if(key.StartsWith("environment!", StringComparison.OrdinalIgnoreCase))
+			if(key.StartsWith("environment!", StringComparison.OrdinalIgnoreCase) || key.StartsWith("file!", StringComparison.OrdinalIgnoreCase))
 				return true;
-			if(key.StartsWith("file!", StringComparison.OrdinalIgnoreCase))
-				return !component.IsPackage;
 			if(key.StartsWith("data!", StringComparison.OrdinalIgnoreCase))
 				return !component.IsApplication;
 			if(key.StartsWith("publish!", StringComparison.OrdinalIgnoreCase) || key.StartsWith("probe-host!", StringComparison.OrdinalIgnoreCase))
@@ -279,10 +277,10 @@ internal sealed partial class ContainerManifest(bool planning = false)
 
 			return key.ToLowerInvariant() switch
 			{
-				"package" or "upstream" or "dependences" => component.IsPackage,
-				"dependencies" => !component.IsPackage,
+				"package" or "upstream" or "runtime" or "runtime-id" or "runtime-sha256" or "libraries" or "writable" => component.IsPackage,
+				"dependencies" => true,
 				"image" => component.IsImage,
-				"health" => component.IsApplication,
+				"health" or "user" or "user-id" => component.IsApplication,
 				_ => !component.IsApplication && IsComponentKey(key),
 			};
 		}
@@ -294,64 +292,26 @@ internal sealed partial class ContainerManifest(bool planning = false)
 		var metadata = component.ReadPackage();
 		component.ResolveUpstream(this);
 
-		if(metadata.Web != null && !(component["dependences"] ?? "").Split(';', StringSplitOptions.TrimEntries).Any(value => value == "nginx" || value.StartsWith("nginx@", StringComparison.Ordinal)))
-			component["dependences"] = string.IsNullOrEmpty(component["dependences"]) ? "nginx" : component["dependences"] + ";nginx";
-
 		if(metadata.Architecture != this["architecture"])
 			throw new ContainerizationException(2, string.Format(Properties.Resources.Manifest_9_Message, component.Name));
 	}
 
-	private void NormalizeDependencies()
+	private void NormalizeIngress()
 	{
-		var additions = new List<Component>();
-		foreach(var component in this.Components.Where(item => item.IsPackage))
+		if(!this.Components.Any(item => item.Package?.Web != null))
+			return;
+
+		var ingress = this.Components.FirstOrDefault(item => item.Name.Equals("nginx", StringComparison.OrdinalIgnoreCase));
+
+		if(ingress == null)
 		{
-			var dependencies = (component["dependences"] ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-
-			for(int index = 0; index < dependencies.Length; index++)
-			{
-				var dependency = dependencies[index];
-				if(dependency != "nginx" && !dependency.StartsWith("nginx@", StringComparison.OrdinalIgnoreCase))
-				{
-					if(dependency.StartsWith("runtime-", StringComparison.Ordinal))
-						continue;
-
-					throw new ContainerizationException(2, Properties.Resources.Manifest_20_Message);
-				}
-
-				var version = dependencies[index] == "nginx" ? null : dependencies[index][6..];
-				if(component.Package.Web == null)
-					throw WebPackage.CreateException(component.Name, ".bindings/sites");
-
-				var existing = this.Components.Concat(additions).FirstOrDefault(item => item.Name.Equals("nginx", StringComparison.OrdinalIgnoreCase));
-				var implicitService = existing == null;
-				existing ??= new() { Name = "nginx" };
-
-				if(version != null)
-				{
-					ImageReference.ValidateTag(version);
-					existing["tag"] ??= version;
-				}
-
-				if(implicitService)
-				{
-					_defaults.Apply(existing, this.Evaluator);
-					additions.Add(existing);
-				}
-
-				if(existing.IsApplication ||
-					!string.Equals(existing["template"] ?? existing.Name, "nginx", StringComparison.OrdinalIgnoreCase) ||
-					version != null && existing["tag"] != version)
-					throw new ContainerizationException(2, Properties.Resources.Manifest_11_Message);
-
-				dependencies[index] = "nginx";
-			}
-
-			if(dependencies.Length > 0)
-				component["dependences"] = string.Join(';', dependencies);
+			ingress = new() { Name = "nginx" };
+			_defaults.Apply(ingress, this.Evaluator);
+			this.Components.Add(ingress);
 		}
 
-		this.Components.AddRange(additions);
+		if(ingress.IsApplication || !string.Equals(ingress["template"] ?? ingress.Name, "nginx", StringComparison.OrdinalIgnoreCase))
+			throw new ContainerizationException(2, Properties.Resources.Manifest_11_Message);
 	}
 
 	private string Serialize(bool planning)
@@ -386,6 +346,10 @@ internal sealed partial class ContainerManifest(bool planning = false)
 			foreach(var pair in component.Values)
 			{
 				var value = pair.Key == "package" || pair.Key == "template" && !TemplateCatalog.Contains(pair.Value) ? GetRelativePath(this["source"], this.ResolvePath(pair.Value)) : pair.Value;
+				// file! 的源路径已经求值。只有草稿回放时才会再次解释反斜杠和变量。
+				if(planning && pair.Key.StartsWith("file!", StringComparison.OrdinalIgnoreCase))
+					value = EscapeVariables(value);
+
 				if(value != null || pair.Key == "settings" || pair.Key.StartsWith("environment!", StringComparison.OrdinalIgnoreCase))
 					text.Append(pair.Key).Append('=').AppendLine(value);
 			}

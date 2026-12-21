@@ -14,7 +14,7 @@ using Zongsoft.Terminals;
 
 namespace Zongsoft.Tools.Packager.Tests;
 
-public sealed class PackageArtifactTest
+public sealed partial class PackageArtifactTest
 {
 	#region 目录与归档
 	[Theory]

@@ -9,6 +9,44 @@ namespace Zongsoft.Tools.Containerizer.Executor.Tests;
 
 partial class InstallationManagerTest
 {
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task PackageApplicationRechecksDependenciesOnStartAndRestartAsync(bool packagedWorker)
+	{
+		var path = this.CreateImageDependencyBundle();
+		var plan = Files.Load(Path.Combine(path, ContainerBundlePlan.FileName), ProtocolJson.Default.ContainerBundlePlan);
+		var web = plan.Services.Single(service => service.Id == "web");
+		var worker = plan.Services.Single(service => service.Id == "worker");
+		web.Package = new() { Name = "web", Format = "tar" };
+		web.Dependencies.Add("redis:initialized");
+		worker.Dependencies = ["redis"];
+
+		if(packagedWorker)
+			worker.Package = new() { Name = "worker", Format = "deb" };
+
+		SavePlan(path, plan);
+		await this.RunAsync("install", path);
+
+		_host.Calls.Clear();
+		await this.RunAsync("start", "--name", "example");
+		Assert.Equal([
+			"health:redis", "health:redis", "start:worker", "health:worker",
+			"migration:check", "health:worker", "health:redis", "start:web", "health:web",
+		], _host.Calls);
+
+		_host.Calls.Clear();
+		await this.RunAsync("restart", "web", "--name", "example");
+		Assert.Equal(["migration:check", "health:worker", "health:redis", "restart:web"], _host.Calls);
+
+		_host.Calls.Clear();
+		_host.CheckingHealth = (service, _) => throw new ContainerizationException(6, service.Id);
+		var failure = await Assert.ThrowsAsync<ContainerizationException>(() => this.RunAsync("restart", "web", "--name", "example"));
+		Assert.Equal(6, failure.Code);
+		Assert.Equal(["migration:check", "health:worker"], _host.Calls);
+		Assert.Equal(1, _host.MigrationApplyCount);
+	}
+
 	[Fact]
 	public async Task ImageApplicationWaitsForCurrentUpstreamHealthBeforeStartingAsync()
 	{
@@ -109,11 +147,22 @@ partial class InstallationManagerTest
 	[InlineData("web:initialized")]
 	[InlineData("unknown")]
 	[InlineData("redis:ready")]
-	public async Task InvalidImageGraphFailsBeforeHostOperationsAsync(string dependency)
+	[InlineData("web", true)]
+	[InlineData("web:initialized", true)]
+	[InlineData("unknown", true)]
+	[InlineData("redis:ready", true)]
+	[InlineData("redis:initialized", true)]
+	public async Task InvalidApplicationGraphFailsBeforeHostOperationsAsync(string dependency, bool package = false)
 	{
 		var path = this.CreateImageDependencyBundle();
 		var plan = Files.Load(Path.Combine(path, ContainerBundlePlan.FileName), ProtocolJson.Default.ContainerBundlePlan);
-		plan.Services.Single(service => service.Id == "worker").Dependencies = [dependency];
+		var worker = plan.Services.Single(service => service.Id == "worker");
+		worker.Dependencies = [dependency];
+
+		if(package)
+			worker.Package = new() { Name = "worker", Format = "tar" };
+
+		plan.Migrations[0].Provides.Clear();
 		SavePlan(path, plan);
 
 		var failure = await Assert.ThrowsAsync<ContainerizationException>(() => this.RunAsync("install", path));

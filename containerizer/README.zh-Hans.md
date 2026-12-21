@@ -86,6 +86,8 @@
 - **目标主机**：在架构匹配的 Linux 主机上以 root 操作。显式指定发行版时，目标系统必须满足相应条件。bootstrap 可以复用已有 Docker 和 Compose 插件，也可携带或下载引擎依赖。
 - 制作前可查阅[内置发行版](#内置发行版)的版本、别名和引擎依赖准备方式。
 
+制作端和现场执行器在所有中文区域（包括 `zh-TW` 和 `zh-HK`）均使用简体中文提示，其他语言使用英文。现场执行器按 `LC_ALL`、`LC_MESSAGES`、`LANG` 的顺序读取首个非空值。若要临时查看英文诊断，可运行 `LC_ALL=C containerizer list`。
+
 这些是实现接受的目标配置，实际运行验证范围更窄，见[平台与验证边界](docs/implementation.zh-Hans.md#平台与验证边界)。模板声明或 ARM64 编译成功都不等同于目标环境验收。
 
 镜像构建需要网络代理时，在制作进程中设置 `HTTP_PROXY`、`HTTPS_PROXY` 和 `NO_PROXY`（也接受小写名称）。代理必须能从构建容器访问；使用远程引擎时，`localhost` 指向远程环境。这些值用于构建请求，不写入容器包清单或应用环境。
@@ -149,7 +151,7 @@ web/default/.packages/zongsoft.web@1.0.0-x64.deb
 
 容器化工具不编译宿主、也不制作升迁，只消费这些产物。
 
-容器化交付由 Containerizer 在升迁所需的基础服务就绪后执行升迁，因此应用打包时不要通过 Packager 的 `--migration` 嵌入同一升迁；hosting 的 `pack.cmd` 中将 Migration 留空，在 `containerize.cmd` 中选择 `.migration`。直接安装应用包时，才由 Packager 集成并执行升迁。
+容器化交付由 Containerizer 在所需的基础服务就绪后执行升迁。制作应用包时请省略 Packager 的 `--migration` 选项。在 hosting 的 `pack.cmd` 中将 `Migration` 留空，在 `containerize.cmd` 中选择 `.migration`。直接安装应用包时才使用 Packager 的内嵌升迁。
 
 ### 步骤 2：声明共享的服务默认值
 
@@ -192,7 +194,7 @@ dotnet-containerize plan ^
 
 | 参数或选项 | 作用 |
 | --- | --- |
-| `daemon`、`web/default` | 宿主目录；每个目录按名称前缀、架构和指定的 upstream 筛选安装包。 |
+| `daemon`、`web/default` | 各宿主目录按名称前缀和指定的 upstream 查找候选，再读取包头筛选架构。其他架构的载荷不参与校验。 |
 | `redis mysql rustfs nginx` | 内置基础服务与入口服务。此处 `nginx` 可省略：带完整 `.web/nginx` 交接资产的应用会自动补齐；显式声明则可以固定其镜像 tag 与端口映射。 |
 | `--name:zongsoft` | 安装身份，同时作为安装包搜索前缀和升迁归档名称。 |
 | `--version:1.0` | 本次交付的发行版本。省略时使用日期版本，hosting 自己的容器包因此形如 `zongsoft@26.10.6-x64.tar.gz`。 |
@@ -202,7 +204,7 @@ dotnet-containerize plan ^
 
 ### 步骤 4：审阅清单
 
-`plan` 生成 `.containerized/zongsoft@<版本>-x64.container` 后即结束：不连接引擎，也不下载镜像。本容器包的草稿如下：
+`plan` 生成 `.containerized/zongsoft@<版本>-x64.container` 后即结束，不连接引擎，也不下载镜像。为两个应用补填 `runtime` 后，清单示例如下。
 
 ```ini
 name=zongsoft
@@ -232,9 +234,11 @@ settings=storage=persistent;access-key=${rustfs:access_key};secret-key=${rustfs:
 
 [zongsoft.daemon]
 package=daemon/.packages/zongsoft.daemon@1.0.0-x64.deb
+runtime=dotnet
 
 [zongsoft.web]
 package=web/default/.packages/zongsoft.web@1.0.0-x64.deb
+runtime=aspnet
 
 [nginx]
 tag=1.30.5
@@ -357,6 +361,7 @@ dotnet-containerize redis@8.10.2 --name:example --distribution:debian --version:
 ```ini
 [example-web]
 package=./packages/example-web.deb
+runtime=aspnet
 probe-host!tenant=demo.example.com
 
 [nginx]
@@ -405,9 +410,11 @@ upstream=debian@13
 
 [orders]
 package=./packages/orders.deb
+runtime=java
 
 [payment]
 package=./packages/payment.rpm
+runtime=nodejs
 upstream=rocky@9
 
 [worker]
@@ -559,19 +566,62 @@ settings=port=16379;storage=persistent;persistence=both
 | `package` | Packager 安装包路径，与 `image` 互斥。 |
 | `image` | [已有应用镜像](#使用已有应用镜像)，可直接填写镜像名称和标签。 |
 | `publish!<binding-id-or-alias>` | 应用直接发布策略：auto、none，或分号分隔的 transport://IP:port。草稿保留变量，缺少值时规划给出警告，make 前必须补齐。 |
+| `user` | [应用运行用户及用户组](#应用运行用户及可写目录)。安装包默认使用服务指定的账号或内置账号，已有镜像默认沿用原身份。 |
+| `writable` | 仅用于 `package`。用分号分隔安装根下的可写目录，单独的 `*` 表示整个应用安装目录。 |
 | `health` | 以 `CMD` 或 `CMD-SHELL` 开头的 JSON 命令数组。省略时，`package` 检查进程存活，`image` 沿用镜像的 `HEALTHCHECK`。 |
 | `tag`、`repository`、`imaging` | 基础服务镜像选择，以及可选的局部交付方式覆盖。 |
 | `settings` | 基础服务参数，见[内置服务](#内置服务)。 |
 | `template` | 内置模板名称或自定义模板路径；省略时使用组件名。见[模板参考](docs/templates.zh-Hans.md)。 |
 | `upstream` | 仅适用于 `package`，覆盖根级构建环境。 |
 | `environment!NAME` | 显式容器环境值。应用可覆盖包内服务环境；基础服务不得与参数映射的环境值冲突。 |
-| `dependencies` | 基础服务或 `image` 应用的本机启动依赖，以分号分隔。每项为 `组件名`、`组件名:healthy` 或 `基础服务名:initialized`，见[升迁](#升迁)。 |
-| `dependences` | 仅用于 `package` 的 `nginx[@tag]` 或 `runtime-*` 声明。运行时须与包内元数据一致。 |
+| `dependencies` | 基础服务或[应用](#应用启动依赖)（`package` 或 `image`）的本机启动依赖，以分号分隔。每项为 `组件名`、`组件名:healthy` 或 `基础服务名:initialized`，见[升迁](#升迁)。 |
+| `runtime` | 仅用于 `package`，选择[应用运行时](#应用运行时)，例如 `java`、`node@24`、`python`、`dotnet`、`aspnet` 或 `provided`。 |
+| `libraries` | 仅用于 `package`，补充[原生运行库](#原生运行库)，以分号分隔，例如 `openssl@3;zlib`。 |
 | `probe-host!站点名` | 用于仅声明通配域名的 Web 站点的具体探测主机名。 |
-| `file!/容器绝对路径` | 为基础服务、托管 nginx 或镜像应用提供制作端文件，只读挂载。同路径可替换模板自带配置。 |
+| `file!目标路径` | 为应用、基础服务或托管 nginx [只读挂载外部文件](#挂载外部文件)。仅 `package` 支持相对目标。同路径可替换模板自带配置。 |
 | `data!/容器绝对路径` | 基础服务或托管 nginx 用 `目录名` 声明共享目录，其他服务用 `服务名:目录名` 只读挂载。见[共享数据目录](docs/templates.zh-Hans.md#共享数据目录)。 |
 | `digest`、`identity`、`timestamp`、`size` | 工具记录的镜像身份及可选展示信息，含义见[镜像身份与缓存](docs/implementation.zh-Hans.md#镜像身份与缓存)。 |
 
+
+读取 `package` 时，`plan` 和 `make` 按 Linux 安装路径区分大小写。`bin/server`、`bin//server` 和 `bin/./server` 指向同一位置，程序架构和运行库检查结果相同。安装路径含 `..`、多个文件指向同一位置或文件占用目录路径时，请修正安装包后重试。清单中的 `writable` 和 `file!` 仍须按各自的路径格式填写。
+
+请先完成安装包的写入，再运行 `plan` 或 `make`。对 `.tar.gz`，还要把同名 `.sh` 放在旁边。命令选定文件后，如果在内容校验时发现文件已更改或无法读取，命令会以退出码 2 停止。请核对文件后重试。
+
+制作时，Containerizer 在连接容器引擎前为本次任务保存临时快照。此后替换原文件不会影响本次镜像、Web 资源或安装包摘要。清单保留原来的 `package` 路径，下次运行会重新读取。`plan` 生成的草稿不会锁定下一次 `make` 使用的文件内容。
+
+每个 `package` 应用的安装根都须包含 Packager 生成的 [`.application`](../packager/docs/application-contract.zh-Hans.md)。缺少此文件的旧包请重新制包。其中的 `service` 指定主服务，例如 `backend@worker.service`。包内可有其他辅助服务，软件包名、主服务名与清单组件节名各自独立。主服务必须包含唯一的 `WorkingDirectory` 和前台 `ExecStart`，工作目录和启动参数须与文档一致。`file!` 不能覆盖交接文件或主服务。
+
+`plan` 和 `make` 从主服务的 `[Service]` 段读取 `Type=`、`User=`、`Group=`、`Environment=` 和 `KillSignal=`。其他段的同名指令不生效。省略 `KillSignal=` 时使用 `SIGTERM`，例如可在主服务中写入 `KillSignal=SIGINT` 改用 `SIGINT`。 信号名忽略大小写，可省略 `SIG` 前缀，也可使用 Linux 信号编号 1～31、34～64 或实时信号名，如 `RTMIN+1`。空值、重复声明、缺少等号或无效信号会导致规划失败。
+
+容器要求主服务持续在前台运行。`plan` 和 `make` 拒绝 `Type=oneshot` 和 `Type=forking`。请让应用直接以前台模式启动，并同步调整服务类型。
+
+安装根的 `.application`、`.bindings` 和 `service` 指定的主服务文件都必须是非空的 UTF-8 普通文件，每个最多 1 MiB，不能使用链接。任一文件为空时，`plan` 和 `make` 会报告其安装路径并以退出码 `2` 结束。子目录中的同名文档和未选中的 `.service` 文件按普通载荷处理。例如，`templates/.application` 可以为空，`templates/other.service` 也无需符合主服务格式。
+
+主服务必须是普通服务或具体实例，例如 `worker@east.service`。`worker@.service` 可以作为辅助模板随包交付。程序路径不能以 `/` 或 `/.` 结尾。已有服务按逻辑行解析，前一行以未转义的反斜杠结尾时，下一行是该指令的延续。
+
+`plan` 和 `make` 分别检查主服务的 `ExecStart` 和 `.application` 的 `command` 数组。两者的首项都必须是绝对路径或不含 `/` 的程序名，例如 `publish`、`refresh` 和 `finish`。参数用空格分隔，可保留 `python ./app.py` 中的脚本路径或 `--config=./settings.json` 这样的配置参数。
+
+如果旧包使用 `ExecStart=./worker --start`，请将程序改为安装后的绝对路径（例如 `/opt/zongsoft/server/bin/worker`）并重新制包。`WorkingDirectory` 不能让相对程序路径生效。使用 Packager 生成服务时可写 `--daemon-command:"./worker --start"`，制包时会展开程序路径。
+
+请直接启动程序。Shell 程序、`.sh` 入口、独立的 `..` 或 `../文件`、管道、重定向、命令连接符、引号、反斜杠和 `$`、`%` 均不受支持。
+
+### 安装包服务环境变量
+
+Containerizer 从主服务文件的 `[Service]` 段读取 `Environment=`。可以在同一行设置多个变量，含空格的赋值须用单引号或双引号包住整个 `名称=值`。
+
+```ini
+[Service]
+Environment="FOO=one" "BAR=two" 'LABEL=two words'
+Environment=FOO=last EMPTY=
+```
+
+同名变量按书写顺序以后一次赋值为准。上例中 `FOO` 为 `last`，`EMPTY` 为空字符串。单独一行 `Environment=` 清除此前的服务赋值。应用清单中的 `environment!FOO=manifest` 始终优先，最终值为 `manifest`。
+
+- 变量名只能包含 ASCII 字母、数字和下划线，不能以数字开头。清单键不区分大小写，因此同一应用不能同时使用 `FOO` 和 `foo`。
+- 值可含等号和字面量 `$`。用 `%%` 表示百分号，用 `\\` 表示反斜杠，用 `\"` 或 `\'` 表示相应引号。
+- `plan` 和 `make` 会拒绝未闭合或只包住值的引号、值首尾的空白、控制字符、续行、其他转义和 `%i` 等 systemd 说明符。请将 `EnvironmentFile=`、`PassEnvironment=` 和 `UnsetEnvironment=` 改为明确的赋值或清单配置。
+
+完成清单和 Compose 文件会包含最终环境值。请妥善保管这些文件。
 
 ### 使用已有应用镜像
 
@@ -596,25 +646,232 @@ dotnet-containerize plan example.container
 dotnet-containerize make .containerized/example@1.0-x64.container
 ```
 
-`plan` 检查清单和本地配置文件，保留标签，不连接引擎。`make` 优先使用本地同名镜像，找不到时再从仓库获取。省略标签时使用 `latest`。容器沿用镜像的启动命令、参数、工作目录和运行用户。`environment!` 覆盖指定环境变量，`file!` 将相对于最终 `source` 的文件原样打包并只读挂载。文件内容可能包含敏感信息。
+`plan` 检查清单和本地配置文件，保留标签，不连接引擎。`make` 优先使用本地同名镜像，找不到时再从仓库获取。省略标签时使用 `latest`。容器沿用镜像的启动命令、参数和工作目录。省略 `user` 时，运行用户也沿用镜像设置。`environment!` 覆盖指定环境变量，`file!` 将相对于最终 `source` 的文件原样打包并只读挂载。文件内容可能包含敏感信息。
 
 如果镜像自带有效的 `HEALTHCHECK`，可以省略 `health`。显式声明的检查优先，两者都没有时制作失败。即使设置 `imaging=online`，应用镜像仍随包交付。
 
-如果网关需要等到 `worker` 可以接收请求后再启动，可在同一清单中加入以下组件。示例假定网关镜像自带健康检查。
+**重做同一版**时，使用完成清单并指定新的输出目录。清单中的 `image` 已固定为仓库摘要或本地镜像 ID，回放不会跟随标签变化。也可以直接填写 `仓库@sha256:完整摘要` 或 `sha256:完整本地镜像ID`。本地 ID 只在制作端查找。**升级应用**时，在源清单中选择新镜像并递增容器包版本。如果沿用同一个标签，先在制作端构建或拉取新镜像。
+
+`image` 与 `package` 可用于同一清单的不同组件。两者都按应用执行维护、升级和恢复。`image` 不使用服务模板、`settings` 或 `runtime`，不读取安装包绑定，不根据镜像的 `EXPOSE` 发布宿主端口。需要受管 nginx 入口、`publish!` 或 `probe-host!` 时，请使用具备相应交接文件的 `package`。
+
+### 应用运行时
+
+需要语言运行环境的 `package` 应用必须在组件中明确填写一个 `runtime`，.NET 和 ASP.NET Core 也一样。直接从安装包生成草稿时，工具会为需要选择运行时的入口留出空白的 `runtime=` 并提示补填。请在 `make` 前填好。手写清单缺少必要声明或字段值为空时校验失败。独立运行的原生可执行文件可省略此字段。
+
+| 声明 | `ExecStart` 入口示例 | 版本选择 |
+|---|---|---|
+| `java` 或 `jre` | `java -jar /opt/api/api.jar` | 安装 Eclipse Temurin JRE。默认版本及可选制品见 [Java 配置](templates/runtimes/java.profile)。 |
+| `nodejs` 或 `node` | `node /opt/worker/server.mjs` | 默认版本及可选制品见 [Node.js 配置](templates/runtimes/nodejs.profile)。支持 `.js`、`.cjs` 和 `.mjs` 入口文件。 |
+| `python`、`py` 或 `python3` | `python -m myapp` | [Python 应用](#python-应用)支持脚本、模块及 ZIP 应用，版本由 [Python 配置](templates/runtimes/python.profile)指定。 |
+| `dotnet` 或 `net` | `dotnet /opt/daemon/daemon.dll` | 从应用的 `runtimeconfig.json` 读取 .NET 最低补丁版本。 |
+| `aspnetcore` 或 `aspnet` | `dotnet /opt/web/web.dll` | 元数据包含 `Microsoft.AspNetCore.App` 时选择 ASP.NET Core。 |
+| `provided` | 包中原有入口 | 安装包或底图已提供运行环境，不带版本号，不额外安装语言运行时。 |
+
+安装包可限制清单中的选择。包要求 `--runtime:jre@17` 时，清单仍须指定 `runtime=java` 或兼容版本。漏填、选择 `java@21` 或改用 `provided` 都会失败。包声明 `provided` 时，清单也须选择 `provided`。无外部要求的静态原生程序可同时省略两项声明。 Java、Node.js 和 Python 的一段或两段版本选择版本线，三段和四段要求精确匹配。例如包和清单分别要求 `java@21.0.13` 与 `java@21.0.13.1` 时，二者不兼容。
+
+`plan` 和 `make` 都会检查主服务的入口文件。使用内置运行时时，请将 Java 启动 JAR、Node.js 主脚本、Python 脚本或 `.pyz`、`dotnet` 或 `dotnet exec` 的主 DLL 打入安装包。仅有 `runtimeconfig.json` 不能代替 DLL。即使只在清单中选择运行时，也会执行此检查。
+
+直接启动 .NET apphost 时，包内必须有宿主绑定的主 DLL。已识别的 `#!` 脚本即使带有同名 `.runtimeconfig.json` 也无需提供 DLL。将 `worker` 改名为 `launcher` 后，主入口仍为 `worker.dll`。使用 `ExecStart=launcher` 时，请将宿主目录列入主服务的 `PATH`，或在清单中设置 `environment!PATH=/opt/zongsoft/server/bin:/usr/bin:/bin`。清单优先。工具按搜索顺序查找宿主，工作目录不会自动加入搜索路径。
+
+使用 `environment!PATH=${app_path}` 时，`plan` 会尝试用 `.env` 中的值定位程序，并在草稿中保留变量。如果缺值，`plan` 会提示补充，`make` 求值后再检查。包内同名目录会被跳过。对于 `node node/server.js`，即使 `PATH` 包含 `.`，仍可挂载 `file!node/settings.json`。
+
+同样的变量规则适用于 `PYTHONPATH`、`PYTHONSAFEPATH`、`LD_LIBRARY_PATH` 以及 `JAVA_HOME`、`PYTHONHOME` 和 `DOTNET_ROOT` 等运行时路径。`LD_LIBRARY_PATH` 可用 `:` 或 `;` 分隔，空项表示工作目录。服务文件中原有的环境值保持字面含义。
+
+使用内置共享框架时，把 `worker.runtimeconfig.json` 与 `worker.dll` 放在一起。即使使用 `runtime=provided`，也不能用 `file!` 替换宿主、主 DLL 或其框架配置。单文件发布已内嵌程序集，无须另附 DLL。需要底图提供运行时时请使用 `runtime=provided`。
+
+请确保运行用户能读取主 DLL 和内置框架所需的配置。使用内置框架时必须排除同名 `worker.runtimeconfig.dev.json`，并避免将 `framework` 或 `frameworks` 与 `includedFrameworks` 混用。即使包内没有开发配置，也不能通过 `file!` 添加它。
+
+相对路径以 `WorkingDirectory` 为准，区分大小写。例如工作目录为 `/opt/zongsoft/server/bin` 时，`java -jar server.jar` 需要 `bin/server.jar`。文件可以经过包内符号链接，最终必须指向普通文件，安装根内的入口不能通过链接跳到根外。缺失、目录、特殊文件、断链和循环链接都会导致规划失败。`file!` 无法补齐缺失的入口。
+
+`runtime=provided` 也会检查可识别的包内入口，包括 `java -jar worker`、`node worker` 和 `python manage`。底图提供的安装根外文件、系统命令和 `python -m` 的模块查找依赖目标环境，规划时不要求安装包包含这些文件。
+
+例如包要求 `--libraries:cpp;openssl@3`，清单填写 `libraries=libgcc;openssl`，草稿会记录 `libraries=libgcc;libstdc++;openssl@3`。ABI 冲突或发行版无法提供时，规划失败。运行时自身和 ELF 推断的库仍独立校验。回放重新读取安装包，核对当前约束与已锁定的版本及摘要。
+
+`runtime` 和 `libraries` 使用与 [Packager](../packager/docs/application-contract.zh-Hans.md) 相同的名称和别名。`plan` 将 `runtime=NODE` 和 `libraries=CPP;stdc++` 规范化为 `runtime=nodejs` 和 `libraries=libstdc++`，回放草稿时保持一致。主服务仍用 `node server.mjs` 启动，不能把发行版软件包名 `libstdc++6` 当作运行库名。
+
+名称和别名不区分大小写。明确选择运行时后可以省略版本，例如包未限制版本时，`runtime=java` 使用配置文件指定的默认版本。`runtime=java@21` 和 `runtime=node@24` 限定主版本。指定主次版本或完整版本时，必须有对应目标架构的内置制品，找不到时会报错，不跨主版本替换。对于 .NET，`runtime=aspnet@10.0` 的主次版本须与 `Microsoft.AspNetCore.App` 一致，写完整版本时须匹配该框架声明的最低补丁。
+
+用 `dotnet` 启动的安装包应用支持 `dotnet app.dll` 和 `dotnet exec app.dll`，也可使用绝对路径。`plan` 和 `make` 拒绝程序集前的宿主选项和其他子命令，包括 `--runtimeconfig`、`--fx-version` 和 `--info`。DLL 后面的参数按原顺序交给应用。`runtime=provided` 同样遵守此入口规则，`file!` 不能覆盖主程序集。
+
+如果 `runtimeconfig.json` 同时声明 `Microsoft.AspNetCore.App` 和 `Microsoft.NETCore.App`，只需填写 `runtime=aspnet`。配置可带 UTF-8 BOM。`make` 还会读取所选 ASP.NET Core 补丁对 .NET 的要求。如果应用锁定的 .NET 补丁与该要求冲突，制作会失败。省略 `rollForward` 或设为 `Minor`、`LatestPatch` 时，允许相同主次版本的较新补丁。设为 `Disable` 时必须提供指定补丁，缺失时制作失败。框架条目中的设置优先于 `runtimeOptions.rollForward`。其他策略和旧版前滚字段不受支持。
+
+内置 .NET 和 ASP.NET Core 使用最终的 `DOTNET_ROLL_FORWARD`。例如 `environment!DOTNET_ROLL_FORWARD=Disable` 覆盖主服务的环境值及配置文件中各框架的补丁策略。空值沿用配置文件。只支持上述三种策略。`runtime=provided` 由自备环境处理该变量。
+
+```ini
+[api]
+package=./packages/api.tar.gz
+runtime=java
+
+[worker]
+package=./packages/worker.deb
+runtime=node@24
+dependencies=api:healthy
+```
+
+安装包应交付可执行 JAR，或包含生产依赖的 Node.js 应用。原生扩展要适配目标平台。制作端不执行 Maven、Gradle 或 npm 构建。Java、Node.js 和 Python 从校验过的 Linux 归档安装。DEB 和 RPM 自身声明的系统软件包依赖仍须由发行版软件源满足。常规项目无需提供自定义发行版目录。
+
+`runtime=java` 和 `runtime=jre` 只支持可执行 JAR。例如 `java -Xmx256m -jar server.jar -jar data.jar` 的入口是 `server.jar`，后面的 `-jar data.jar` 会传给应用。`java com.example.Main -jar server.jar` 属于主类启动，`plan` 和 `make` 会拒绝。选择 `runtime=provided` 时，若无法确定 Java 入口，不能使用 `file!` 挂载。详见 [Java 启动选项](../packager/docs/application-contract.zh-Hans.md#java-entry)。
+
+在 `node --require ./helper.js --import ./setup.mjs ./server.mjs` 中，主脚本是 `./server.mjs`。请把主脚本打入安装包，避免用 `file!` 覆盖它。可用 `--` 结束解释器选项。主脚本后的参数原样传递。使用内置 Node.js 时，脚本前出现无法识别的选项或包内缺少主脚本都会导致规划失败。详见[支持的选项形式](docs/implementation.zh-Hans.md#node-entry)。
+
+使用内置运行时时，建议直接用镜像默认 `PATH` 上的 `java`、`node`、`python` 或 `dotnet`。在服务或 `environment!PATH` 中覆盖搜索路径时，请保留所选运行时的命令目录。例如 `runtime=java` 可配合 `environment!PATH=/opt/java/bin:/usr/bin:/bin` 使用。若设置 `JAVA_HOME`，其值应为 `/opt/java`。自带 `/opt/zongsoft/server/bin/java` 等启动程序时请指定 `runtime=provided`。制作端会检查程序路径，不启动应用。 如果 `PATH` 中更靠前的同名程序遮蔽了已选中的包内程序或内置运行时，最终镜像检查会失败。
+
+完成清单记录标准化的运行时声明、实际验证的 `runtime-id` 以及二进制归档的 `runtime-sha256`。多框架应用会记录每个框架的实际版本，例如 `runtime-id=aspnetcore@10.0.8;dotnet@10.0.9`。回放时每个版本都必须与记录一致，即使使用 `--refresh` 也一样。若锁定信息不完整或需要重新选择版本，请对完成清单重新执行 `plan`。已有 `image` 应用沿用镜像中的运行环境。Web 安装包的元数据自动引入托管 nginx，指定标签时在 `[nginx]` 中填写 `tag`。
+
+#### Python 应用
+
+在 `package` 组件中选择 `runtime=python`，也可以写 `py` 或 `python3`。包未指定更具体的版本时，`runtime=python@3` 和省略版本一样，选用 [Python 配置](templates/runtimes/python.profile)中 `default` 指定的主次版本。`runtime=python@3.13` 限定次版本，完整版本必须匹配内置制品。包含原生扩展时，建议明确指定主次版本。
+
+```ini
+[server]
+package=./packages/server.rpm
+runtime=python
+environment!PYTHONPATH=/opt/server/vendor
+```
+
+对应的安装包可以使用以下服务入口。
+
+```ini
+[Service]
+WorkingDirectory=/opt/server
+ExecStart=python -m uvicorn server:app --host 0.0.0.0 --port 8080
+```
+
+使用普通 CPython 和 Linux glibc 底图。解释器独立安装到 `/opt/python`，由 `PATH` 优先选择。系统 Python 保持原样。清单中的 `py` 是运行时别名，启动命令使用 `python`、`python3` 或与所选版本一致的 `python3.13` 等命令，也可以使用 `/opt/python/bin/` 下的对应绝对路径。需要直接运行 `/usr/bin/python3` 或自带虚拟环境的解释器时，请使用 `runtime=provided`。
+
+| `ExecStart` 示例 | 检查内容 |
+|---|---|
+| `python3 -u main.py` | 脚本在工作目录下可读，也可使用绝对路径。 |
+| `python -m myapp.worker` | 普通模块或含 `__main__.py` 的包可以从模块搜索路径找到。 |
+| `python worker.pyz` | ZIP 应用包含根级 `__main__.py`。 |
+| `python --check-hash-based-pycs always app.py` | 该 [Python 选项](https://docs.python.org/3/using/cmdline.html#cmdoption-check-hash-based-pycs) 单独取一个值（`default`、`always` 或 `never`），入口脚本为 `app.py`。 |
+
+内置运行时不接受应用入口 `python -c` 或从标准输入读取程序。`make` 不启动业务程序，不检查 Uvicorn 参数中的 `server:app` 是否可导入。监听和发布仍按安装根的 `.bindings` 声明。
+
+**随包交付依赖。** 在匹配目标 Linux 架构、Python ABI 和系统库的构建环境中准备生产依赖。例如，项目构建阶段可执行 `python -m pip install -r requirements.txt --target ./publish/vendor`，再将 `publish/vendor` 打入安装根的 `vendor` 子目录。上例通过 `PYTHONPATH` 指向该目录。也可将依赖直接打包到入口脚本所在目录。不要直接复制开发机的 `.venv`。Containerizer 不执行 `pip install`，不访问 PyPI。原生扩展缺少系统库时使用 [`libraries`](#原生运行库) 补充。
+
+内置 Python 默认设置 `PYTHONUNBUFFERED=1` 和 `PYTHONDONTWRITEBYTECODE=1`，方便收集日志并避免向应用目录写入字节码。应用可以通过服务环境或 `environment!NAME` 覆盖。工具不预设 `PYTHONHOME`、`PYTHONPATH` 或 `VIRTUAL_ENV`。`-E` 和 `-I` 等解释器选项会影响环境变量和模块搜索路径。
+
+使用 `python -m app.worker` 时，`file!` 不能替换模块、父包初始化文件或包的 `__main__`，也不能挂载可能优先加载的同名扩展模块。`plan` 检查 `.py`、独立 `.pyc`、`.so` 和 `.abi3.so`。内置 Python 还检查标准库 ZIP 归档、标准库目录、`lib-dynload` 和启用的 `site-packages` 中的入口。涉及解释器特有扩展后缀或 `__pycache__` 缓存的冲突，由 `make` 使用镜像内的 Python 检查并报告。例如使用 `runtime=python@3.13` 时，`file!/opt/python/lib/python3.13/lib-dynload/app/worker.py` 会与此入口冲突。
+
+即使未声明 `file!`，`plan` 也会提示模块搜索所需的 `PYTHONPATH` 和 `PYTHONSAFEPATH` 表达式缺值，并在草稿中保留表达式。`-E` 和 `-I` 忽略这两个环境变量，`-P` 和 `-I` 跳过默认工作目录，`-S` 禁用 `site` 添加的搜索目录。
+
+### 原生运行库
+
+Go、Rust、C 和 C++ 程序可以省略 `runtime`。对于包内直接启动的 Linux ELF 程序，`plan` 会检查架构，列出自动识别的依赖。常规静态链接和静态 PIE 程序无需额外声明。未显式声明运行库时，`make` 保留入口执行权限检查，跳过最终镜像的运行库扫描。它们仍使用所选 `upstream` 安装应用、准备用户和健康检查工具。
 
 ```ini
 [gateway]
-image=team/gateway:release
+package=./packages/gateway.tar.gz
+
+[engine]
+package=./packages/engine.rpm
+libraries=openssl@3;zlib
+
+[worker]
+package=./packages/worker.deb
+runtime=node
+libraries=libunwind
+dependencies=gateway:healthy
+```
+
+直接启动的包内文件（如 `/opt/zongsoft/server/bin/server`）须为 Linux ELF 可执行程序，或首行以 `#!` 声明绝对解释器路径的脚本，例如以 LF 换行的 `#!/usr/bin/env python3`。普通文本、Windows 程序和缺失的包内入口均无法通过 `plan`，指定 `runtime=provided` 也一样。前台命令的语法限制仍然适用。`make` 以应用身份检查脚本的读取、执行权限和解释器的执行权限。对于 `#!/usr/bin/env python3`，`make` 只检查 `/usr/bin/env` 的执行权限。请确保镜像中的 `PATH` 可以找到 `python3`，并提供脚本所需的依赖。使用 `file!` 时，`env -S` 后应直接写程序名，例如 `#!/usr/bin/env -S python3 -u`。若选项、赋值或引号使程序名无法确定，`plan` 会拒绝挂载。
+
+仅 `package` 组件可使用 `libraries`，以分号分隔，名称不区分大小写。它补充入口及语言运行时所需的库，适用于 `dlopen` 插件、JNI 和 Node.js 原生扩展。`runtime=provided` 表示语言运行时已随包或底图提供，仍可补充共享库。`dependencies` 单独控制组件启动顺序。
+
+| 内置标识 | 用途 |
+|---|---|
+| `glibc` | 使用底图的 GNU C 库和加载器，工具不会强制替换底图的 glibc。 |
+| `libgcc`、`libstdc++`、`libatomic`、`libunwind` | 编译器运行库、C++ 标准库、原子操作和栈展开。`stdc++`、`cpp` 是 `libstdc++` 的别名。 |
+| `openssl`、`zlib`、`zstd`、`icu` | TLS 与密码学、压缩和国际化支持。 |
+
+[内置库配置](templates/libraries)将逻辑名称映射到构建发行版的软件包。`@` 限定已知 ABI，例如 `openssl@3`。不接受任意系统包名、安装命令或未定义的版本。具体软件包须在目标架构和所选发行版的软件源中可用。DEB 和 RPM 自身的依赖声明仍由包管理器处理。
+
+`make` 在归档前核对镜像中的加载器、依赖库和可检查的符号版本。出现 `GLIBC_` 或 `GLIBCXX_` 版本不满足时，请选择兼容的 `upstream` 或针对目标环境重新编译。动态链接 musl 的程序需要匹配的加载器和运行库。未收录的共享库应随应用交付并配置正确的搜索路径，或由底图提供。检查范围见[原生运行库解析与验证](docs/implementation.zh-Hans.md#原生运行库解析与验证)。
+
+### 应用运行用户及可写目录
+
+`package` 按以下顺序选择进程身份。安装仍在构建阶段以 root 执行，运行账号只存在于应用镜像中。
+
+1. 组件显式声明的 `user`。
+2. `.application` 指定的主服务在 `[Service]` 段声明的静态 `User=` 和可选的 `Group=`。
+3. 内置的 `app:app`，UID 和 GID 均为 `12001`。该账号禁止登录，主目录为 `/home/app`。
+
+主服务文件使用 UTF-8 编码，可带 BOM。即使 `[Service]` 位于首行，`plan` 和 `make` 也会读取并校验运行身份。两者都会拒绝 `DynamicUser=yes`、重复的身份指令、缺值的身份指令以及未指定 `User=` 的 `Group=`。 即使清单显式指定了 `user`，主服务中的身份声明仍须有效。
+
+```ini
+[api]
+package=./packages/api.deb
+runtime=aspnet
+user=21001:21002
+writable=cache;uploads/data
+
+[upgrader]
+package=./packages/upgrader.rpm
+runtime=provided
+writable=*
+
+[worker]
+image=team/worker:1
+user=worker:staff
+```
+
+- `user=UID:GID` 为安装包指定内置 `app:app` 的数字标识。账号、组或主目录冲突时制作失败。已有镜像仅覆盖进程身份，不创建账号，也不修改镜像。
+- `user=worker:staff` 使用镜像中已有的用户和组。`user=worker` 或单个 UID 采用该用户的主组。`make` 在包安装后或已有镜像中查找，找不到或有歧义时失败。完成清单中自动生成的 `user-id` 用于回放核对。
+- 确需 root 权限时可写 `user=root` 或 `user=0:0`，工具会警告。回放缺少 `user` 的 `stage=complete` 安装包清单时也按上述顺序选择身份，主服务未指定用户时使用 `12001:12001`。基础服务和托管 nginx 继续使用模板的身份设置。
+
+安装包的工作目录必须位于安装根内。工具默认准备工作目录下的 `logs`，其余应用文件保留安装时的权限。`writable` 相对于包的安装根解析，会创建缺少的目录，并递归授予运行用户读写权限。例如安装根为 `/opt/api`、工作目录为 `/opt/api/bin`，上例的可写目录为 `/opt/api/bin/logs`、`/opt/api/cache` 和 `/opt/api/uploads/data`。绝对路径、`.`、`..`、空路径段、链接和特殊文件会被拒绝。
+
+**仅在程序需要自行更新时使用 `writable=*`。** 它必须单独使用，覆盖应用安装根及所有子目录和隐藏文件，程序与配置也可被改写，制作时会警告。`writable=/` 无效。授权只作用于当前应用容器内的文件，不产生宿主机挂载。重建容器会丢失运行期间的改动，其他应用容器也不会随之更新。
+
+### 挂载外部文件
+
+在使用文件的组件中写 `file!目标路径=制作端源文件`。`package` 应用可以把安装根 `InstallPath` 省略。假设包安装到 `/opt/zongsoft/server`，服务的工作目录是 `/opt/zongsoft/server/bin`，下面的清单会在容器中挂载三个只读文件。
+
+```ini
+[gateway]
+package=./packages/gateway.deb
+writable=config
+file!appsettings.json=./conf/prod.json
+file!./config/database.json=./conf/database.json
+file!/etc/gateway/ca.crt=../certs/ca.crt
+```
+
+| 容器内目标 | 制作端源文件 |
+| --- | --- |
+| `/opt/zongsoft/server/appsettings.json` | `./conf/prod.json` |
+| `/opt/zongsoft/server/config/database.json` | `./conf/database.json` |
+| `/etc/gateway/ca.crt` | `../certs/ca.crt` |
+
+- **左侧**使用 Linux 路径。`config/database.json` 和 `./config/database.json` 等价，都从包声明的安装根开始解析。改用安装到 `/opt/acme/server/api` 的包时，相对目标随之改变。绝对目标保持原义。镜像应用、基础服务和托管 nginx 只接受绝对目标。
+- **右侧**是制作机上可读的普通文件。相对路径以最终 `source` 为基准，支持 `./`、`../` 和 `${...}` 变量，也可以使用绝对路径。多个目标可以共用同一源文件。`plan` 生成的草稿保留源路径中的字面量 `${...}` 和反斜杠。`plan` 检查本地文件，`make` 将内容原样复制到容器包，文件正文中的变量不会展开。请妥善保管含敏感信息的容器包。
+- 容器可以挂载新文件，无需预留空文件。挂载到已有普通文件时，容器读取外部版本。即使父目录获准写入或声明了 `writable=*`，挂载文件仍为只读。去掉声明并制作、升级到新版本后，镜像内的原文件重新可见。
+- 对于 `package` 应用，**`file!` 不能覆盖启动入口**，包括启动程序、脚本首行 `#!` 指定的解释器及 `env` 选取的程序、已识别的 DLL、JAR、Node.js 或 Python 入口文件，以及所选内置运行时的可执行文件。`runtime=provided`、`user=root` 和 `writable=*` 均不会解除入口保护。例如上例中若启动命令为 `java -jar ./gateway.jar`，则 `file!bin/gateway.jar` 会在 `plan` 和 `make` 时被拒绝。更新入口请重新制作应用安装包。
+- 使用 `runtime=provided` 时，没有扩展名的入口也受保护。若工作目录为安装根，`python bin/manage` 禁止挂载 `file!bin/manage`，`java -jar bin/worker` 禁止挂载 `file!bin/worker`，两者都可挂载 `file!settings.json`。若能识别解释器但无法确定入口（如 `python -c ...`），Containerizer 会拒绝所有 `file!` 挂载。请明确指定入口文件，或去掉 `file!`。
+- 目标不能包含 `..`、空路径段或中间的 `.`。同一组件内，目标不能重复或互为父子路径，也不能占用目录、穿过包内链接或覆盖 `.bindings` 等包元数据。源文件及其上级目录也不能是符号链接。Linux 目标区分大小写，清单键忽略大小写。仅大小写不同的目标可分别用 `file!config/A.json` 和 `file!./config/a.json` 声明。
+
+现场从已校验的发行目录挂载文件，无需访问制作机。修改源文件后，需重新制作容器包并升级。
+
+### 应用启动依赖
+
+`package` 和 `image` 应用都可以声明 `dependencies`。如果网关以安装包交付，需要等上例的 `worker` 健康后再启动，可在同一清单中加入以下组件。
+
+```ini
+[gateway]
+package=./packages/gateway.deb
+runtime=aspnet
 dependencies=worker:healthy
 ```
 
-`worker` 和 `worker:healthy` 含义相同。目标可以是本清单的另一个应用（`image` 或 `package`）或基础服务，声明顺序不限。上游健康检查应能反映业务就绪状态。若网关还需要由[升迁](#升迁)初始化的数据库，可写成 `dependencies=worker:healthy;store:initialized`，并在升迁中声明 `migration#1.provides=store:initialized`。
+若网关使用自带健康检查的镜像，将 `package` 和 `runtime` 两行替换为 `image=team/gateway:release`，保留 `dependencies`。
+
+`worker` 和 `worker:healthy` 含义相同。目标可以是本清单的另一个应用（`image` 或 `package`）或基础服务，声明顺序不限。安装包应用默认只检查进程存活。如果网关需要等到上游能够接收请求，请在上游配置相应的 `health` 命令。
+
+只有基础服务可以作为 `initialized` 的目标。若网关还需要由[升迁](#升迁)初始化的数据库，可写成 `dependencies=worker:healthy;store:initialized`，并在升迁中声明 `migration#1.provides=store:initialized`。
+
+每个组件的 `dependencies` 对同一目标只能指定一种状态。目标名不区分大小写，`store;STORE:healthy` 只产生一条健康依赖。`store:healthy;store:initialized` 会被 `plan` 和 `make` 拒绝，交换顺序也一样。组件仍可用一条显式声明覆盖模板或服务引用的默认状态。
 
 `plan` 会拒绝缺失的目标、循环依赖、无效状态、缺少初始化提供者以及对托管入口的依赖。所有应用仍在升迁完成且全部基础服务健康后启动。执行器在每次启动或重启网关前重新检查直接依赖，检查失败就不启动或重启网关。单独重启网关不会连带重启上游。连接地址仍需通过应用配置传入。
-
-**重做同一版**时，使用完成清单并指定新的输出目录。清单中的 `image` 已固定为仓库摘要或本地镜像 ID，回放不会跟随标签变化。也可以直接填写 `仓库@sha256:完整摘要` 或 `sha256:完整本地镜像ID`。本地 ID 只在制作端查找。**升级应用**时，在源清单中选择新镜像并递增容器包版本。如果沿用同一个标签，先在制作端构建或拉取新镜像。
-
-`image` 与 `package` 可用于同一清单的不同组件。两者都按应用执行维护、升级和恢复。`image` 不使用服务模板、`settings` 或 `dependences`，不读取安装包绑定，不根据镜像的 `EXPOSE` 发布宿主端口。需要受管 nginx 入口、`publish!` 或 `probe-host!` 时，请使用具备相应交接文件的 `package`。
 
 ### Web 交接与端口发布
 
@@ -625,6 +882,7 @@ nginx 的 TCP/UDP 端口来自包内绑定，默认按同端口发布到 127.0.0
 ```ini
 [zongsoft.web]
 package=web/default/.packages/zongsoft.web@1.0.0-x64.deb
+runtime=aspnet
 
 [nginx]
 settings=port=80:18080,443:none
@@ -638,7 +896,11 @@ file!/etc/ssl/zongsoft/key.pem=./certs/key.pem
 
 升迁来自 [Migrator](../migrator/README.zh-Hans.md) 的 `<名称>(migrate)@<版本>_linux-<架构>.tar.gz` 归档及同名 `.sh`，可在规划时用 `--migration:<目录>` 选择，或在清单中写成 `migration#N` 字段。选中的版本不得重复，并按升序执行。
 
-制作只收集文件，不执行 SQL；现场安装和本机预演都会执行它们。修改升迁的连接设置后，应重新制作升迁包。
+`plan` 和 `make` 发现 tar、deb 或 rpm 应用安装包内嵌升迁时，都会以退出码 2 拒绝该包。即使清单另有升迁声明也一样。请去掉 Packager 的 `--migration` 选项重新打包，将升迁归档和同名 `.sh` 放在应用包外，并在清单根节用 `migration#N` 指向归档。
+
+应用包和按 Migrator 标准名称生成的独立升迁归档可以放在同一个目录。自动搜索应用包时会跳过独立升迁归档。`package` 不能直接指向升迁归档。
+
+制作时只收集升迁文件，不执行 SQL。现场安装和本机预演都会执行升迁。修改升迁的连接设置后，应重新制作升迁包。
 
 升迁连接使用安装主机可访问的地址及已发布端口；使用本包内置数据库或对象存储时，可连接宿主的回环地址。应用容器使用的服务名不能直接作为升迁的连接地址。本机预演中的安装主机是隔离验证容器，与制作机的网络环境不同。
 
@@ -865,7 +1127,7 @@ mcr.microsoft.com=mirror.example.com/mcr
 
 ### 按应用绑定发布端口
 
-应用安装包必须包含 Packager 生成的根 `.bindings`；Web 应用还需完整代理资产。配置声明示例见 [Packager](../packager/README.zh-Hans.md#application-bindings)。在已有清单的应用组件段添加发布覆盖，例如该组件已包含别名 `web`、`garnet`、`receiver`：
+应用安装包必须包含 Packager 生成的根 `.application` 和 `.bindings`。Web 应用还需完整代理资产。配置声明示例见 [Packager](../packager/README.zh-Hans.md#application-bindings)。在已有清单的应用组件段添加发布覆盖，例如该组件已包含别名 `web`、`garnet`、`receiver`：
 
 ```ini
 [application]

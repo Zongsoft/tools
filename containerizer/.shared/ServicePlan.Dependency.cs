@@ -37,9 +37,10 @@ partial class ServicePlan
 			return new(parts[0].ToLowerInvariant(), parts.Length == 2 && parts[1] == "initialized");
 		}
 
-		public static void Add(List<string> dependencies, string text, bool replace = false)
+		public static void Add(List<string> dependencies, string text) => Add(dependencies, Parse(text, 2), false);
+
+		public static void Add(List<string> dependencies, Dependency dependency, bool replace)
 		{
-			var dependency = Parse(text, 2);
 			var index = dependencies.FindIndex(item => item == dependency.Name || item == $"{dependency.Name}:initialized");
 
 			if(index < 0)

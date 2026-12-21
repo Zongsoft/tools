@@ -197,6 +197,7 @@ public class WebPackageTest
 		files.Write("example.dll", "");
 		var options = new PackageOptions(Utility.CreateEvaluator(new global::Zongsoft.Common.Variables { ["source"] = files.Path.Replace('\\', '/') }));
 		var package = new Package.Tar("example", null, new Version(1, 0), Platform.Linux, Architecture.X64, options);
+		package.Entries.Load(files.Path, ["example.dll"]);
 		package.Host = ApplicationHost.Resolve(package);
 		package.Scriptor.Script();
 		var host = package.Host;

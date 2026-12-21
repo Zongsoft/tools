@@ -1,14 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
 	<PropertyGroup>
 		<TargetFramework>net11.0</TargetFramework>
-		<Version>2.1.0</Version>
+		<Version>2.2.0</Version>
 		<OutputType>Exe</OutputType>
 		<ImplicitUsings>enable</ImplicitUsings>
 		<IsPackable>false</IsPackable>
 		<UseAppHost>true</UseAppHost>
 		<PublishAot>true</PublishAot>
 		<IsAotCompatible>true</IsAotCompatible>
-		<AssemblyName>Zongsoft.Tools.Migrator.Executor</AssemblyName>
+		<RootNamespace>Zongsoft.Tools.Migrator.Migration</RootNamespace>
 		<DuckDBVersion>1.5.5</DuckDBVersion>
 		<RollForward>Major</RollForward>
 	</PropertyGroup>
@@ -47,13 +47,9 @@
 			<DependentUpon>Resources.resx</DependentUpon>
 		</Compile>
 
-		<EmbeddedResource Update="Properties\Resources*.resx">
-			<ManifestResourceName>Zongsoft.Tools.Migrator.Migration.Properties.%(Filename)</ManifestResourceName>
-		</EmbeddedResource>
 		<EmbeddedResource Update="Properties\Resources.resx">
 			<Generator>ResXFileCodeGenerator</Generator>
 			<LastGenOutput>Resources.Designer.cs</LastGenOutput>
-			<CustomToolNamespace>Zongsoft.Tools.Migrator.Migration.Properties</CustomToolNamespace>
 		</EmbeddedResource>
 	</ItemGroup>
 

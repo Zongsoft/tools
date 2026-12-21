@@ -53,9 +53,13 @@ namespace Zongsoft.Tools.Packager;
 [CommandOption(MANUFACTURER_OPTION, typeof(string), PackageOptions.DEFAULT_MANUFACTURER)]
 [CommandOption(SUMMARY_OPTION, typeof(string))]
 [CommandOption(DESCRIPTION_OPTION, typeof(string))]
+[CommandOption(PackageOptions.RUNTIME, typeof(string))]
+[CommandOption(PackageOptions.LIBRARIES, typeof(string))]
 [CommandOption(DEPENDENCIES_OPTION, typeof(string))]
 [CommandOption(INSTALL_PATH_OPTION, typeof(string))]
 [CommandOption(DAEMON_OPTION, typeof(string))]
+[CommandOption(DAEMON_COMMAND_OPTION, typeof(string))]
+[CommandOption(DAEMON_DIRECTORY_OPTION, typeof(string))]
 [CommandOption(DAEMON_ENVIRONMENTS_OPTION, typeof(string))]
 [CommandOption(INSTALLING_OPTION, typeof(string))]
 [CommandOption(INSTALLED_OPTION, typeof(string))]
@@ -96,6 +100,8 @@ public abstract partial class PackCommand<TPackage> : CommandBase<CommandContext
 	protected const string OVERWRITE_OPTION = "overwrite";
 	protected const string INSTALL_PATH_OPTION = "install-path";
 	protected const string DAEMON_OPTION = PackageOptions.DaemonOptions.DAEMON;
+	protected const string DAEMON_COMMAND_OPTION = PackageOptions.DaemonOptions.DAEMON_COMMAND;
+	protected const string DAEMON_DIRECTORY_OPTION = PackageOptions.DaemonOptions.DAEMON_DIRECTORY;
 	protected const string DAEMON_ENVIRONMENTS_OPTION = PackageOptions.DaemonOptions.DAEMON_ENVIRONMENTS;
 	protected const string INSTALLING_OPTION = PackageOptions.ScriptOptions.INSTALLING;
 	protected const string INSTALLED_OPTION = PackageOptions.ScriptOptions.INSTALLED;
@@ -177,15 +183,17 @@ public abstract partial class PackCommand<TPackage> : CommandBase<CommandContext
 		if(!string.IsNullOrWhiteSpace(migration))
 			package.Migration = Migration.Load(package, migration);
 
-		//固定本次宿主与服务来源。
-		package.Host = ApplicationHost.Resolve(package);
-
 		//加载安装条目
 		package.Entries.Load(source,
 			context.Arguments,
 			[options.Exclude]);
 
+		// 别名及排除生效后，确定主服务来源并校验生成命令引用的安装路径。
+		package.Host = ApplicationHost.Resolve(package);
 		package.Migration?.Attach(package);
+
+		// 在提取绑定前放入最终版本文件，让安装路径检查也覆盖安装根及其父目录。
+		package.Entries.SetVersion(versionFile.Identifier);
 
 		//生成代理前提取最终载荷中的应用声明。
 		package.Bindings = BindingExtractor.Extract(package);
@@ -195,9 +203,6 @@ public abstract partial class PackCommand<TPackage> : CommandBase<CommandContext
 		//交付、应用服务、升迁和 Web 步骤按各格式的生命周期组合。
 		package.Scriptor.Script();
 		Web.Installation.Validate(package);
-
-		//直接添加内存版本条目，替换载荷中的旧版本文件。
-		package.Entries.SetVersion(versionFile.Identifier);
 
 		//安装包全部生成成功后才更新源版本文件。
 		try { package.Pack(output, overwrite); }

@@ -75,6 +75,25 @@ public sealed class ServiceImagePreparerTest : IDisposable
 	}
 
 	[Theory]
+	[InlineData("alias:x:0:200::/root:/bin/sh\n")]
+	[InlineData("alias:x:123:777::/home/alias:/bin/sh\n")]
+	[InlineData("alias:x:123:200::/home/alias:/bin/sh\nalias:x:124:200::/home/alias:/bin/sh\n")]
+	[InlineData("alias:x:123:200::/home/alias:/bin/sh\nother:x:123:200::/home/other:/bin/sh\n")]
+	public async Task UnsafeOrAmbiguousImageAccountsCannotOverrideTheUserAsync(string accounts)
+	{
+		var component = new ContainerManifest.Component { Name = "worker", ["image"] = "team/worker:dev", ["user"] = "alias" };
+		var source = ApplicationPlanner.Create(component, new());
+		var runner = new Runner("root", accounts, ["CMD", "true"]);
+		var preparer = new ServiceImagePreparer(new("podman", runner));
+		var error = await Assert.ThrowsAsync<ContainerizationException>(() => preparer.PrepareAsync(source, _root, TestContext.Current.CancellationToken));
+
+		Assert.Equal(2, error.Code);
+		Assert.Equal("alias", source.Plan.User);
+		Assert.Null(component["user-id"]);
+		Assert.Single(runner.Calls, call => call[0] == "container" && call[1] == "rm");
+	}
+
+	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]
 	public async Task ImageHealthCheckIsRequiredWhenTheServiceDoesNotDefineOneAsync(bool available)

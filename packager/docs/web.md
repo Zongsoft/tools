@@ -47,7 +47,7 @@ server = http://127.0.0.1:8069
 With Example.Web.dll and its runtime files in publish, run this single-line command from Windows or Linux. The application version is an example:
 
 ```shell
-dotnet-pack deb --name:Example.Web --version:1.0.0 --platform:linux --architecture:x64 --framework:net10.0 --source:publish --output:../packages --daemon:example.web --web:nginx --exclude:*.profile
+dotnet-pack deb --name:example.web --version:1.0.0 --platform:linux --architecture:x64 --framework:net10.0 --source:publish --output:../packages --daemon:example.web --daemon-command:"dotnet ./Example.Web.dll" --runtime:aspnet --web:nginx --exclude:*.profile
 ```
 
 Configure the application to listen on http://127.0.0.1:8069; server explicitly selects that connection address. Nginx listens on IPv4/IPv6 HTTP port 80, controlled by bind.

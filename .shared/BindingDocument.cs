@@ -57,6 +57,7 @@ internal sealed class BindingDocument
 	public const string FileName = ".bindings";
 	/// <summary>绑定文档的最大 UTF-8 字节数。</summary>
 	public const int MaximumLength = MAXIMUM_LENGTH;
+	public const int MaximumDepth = MAXIMUM_DEPTH;
 	#endregion
 
 	#region 静态字段

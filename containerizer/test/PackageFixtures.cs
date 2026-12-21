@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using System.Text;
+using System.Text.Json;
+using System.Linq;
 using System.Formats.Tar;
 using System.Globalization;
 using System.IO.Compression;
@@ -11,25 +13,69 @@ namespace Zongsoft.Tools.Containerizer.Tests;
 
 internal static class PackageFixtures
 {
-	internal static string Write(string path, string name, Dictionary<string, string> entries)
+	internal static void SetService(PackageReader.Descriptor package, string name, string unit)
 	{
+		package.Metadata[package.InstallPath.TrimEnd('/') + "/" + name] = unit;
+		package.Application = Describe(package.InstallPath, name, unit);
+	}
+
+	internal static string Application(string root, string name, string unit)
+	{
+		var document = Describe(root, name, unit);
+		return JsonSerializer.Serialize(new { version = 1, service = name, directory = document.Directory, command = document.Command });
+	}
+
+	private static ApplicationDocument Describe(string root, string name, string unit)
+	{
+		var lines = unit.Split('\n', StringSplitOptions.TrimEntries);
+		var work = lines.First(line => line.StartsWith("WorkingDirectory=", StringComparison.Ordinal))[17..];
+		var directory = ApplicationPath.Normalize(work);
+		var command = lines.First(line => line.StartsWith("ExecStart=", StringComparison.Ordinal))[10..];
+		root = ApplicationPath.Normalize(root).TrimEnd('/');
+
+		return new()
+		{
+			Service = name,
+			Directory = directory == root || directory == null || !directory.StartsWith(root + "/", StringComparison.Ordinal) ? "." : directory[(root.Length + 1)..],
+			Command = command.Split(' ', StringSplitOptions.RemoveEmptyEntries),
+		};
+	}
+
+	internal static string Write(string path, string name, Dictionary<string, string> entries, string architecture = "x64", Dictionary<string, byte[]> binaries = null, string installPath = null, Dictionary<string, byte[]> controls = null, string hardLink = null)
+	{
+		installPath ??= "/opt/" + name;
+		var content = new Dictionary<string, byte[]>();
+		foreach(var pair in entries)
+			content.Add(pair.Key, Encoding.UTF8.GetBytes(pair.Value));
+
+		if(!entries.ContainsKey(".application") && entries.TryGetValue(name + ".service", out var unit))
+			content.Add(".application", Encoding.UTF8.GetBytes(Application(installPath, name + ".service", unit)));
+
+		if(binaries != null)
+		{
+			foreach(var pair in binaries)
+				content.Add(pair.Key, pair.Value);
+		}
+
 		using var output = File.Create(path);
 		if(path.EndsWith(".tar.gz", StringComparison.Ordinal))
 		{
-			output.Write(Tar(entries, new() { ["PackageName"] = name, ["Architecture"] = "x64", ["Version"] = "1.0.0", ["InstallPath"] = "/opt/" + name }));
+			output.Write(Tar(content, new() { ["PackageName"] = name, ["Architecture"] = architecture, ["Version"] = "1.0.0", ["InstallPath"] = installPath }));
 			File.WriteAllText(path[..^7] + ".sh", "#!/bin/sh\nexit 0\n");
 		}
 		else
 		{
-			var files = new Dictionary<string, string>();
-			foreach(var pair in entries)
-				files[pair.Key.StartsWith(".root/", StringComparison.Ordinal) ? pair.Key[6..] : "opt/" + name + "/" + pair.Key] = pair.Value;
+			var files = new Dictionary<string, byte[]>();
+			foreach(var pair in content)
+				files[pair.Key.StartsWith(".root/", StringComparison.Ordinal) ? pair.Key[6..] : installPath.Trim('/') + "/" + pair.Key] = pair.Value;
 
 			if(path.EndsWith(".deb", StringComparison.Ordinal))
 			{
 				output.Write("!<arch>\n"u8);
 				Ar(output, "debian-binary", "2.0\n"u8.ToArray());
-				Ar(output, "control.tar.gz", Tar(new() { ["control"] = $"Package: {name}\nVersion: 1.0.0\nArchitecture: amd64\nInstallPath: /opt/{name}\n" }));
+				controls ??= [];
+				controls.Add("control", Encoding.UTF8.GetBytes($"Package: {name}\nVersion: 1.0.0\nArchitecture: {(architecture == "x64" ? "amd64" : architecture)}\nInstallPath: {installPath}\n"));
+				Ar(output, "control.tar.gz", Tar(controls));
 				Ar(output, "data.tar.gz", Tar(files));
 			}
 			else
@@ -38,11 +84,20 @@ internal static class PackageFixtures
 				new byte[] { 0xed, 0xab, 0xee, 0xdb }.CopyTo(lead, 0);
 				output.Write(lead);
 				Header(output, []);
-				Header(output, new() { [1000] = name, [1001] = "1.0.0", [1022] = "x86_64", [1125] = "gzip", [1000003] = "/opt/" + name });
+				Header(output, new() { [1000] = name, [1001] = "1.0.0", [1022] = architecture == "arm64" ? "aarch64" : "x86_64", [1125] = "gzip", [1000003] = installPath });
 				using var gzip = new GZipStream(output, CompressionLevel.Optimal, true);
 
 				foreach(var pair in files)
-					Cpio(gzip, pair.Key, Encoding.UTF8.GetBytes(pair.Value));
+				{
+					if(pair.Key == hardLink)
+					{
+						Cpio(gzip, pair.Key + ".link", [], 2);
+						Cpio(gzip, pair.Key, pair.Value, 2);
+					}
+					else
+						Cpio(gzip, pair.Key, pair.Value);
+				}
+
 				Cpio(gzip, "TRAILER!!!", []);
 			}
 		}
@@ -50,7 +105,7 @@ internal static class PackageFixtures
 		return path;
 	}
 
-	private static byte[] Tar(Dictionary<string, string> files, Dictionary<string, string> metadata = null)
+	private static byte[] Tar(Dictionary<string, byte[]> files, Dictionary<string, string> metadata = null)
 	{
 		using var output = new MemoryStream();
 		using(var gzip = new GZipStream(output, CompressionLevel.Optimal, true))
@@ -61,7 +116,7 @@ internal static class PackageFixtures
 
 			foreach(var pair in files)
 			{
-				using var content = new MemoryStream(Encoding.UTF8.GetBytes(pair.Value));
+				using var content = new MemoryStream(pair.Value);
 				writer.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, pair.Key) { DataStream = content });
 			}
 		}
@@ -104,10 +159,10 @@ internal static class PackageFixtures
 		output.Write(data.ToArray());
 	}
 
-	private static void Cpio(Stream output, string name, byte[] content)
+	private static void Cpio(Stream output, string name, byte[] content, uint links = 1)
 	{
 		var bytes = Encoding.UTF8.GetBytes(name + '\0');
-		var fields = new uint[] { 1, 0x81a4, 0, 0, 1, 0, (uint)content.Length, 0, 0, 0, 0, (uint)bytes.Length, 0 };
+		var fields = new uint[] { links, 0x81a4, 0, 0, links, 0, (uint)content.Length, 0, 0, 0, 0, (uint)bytes.Length, 0 };
 		var header = new StringBuilder("070701");
 
 		foreach(var field in fields)

@@ -105,6 +105,23 @@ public sealed class PackageInputTest
 	}
 
 	[Theory]
+	[InlineData("Win", "win")]
+	[InlineData("Linux", "linux")]
+	public void Options_KeepTemplateVariablesSeparateFromTheFormattedRid(string platform, string system)
+	{
+		var options = new PackageOptions
+		{
+			["platform"] = platform,
+			["architecture"] = "Arm64",
+			["runtime"] = "java@21",
+		};
+
+		Assert.Equal($"{platform}/Arm64/java@21", options.Evaluator.Evaluate("${platform}/${architecture}/${runtime}"));
+		Assert.Equal(system, Utility.FormatRid(options.Platform, null));
+		Assert.Equal($"{system}-arm64", Utility.FormatRid(options.Platform, options.Architecture));
+	}
+
+	[Theory]
 	[InlineData("0", (Architecture)0)]
 	[InlineData("999", (Architecture)999)]
 	public void Options_NumericArchitectureUsesCoreConversionAfterExpansion(string architecture, Architecture expected)

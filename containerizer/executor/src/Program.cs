@@ -49,8 +49,9 @@ internal static class Program
 			if(string.IsNullOrWhiteSpace(locale))
 				continue;
 
-			if(locale.Split('.', '@')[0].Replace('_', '-').ToLowerInvariant() is "zh" or "zh-cn" or "zh-sg" or "zh-hans" or "zh-hans-cn" or "zh-hans-sg")
-				Properties.Resources.Culture = System.Globalization.CultureInfo.GetCultureInfo("zh-CN");
+			var language = locale.Split(['-', '_', '.', '@'], 2)[0];
+			if(language.Equals("zh", StringComparison.OrdinalIgnoreCase))
+				Properties.Resources.Culture = System.Globalization.CultureInfo.GetCultureInfo("zh");
 
 			break;
 		}

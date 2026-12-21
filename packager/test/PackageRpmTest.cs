@@ -81,7 +81,7 @@ public sealed class PackageRpmTest
 	{
 		using var directory = new MigrationTestDirectory();
 		const string SERVICE_NAME = "zongsoft.daemon.service";
-		var source = directory.Write(SERVICE_NAME, "[Unit]\nDescription=Zongsoft Daemon\n[Service]\nExecStart=/bin/true\n");
+		var source = directory.Write(SERVICE_NAME, "[Unit]\nDescription=Zongsoft Daemon\n[Service]\nWorkingDirectory=/opt/zongsoft/migration-test\nExecStart=/bin/true\n");
 		var package = Create("rpm", directory.Path, SERVICE_NAME);
 		package.Dependencies = ["dotnet-runtime-10.0:[10.0)"];
 		package.Scriptor.Script();
@@ -272,14 +272,14 @@ public sealed class PackageRpmTest
 		var observedAlignment = new HashSet<int>();
 		var observedHeaderSizes = new HashSet<int>();
 		const string SERVICE_NAME = "zongsoft.migration.test.service";
-		const string SERVICE = "[Unit]\nDescription=RPM boundary fixture\n[Service]\nExecStart=/bin/true\n";
+		const string SERVICE = "[Unit]\nDescription=RPM boundary fixture\n[Service]\nWorkingDirectory={0}\nExecStart=/bin/true\n";
 
 		foreach(var metadataLength in new[] { 0, 1, 2, 3, 4, 5, 6, 7, 8, 15 })
 		{
 			using var directory = new MigrationTestDirectory();
-			var source = directory.Write(SERVICE_NAME, SERVICE);
 			var package = Create("rpm", directory.Path, SERVICE_NAME);
 			package.InstallPath += new string('p', metadataLength);
+			var source = directory.Write(SERVICE_NAME, string.Format(SERVICE, package.InstallPath));
 			package.Summary = "Host " + new string('s', metadataLength);
 			package.Description = "Zongsoft host " + new string('d', metadataLength * 2);
 			package.Scriptor.Script();

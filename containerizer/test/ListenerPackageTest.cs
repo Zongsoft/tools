@@ -72,7 +72,12 @@ public sealed class ListenerPackageTest : IDisposable
 
 	private string WritePackage(string format, string bindings)
 	{
-		var files = new Dictionary<string, string> { ["example.service"] = "[Service]\nWorkingDirectory=/opt/example\nExecStart=dotnet /opt/example/example.dll --urls http://127.0.0.1:8069\n" };
+		var files = new Dictionary<string, string>
+		{
+			["example.dll"] = "assembly",
+			["example.service"] = "[Service]\nWorkingDirectory=/opt/example\nExecStart=dotnet /opt/example/example.dll --urls http://127.0.0.1:8069\n",
+		};
+
 		if(bindings != null)
 			files[".bindings"] = bindings;
 		return PackageFixtures.Write(Path.Combine(_root, "example." + format), "example", files);

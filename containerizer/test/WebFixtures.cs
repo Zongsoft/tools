@@ -40,12 +40,13 @@ internal static class WebFixtures
 
 	internal sealed record Site(string Name, string[] Addresses, string[] Hosts = null, bool Default = false);
 
-	internal static string WritePackage(string path, string name, BindingDocument bindings, string template, Dictionary<string, string> files = null)
+	internal static string WritePackage(string path, string name, BindingDocument bindings, string template, Dictionary<string, string> files = null, string hardLink = null)
 	{
 		var entries = new Dictionary<string, string>
 		{
 			[".bindings"] = Encoding.UTF8.GetString((bindings ?? new()).Serialize()),
-			[$".root/etc/systemd/system/{name}.service"] = $"[Service]\nWorkingDirectory=/opt/{name}\nExecStart=/opt/{name}/{name} --urls http://127.0.0.1:8069\n",
+			[name] = "#!/bin/sh\nexit 0\n",
+			[$"{name}.service"] = $"[Service]\nWorkingDirectory=/opt/{name}\nExecStart=/opt/{name}/{name} --urls http://127.0.0.1:8069\n",
 			[$".web/nginx/{name}.conf"] = "server { listen 8080; }\n",
 		};
 
@@ -58,6 +59,6 @@ internal static class WebFixtures
 				entries[pair.Key] = pair.Value;
 		}
 
-		return PackageFixtures.Write(path, name, entries);
+		return PackageFixtures.Write(path, name, entries, hardLink: hardLink);
 	}
 }

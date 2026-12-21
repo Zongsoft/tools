@@ -75,11 +75,9 @@ partial class WebIngress
 					return GetResourceTarget(application, owned);
 				});
 
-				var component = application.Component;
-
 				if(extraction.Count > 0)
 				{
-					PackageReader.Read(component["package"], extraction);
+					PackageReader.Extract(application.Package, extraction);
 					if(extraction.Values.Any(path => !File.Exists(path)))
 						throw WebPackage.CreateException(application.Plan.Id, "file");
 				}
@@ -103,9 +101,9 @@ partial class WebIngress
 		var target = path.StartsWith("./", StringComparison.Ordinal) ? application.Package.Web.Root + "/" + path[2..] : path;
 		ServiceBuildContext.NormalizeTarget(target, application.Plan.Id);
 
-		if(application.Package.Entries.TryGetValue(target, out var regular))
+		if(application.Package.Entries.TryGetValue(target, out var kind))
 		{
-			if(!regular || application.Package.Links.Any(link => target.StartsWith(link + "/", StringComparison.Ordinal)))
+			if(kind != PackageReader.EntryKind.File)
 				throw WebPackage.CreateException(application.Plan.Id, path);
 
 			return target;

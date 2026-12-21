@@ -357,6 +357,32 @@ internal static class TemplateCatalog
 
 	public static string GetPortName(string name) => name == "default" ? "port" : $"{name}-port";
 
+	// 安装配置与公共契约中的规范名称一一对应，配置本身不能扩展应用可声明的名称。
+	public static Dictionary<string, Profile> LoadProfiles(string directory, IReadOnlyDictionary<string, string> names, Func<string, ContainerizationException> invalid)
+	{
+		var expected = names.Values.ToHashSet(StringComparer.Ordinal);
+		var profiles = new Dictionary<string, Profile>(StringComparer.Ordinal);
+
+		foreach(var path in Directory.EnumerateFiles(Find(directory, directory: true), "*.profile").Order(StringComparer.Ordinal))
+		{
+			var name = Path.GetFileNameWithoutExtension(path);
+			if(!expected.Remove(name))
+				throw invalid(name);
+
+			Files.EnsureNoLinks(path);
+			var profile = Profile.Load(path, new ProfileOptions { Directives = { ProfileDirectiveOptions.Import(ProfileDirectiveBehavior.Suppress) } });
+			if(profile.Entries["aliases"] != null)
+				throw invalid(name);
+
+			profiles.Add(name, profile);
+		}
+
+		if(expected.Count > 0)
+			throw invalid(expected.Order(StringComparer.Ordinal).First());
+
+		return profiles;
+	}
+
 	public static string Find(string name, bool directory = false)
 	{
 		foreach(var root in _directories)

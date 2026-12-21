@@ -39,7 +39,9 @@ internal class Program
 				"[--name:<name>] [--edition:<edition>] [--version:<version>]",
 				"[--compilation:Release|Debug] [--framework:<framework>] [--architecture:x64|arm64]",
 				"[--exclude:<patterns>] [--overwrite[:true|false]] [--writeback[:true|false]]",
-				"[--daemon:<name>] [--install-path:<directory>]",
+				"[--daemon:<name|file.service|none>] [--install-path:<directory>]",
+				"[--daemon-command:<command>] [--daemon-directory:<directory>] [--daemon-environments:<names>]",
+				"[--runtime:<name[@version]>] [--libraries:<name[@abi];...>]",
 				"[--web:nginx] [--migration:<name-or-path>]",
 				"[--title:<text>] [--summary:<text>] [--description:<text>]",
 				"[--dependencies:<dependencies>] [--<variable>:<value>]"));

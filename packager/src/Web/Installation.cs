@@ -51,7 +51,7 @@ internal static partial class Installation
 
 			foreach(var entry in package.Entries)
 			{
-				var path = Normalize(entry.Rooted || package is not Package.Tar ? "/" + entry.EntryName : package.InstallPath + "/" + entry.EntryName);
+				var path = Normalize(package.Entries.GetInstalledPath(entry));
 				if((path == target && (!includesGenerated || entry.Source != null || entry.IsDirectory)) || path.StartsWith(target + "/", StringComparison.Ordinal) || !entry.IsDirectory && target.StartsWith(path + "/", StringComparison.Ordinal))
 					throw DefinitionException.Create("Conflict", new(entry.Source, Entry: file.Path), target);
 			}

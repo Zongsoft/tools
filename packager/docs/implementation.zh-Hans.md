@@ -6,7 +6,7 @@
 
 面向使用者的安装、配置和发布操作说明见[打包器 README](../README.zh-Hans.md)。
 
-本文的应用示例引用 hosting 中真实的 [Zongsoft.Hosting.Web](https://github.com/Zongsoft/hosting/tree/main/web/default) 宿主，暂存目录、Bash 工作目录和版本约定见 [README 快速开始](../README.zh-Hans.md#快速开始)。宿主 DLL 为 `Zongsoft.Hosting.Web.dll`，`--daemon:zongsoft.web` 指定包和服务标识。自动 Web 配置使用宿主的 web.profile；根路径别名一节另以用户自备的 manual.conf 演示普通载荷。
+本文的应用示例引用 hosting 中真实的 [Zongsoft.Hosting.Web](https://github.com/Zongsoft/hosting/tree/main/web/default) 宿主，暂存目录、Bash 工作目录和版本约定见 [README 快速开始](../README.zh-Hans.md#快速开始)。宿主 DLL 为 `Zongsoft.Hosting.Web.dll`，`--name:Zongsoft.Hosting.Web` 指定包名，`--daemon:zongsoft.web` 选择主服务。自动 Web 配置使用宿主的 web.profile；根路径别名一节另以用户自备的 manual.conf 演示普通载荷。
 
 hosting 根脚本通过 source 选择宿主，并接受框架覆盖值；留空时由工具从变量来源读取框架，编译配置由 `--compilation` 指定。生成服务时，daemon 声明 `Environment,DOTNET_ENVIRONMENT`，Web 另声明 `ASPNETCORE_ENVIRONMENT`；terminal 禁用 daemon，声明变量列表不代表设置交互进程环境。脚本中的编译、部署和升迁制作均发生在本工具调用之外，独立 `pack.cmd` 只收集已有载荷。脚本设置及实际命令见 [快速开始](../README.zh-Hans.md#快速开始)。
 
@@ -41,7 +41,7 @@ hosting 根脚本通过 source 选择宿主，并接受框架覆盖值；留空�
 | `Generator.Deb.cs` | 写入 Debian `ar` 容器、`control.tar.gz`、`data.tar.gz`。 |
 | `Generator.Rpm.cs` | 写入 RPM lead、signature/header、metadata header、gzip cpio payload。 |
 | `Migration.cs` | 按最终应用身份定位外部升迁产物，验证 PAX，原样收录并提供安装协调脚本。 |
-| `ApplicationHost.cs` | 一次解析应用宿主及已有或待生成服务。 |
+| `ApplicationHost.cs` | 一次确定服务来源、工作目录和启动命令，按安装路径校验入口。 |
 | `Scriptor.Systemd.cs` | 生成或收集 systemd 单元文件，组合应用、升迁和 Web 生命周期。 |
 | `Web/Definition*.cs` | 用 [Zongsoft.Core](https://github.com/Zongsoft/framework/tree/main/Zongsoft.Core) Profile 收集来源声明，处理整体后端覆盖、继承、变量及字段校验。 |
 | `Web/Configurator*.cs` | 配置器契约、Nginx 指令树与校验、稳定序列化、可重定位内容片段。 |
@@ -75,9 +75,9 @@ flowchart TD
     D --> E["Normalize source/output paths and validate writeback"]
     E --> F["Create Package.Tar/Deb/Rpm"]
     F --> M["Locate and validate optional migration artifacts"]
-    M --> G["Resolve application host"]
-    G --> H["Load ordinary package entries"]
-    H --> N["Attach unchanged migration archive and launcher"]
+    M --> H["Load ordinary package entries"]
+    H --> G["Resolve the service and validate installed paths"]
+    G --> N["Attach unchanged migration archive and launcher"]
     N --> W["Load Web Profile, generate and attach hoster configuration"]
     W --> L["Generate service and lifecycle scripts; validate targets"]
     L --> V["Replace installation root .version with memory entry"]
@@ -114,7 +114,7 @@ protected override Package.Deb CreatePackage(CommandContext context, PackageOpti
 
 启用回写时，所有包产物提交成功后才保存源文件。已有清单通过 `ArtifactPublisher` 成组回写 `.edition` 和 `.version`，覆盖已有标识或创建缺失标识，标识记录最终选定的名称、Edition 和版本；仅有标识时只原子更新 `.version`；两者均无时要求显式有效名称和版本，成组暂存及提交两文件，不覆盖并发创建的文件。双文件保存失败回滚。源保存失败保留包并报告受影响路径；解析、校验及制包失败不保存源文件。
 
-`EntryCollection.Load` 排除源直属 `.edition`（含显式别名），指向安装根 `.edition` 的文件项也排除；其他子目录文件沿用普通选择规则。`SetVersion` 写入唯一的安装根 `.version` 内存项，权限 `0644`，替换同目标普通及根别名项，不受排除规则影响。全部编码器及 RPM 摘要通过 `Entry.OpenRead()` 读取；子目录中的 `.version` 保持普通载荷行为。
+`EntryCollection.Load` 排除源直属 `.edition`（含显式别名），指向安装根 `.edition` 的文件项也排除；其他子目录文件沿用普通选择规则。`SetVersion` 在提取绑定前写入唯一的安装根 `.version` 内存项，权限 `0644`，替换同目标普通及根别名项，不受排除规则影响。全部编码器及 RPM 摘要通过 `Entry.OpenRead()` 读取；子目录中的 `.version` 保持普通载荷行为。
 
 Debug 引用本地 [Zongsoft.Core](https://github.com/Zongsoft/framework/tree/main/Zongsoft.Core) 构建，Release 引用集中配置的 NuGet 包，两者须提供 `ApplicationManifest`、`Editions.Current` 和 `ProfileOptions.Directives`；Web 加载通过 `ProfileDirectiveBehavior.Strict` 要求导入文件存在。
 
@@ -133,7 +133,7 @@ Debug 引用本地 [Zongsoft.Core](https://github.com/Zongsoft/framework/tree/ma
 | 选项 | 默认值 | 说明 |
 | --- | --- | --- |
 | `--source` | 当前目录 | 输入目录。 |
-| `--migration` | 空 | 升迁制作时的输入名称，可带目录；裸名称从源目录向父目录查找，每层还查直属 `.migration/`，按最终 Edition、Version、Runtime 匹配。 |
+| `--migration` | 空 | 升迁制作时的输入名称，可带目录；裸名称从源目录向父目录查找，每层还查直属 `.migration/`，按最终发行版、版本和目标平台的 RID 匹配。 |
 | `--output` | `source` | 始终作为输出目录；相对路径基于 `source`，不支持指定文件名。 |
 | `--exclude` | 空 | 加载打包项时跳过的文件模式列表，多个模式用逗号或分号分隔。 |
 | `--edition` | Current 或唯一 Edition | 产品 Edition，参与包名。 |
@@ -142,7 +142,7 @@ Debug 引用本地 [Zongsoft.Core](https://github.com/Zongsoft/framework/tree/ma
 | `--architecture` | `x64` | 目标架构。 |
 | `--writeback` | `false` | 是否在制包成功后保存源版本文件。 |
 | `--overwrite` | `false` | 是否覆盖已存在的输出文件。 |
-| `--install-path` | 由包名推导 | 安装目录。 |
+| `--install-path` | 由应用名推导 | 安装目录。 |
 | `--title` | 空 | 人类可读标题。 |
 | `--summary` | 空 | 短描述；可为文件路径。 |
 | `--description` | 空 | 长描述；可为文件路径。 |
@@ -158,7 +158,11 @@ systemd 与生命周期脚本选项：
 | 选项 | 说明 |
 | --- | --- |
 | `--daemon` | systemd 单元文件名/标识；`none`、`disable`、`disabled` 表示禁用。 |
+| `--daemon-command` | 显式前台启动命令。省略时沿用 .NET 宿主查找。 |
+| `--daemon-directory` | 生成服务的工作目录，默认使用安装根目录。 |
 | `--daemon-environments` | 逗号或分号分隔的变量名，写入生成的服务文件。 |
+| `--runtime` | 可选运行时类别及版本或 `provided`。 |
+| `--libraries` | 附加原生运行库及可选 ABI 约束。 |
 | `--installing` / `--installed` | 安装前/安装后脚本。 |
 | `--uninstalling` / `--uninstalled` | 卸载前/卸载后脚本。 |
 | `--preinstalling` / `--postinstalling` | 拼接到 `installing` 前后。 |
@@ -241,7 +245,6 @@ dotnet-pack deb \
 - `Version`
 - `Platform`
 - `Architecture`
-- `Runtime`
 - `Framework`
 - `Title`
 - `Summary`
@@ -264,9 +267,9 @@ identity
 identity-edition
 ```
 
-其中 `identity` 默认等于 `name`；如果指定了未禁用的 `--daemon`，则取 daemon 标识的文件名部分，并去掉可选 `.service` 后缀。
+`identity` 为最终应用名称，Edition 为包名追加可选后缀，服务标识独立选择。
 
-输出文件名由 `Package.GetFileName` 统一生成，三种格式使用以下规则；这里的 `name` 为包标识 `identity`，仍遵循上述 daemon 优先规则：
+`Package.GetFileName` 统一按以下规则生成三种格式的产物文件名。
 
 ```text
 <name>@<version>-<architecture>.<extension>
@@ -276,15 +279,19 @@ identity-edition
 示例：
 
 ```text
-zongsoft.web@1.0.0-x64.deb
-zongsoft.web-enterprise@1.0.0-x64.rpm
+Zongsoft.Hosting.Web@1.0.0-x64.deb
+Zongsoft.Hosting.Web-enterprise@1.0.0-x64.rpm
 ```
 
-文件名中的架构取 `Architecture.ToString().ToLowerInvariant()`，例如 `x64`、`arm64`；扩展名为 `tar.gz`、`deb`、`rpm`，文件名由名称、Edition（可选）、版本及架构组成。tar 的 `.sh` 入口采用同一文件主名。Runtime Identifier 用于匹配升迁产物，不参与安装包文件名。
+文件名中的架构取 `Architecture.ToString().ToLowerInvariant()`，例如 `x64`、`arm64`；扩展名为 `tar.gz`、`deb`、`rpm`，文件名由名称、Edition（可选）、版本及架构组成。tar 的 `.sh` 入口采用同一文件主名。
 
-### Runtime Identifier
+### 目标平台与 RID
 
-`Utility.GetRuntimeIdentifier()` 根据平台和架构生成运行时标识：
+`Package` 分别保存 `Platform` 和 `Architecture`。`Package.ToString()` 调用 `Utility.FormatRid()` 按需组合 RID，返回 `<PackageName>@<Version>_<RID>`。例如包身份为 `example-enterprise@1.0.0_linux-x64`，对应的 DEB 文件名为 `example-enterprise@1.0.0-x64.deb`。
+
+`Migration.Load()` 用同一方法计算一次 RID，用于定位升迁归档和脚本，并与归档 PAX 全局头的 `Runtime` 字段精确比对。`PackageOptions.Runtime` 和 `PackageOptions.Libraries` 只描述应用的运行要求。以 `--runtime:jre@21` 为例，`.application` 的 `runtime` 为 `java@21`，升迁仍按目标平台和架构匹配。
+
+RID 格式示例
 
 ```text
 linux + x64   => linux-x64
@@ -310,7 +317,7 @@ zongsoft.web         => /opt/zongsoft/web
 - 名称转为小写。
 - 每个点号都替换为 `/`，形成多级目录。
 - 无点号时安装到 `/opt/<name>`。
-- Web 宿主示例指定 `--daemon:zongsoft.web`，因此使用 `/opt/zongsoft/web`；`--name:Zongsoft.Hosting.Web` 仍用于定位宿主 DLL。
+- Web 示例按 `--name:Zongsoft.Hosting.Web` 定位 `Zongsoft.Hosting.Web.dll` 并推导 `/opt/zongsoft/hosting/web`，主服务名为 `zongsoft.web.service`。
 
 ## 打包项加载
 
@@ -328,11 +335,13 @@ entryName = 文件相对 source 的路径
 对 `.deb` 和 `.rpm`，`entryName` 会加上安装路径前缀，例如：
 
 ```text
-InstallPath = /opt/zongsoft/web
-EntryName   = opt/zongsoft/web/Zongsoft.Hosting.Web.dll
+InstallPath = /opt/zongsoft/hosting/web
+EntryName   = opt/zongsoft/hosting/web/Zongsoft.Hosting.Web.dll
 ```
 
 对 `.tar.gz`，`EntryPrefix` 为 `null`，应用文件保留在归档根目录下，安装时由 `install.sh` 复制到目标目录。
+
+`Package.InstallPath`、`EntryCollection` 和 `ApplicationHost` 使用与 Containerizer 共享的 [ApplicationPath](../../.shared/ApplicationPath.cs) 处理安装目标。路径按 `/` 分段，去除空段和 `.`，拒绝 `..` 和控制字符，保留大小写及绝对路径标识。收录前先区分根路径别名与应用相对路径，再规范化目标名称。排除规则、冲突检查、服务入口校验、绑定提取和三种格式的编码器使用相同的条目名称。源文件查找和普通启动参数保持各自的语义。tar 编码器先将安装根内的绝对别名还原为应用相对目标，再统一检查首个路径段。`install.sh` 和 `uninstall.sh` 留给生成的脚本，`.root` 留给根路径条目。通过子项隐式创建同名目录也会触发冲突。
 
 ### 显式加载
 
@@ -392,37 +401,63 @@ dotnet-pack deb \
 
 ### 文件权限
 
-Unix-like 主机：
+`Utility.Unix.GetFileMode` 在 Unix 类主机上读取源文件权限，只保留所有者、组和其他用户的读、写、执行位。在 Windows 上，或这些权限位全为零时，按源文件名确定初始权限。扩展名为 `.sh`、`.dll`、`.exe` 或没有扩展名的文件使用 `0755`，其他文件使用 `0644`。
 
-```text
-File.GetUnixFileMode(path) & rwx mask
-```
-
-Windows 主机或读取不到有效权限时：
-
-- `.sh`、`.dll`、`.exe`、无扩展名文件使用 `0755`。
-- 其他文件使用 `0644`。
+主服务直接启动的包内程序还会在[生成服务包元数据](#服务包元数据)时按读取位补充执行位。
 
 ## systemd 生成器
 
 三种包类型当前都使用 `Scriptor.Systemd`。
 
-如果 `--daemon` 被指定且未被禁用，daemon 标识只覆盖包文件名、系统包名和默认安装路径；`Package.Name` 仍保留 `--name` 值，用于定位 .NET 宿主 DLL。
+`--daemon` 选择主服务。`Package.Name` 决定默认安装路径、包身份以及自动查找 .NET 宿主时的候选程序集名称。
 
 ### 服务文件解析
 
-`--daemon` 为空时，默认使用 `Package.Name` 的小写形式作为服务标识，不附加 Edition。
+`PackCommand` 先加载普通载荷，再由 `ApplicationHost.Resolve` 一次确定服务来源。`PackageOptions.Daemon` 通过同一变量视图读取命令、工作目录和环境变量名称。显式选项优先于 `.env` 和系统环境。已声明但求值为空的命令或目录会报错。
 
-流程：
+1. `--daemon:none`、`--daemon:disable` 和 `--daemon:disabled` 禁用服务。
+2. 省略服务标识时取 `Package.Name` 的小写形式，不附加 Edition。仅当标识以 `.service` 结尾且对应文件存在时，直接把文件按其文件名收录到安装根。相对文件名基于 `source`。若普通载荷已按源目录相对路径收录同一文件，则只保留安装根的服务条目。目标被其他文件占用时制包失败。已禁用服务或选择已有文件时，指定命令或工作目录会报冲突。
+3. 其他标识按服务名处理，校验补齐后缀的文件名。显式命令跳过 .NET 宿主查找。`Scriptor.Systemd` 以 `0644` 在内存中生成服务，目标与载荷冲突时失败。
 
-1. 若 `--daemon:none`、`--daemon:disable` 或 `--daemon:disabled`，禁用服务生成。
-2. 否则在 `source` 下查找 `--daemon` 指定的文件。
-3. 如果文件存在，将其加入包条目。
-4. 如果文件不存在，在内存中生成 `.service` 文件并加入包条目，不使用固定临时路径。服务文件名先校验，再加入条目。
+### 显式命令与工作目录
+
+工作目录默认取安装根，`.` 和 `./` 也指向该目录。相对目录拼接在安装根之后，绝对目录须等于安装根或位于其中，按目录边界比较。工作目录、显式文件引用和绝对程序路径允许字母、数字、`/`、`.`、`_`、`-`、`+`、`@`。[ApplicationPath](../../.shared/ApplicationPath.cs) 合并重复的 `/` 和 `.` 路径段，拒绝 `..` 路径段。
+
+Packager 与 Containerizer 分别链接 [ApplicationCommand](../../.shared/ApplicationCommand.cs)。解析器按空格拆分单条前台命令，拒绝控制字符、引号、反斜杠、`$`、`%`、反引号、管道、重定向、命令连接符以及独立的 `..` 或 `../文件`。`ApplicationCommand.TryParse` 默认要求首项为绝对路径或不含 `/` 的程序名。程序名须匹配 `[a-zA-Z0-9_][a-zA-Z0-9_.+-]*`。对路径取规范化后的文件名，按大小写精确匹配 Shell 名称，并拒绝 `.sh` 后缀。普通参数不参与程序名检查。
+
+仅 `ApplicationHost.ResolveCommand` 在变量求值后解析 `--daemon-command` 时启用 `allowRelativeProgram`，允许首项使用 `./` 简写。生成服务前，工具将所有独立的 `./` 项按工作目录展开为绝对路径，其他参数保持原值。安装根内的绝对程序与展开后的文件引用均须对应普通源文件，不能引用将被替换的根 `.version`。自动生成的 .NET 命令必须解析为 `dotnet` 和单个程序集参数。Packager 原样收录已有服务文件，与 Containerizer 共用读取逻辑来校验工作目录和启动命令。
+
+校验使用应用别名和排除规则后的安装路径，区分大小写。tar 普通条目相对于安装根，根路径别名和 deb、rpm 条目从文件系统根开始。显式目录或其下任一条目均可证明工作目录存在。制作时不查询目标系统的命令搜索路径，不执行命令。
+
+### 服务包元数据
+
+[ApplicationHost.GetDocument](../src/ApplicationHost.Document.cs) 从最终安装载荷读取主服务。`EntryCollection` 按统一的安装路径查找相对条目和绝对别名，从子项识别隐式目录，并检查生成文件冲突。绑定提取和 Web 安装校验复用 `GetInstalledPath`。绑定提取时，`.version` 已参与安装根和父路径的冲突检查。生成服务还要求工作目录下的 `logs` 可作为目录使用。共享的[应用交接契约](application-contract.zh-Hans.md)记录相对安装根的服务路径、规范工作目录和有序启动参数。三种生成器均在计算包元数据与摘要前调用 `EntryCollection.PrepareDocuments`。安装根的 `.application` 与 `.bindings` 为保留路径，由工具在内存中生成。
+
+[安装条目快照](../src/Package.Snapshot.cs)在首次按安装路径查找文件时固定内容，范围包括已有主服务、校验框架时读取的配置和受检查的入口文件。生成的内存条目已持有独立内容。快照保留来源路径、大小、修改时间、权限和根路径标记。读取时发现文件大小与登记值不符会中止制包。同源文件的其他别名和无关载荷仍按各自的来源读取。
+
+不超过 1 MiB 的文件保存在内存中。更大的入口文件流式复制到以 `DeleteOnClose` 打开的私有临时文件。每次 `Entry.OpenRead()` 都返回独立的只读流，RPM 文件头摘要和 CPIO 编码器因此能读取同一份字节。生成器持有快照直至发布结束，成功或失败时都会恢复原始条目并关闭临时文件。[快照测试](../test/PackageArtifactTest.Snapshot.cs)覆盖源文件替换、重复制包、权限和清理。
+
+[ApplicationDocument.ReadService](../../.shared/ApplicationDocument.Service.cs) 对已有和生成的主服务使用相同的解析规则，返回嵌套的 `ApplicationDocument.ServiceDefinition`。它跳过开头的 UTF-8 BOM，按文件顺序读取所有 `[Service]` 段，在整个主服务中要求唯一的工作目录和启动命令。`ApplicationHost.GetDocument` 直接使用结果中的 `Directory` 和 `Command` 校验载荷并生成交接文档。容器运行身份和环境指令的限制在容器规划时执行。
+
+已有服务和生成服务共用同一套[文件权限规则](../README.zh-Hans.md#文件权限)。`ApplicationHost.GetDocument` 从主服务的 `ExecStart` 首项解析程序路径，按最终安装路径查找唯一的普通文件，并校验程序。对于来自源文件的程序条目，`Snapshot.Capture` 按所有者、组和其他用户各自的读取位补充执行位，仅作用于该安装条目。裸命令按 [ApplicationPath.GetProgramPaths](../../.shared/ApplicationPath.cs) 的顺序匹配包内文件，参数文件和同源的其他别名保持原权限。三种格式在写入载荷前取得相同的权限，RPM 文件头与 CPIO 载荷使用同一条目的权限。
+
+`ApplicationDocument.ReadService` 先合并续行，再提取工作目录、命令、服务类型、身份、环境和停止信号。`ApplicationHost.GetDocument` 按安装目标和搜索路径选中程序后，交给共享的 [ApplicationEntry](../../.shared/ApplicationEntry.cs) 识别入口。ELF 绑定优先于同名的解释器命令。解释器优先于同名配置的推断。`dotnet` 命令由 [DotnetEntry](../../.shared/DotnetEntry.cs) 按[宿主命令规则](application-contract.zh-Hans.md#net-宿主命令)定位程序集。自动发现的 DLL 和命令明确指定的包内入口均进入同一份快照，包括未声明运行时和 `provided` 的情况。
+
+Linux 包内直接启动的程序先在快照上验证 ELF 入口或[脚本解释器](../../.shared/ApplicationCommand.cs)。解释器行最多读取 256 字节，路径须为绝对路径。`PATH` 搜索跳过安装条目组成的同名目录。内置共享框架按主程序集定位两种配置文件，执行[交接契约](application-contract.zh-Hans.md)中的开发配置排除和框架声明互斥检查。
+
+[apphost 读取器](../../.shared/DotnetEntry.AppHost.cs) 在 ELF64 可写加载段中最多检查 1 MiB，32 位主机包在 ELF 头之后使用同一上限。按 [.NET 宿主布局](https://github.com/dotnet/runtime/blob/v10.0.0/src/native/corehost/corehost.cpp)定位 bundle 签名及前置的 64 位小端偏移。普通发布偏移为零，读取以零补齐的 UTF-8 程序集路径。单文件发布的偏移指向文件内的 bundle 头。校验和打包都使用宿主及外置主程序集的条目快照。共享框架配置保留原始字节，解析时按[契约](application-contract.zh-Hans.md#net-宿主命令)处理 BOM 和各框架的补丁要求。
+
+[运行要求校验](../../.shared/ApplicationDocument.Requirements.cs) 统一别名和显式版本，具体发行版本留到制作镜像时选择。声明内置运行时后，制包阶段核对安装后的 JAR、[Node.js 脚本](../../.shared/NodeEntry.cs)、[Python 入口](../../.shared/PythonEntry.cs) 或 .NET 入口及相邻的框架元数据。Python 模块在目标环境验证。直接启动 ELF 时，通过共享 [ELF64 读取器](../../.shared/ElfFile.cs) 核对架构和入口，x86 与 Arm 主机包检查 ELF32 文件头。发行版运行库解析和最终镜像校验由 Containerizer 执行。
+
+`ApplicationDocument.RuntimeNames` 和 `ApplicationDocument.LibraryNames` 由两个制作工具分别链接的共享源码定义。每组首项为规范名称，其余项为别名。建表时按名称忽略大小写检查冲突，随后冻结映射。`ApplicationHost` 按规范运行时名称选择入口校验逻辑。Packager 不读取 Containerizer 的安装配置，也不将默认版本、下载地址或发行版包名写入 `.application`。
+
+声明 Java 要求时，`ApplicationHost` 将主服务的完整命令交给共享的 [JavaEntry](../../.shared/JavaEntry.cs)。解析器按[启动选项的取值规则](application-contract.zh-Hans.md#java-entry)从左到右读取，遇到有效的 `-jar` 就返回紧随其后的路径。遇到主类或其他启动模式则停止。制包端按工作目录定位该文件，在别名和排除生效后的载荷中核对普通文件，保留 `command` 中的应用参数。
+
+共享解析器在入口之前将 `--check-hash-based-pycs` 和紧随其后的值作为一组选项读取，随后继续查找脚本或 `-m` 模块。入口之后的同名参数归应用处理。Packager 校验内置运行时要求时，Python 文件仍限 `.py` 和 `.pyz`，Java 归档仍限 `.jar`。Containerizer 校验 `file!` 时还会保护无扩展名的入口，包括 `runtime=provided` 的应用。
 
 ### 宿主定位
 
-生成 `.service` 文件时需要定位 .NET 宿主。查找顺序：
+未指定 `--daemon-command` 且需要生成服务时，依次查找 .NET 宿主。
 
 1. `<source>/<name>.dll`
 2. `<source>` 下唯一 `.exe`，并推断同名 `.dll`
@@ -431,7 +466,9 @@ Windows 主机或读取不到有效权限时：
 
 `framework` 或 `compilation` 为空或全空白时跳过第 3、4 步。两个选项都不触发编译，普通文件打包、源目录中的 .NET 宿主和现成服务文件均不要求提供两项。纯文件包使用 `--daemon:none` 可直接跳过宿主解析。
 
-找不到宿主时输出：
+[ApplicationHost](../src/ApplicationHost.cs) 解析源 DLL 的实际路径，再按来源匹配最终载荷中的普通文件。相对安装根的别名与系统根别名均换算为 Linux 绝对路径。安装根内必须恰有一个 DLL 目标。选中的 `.exe` 缺少同名 DLL、宿主被排除、目标被其他来源占用或存在多个目标时，制包在发布前失败。工作目录单独校验。
+
+未找到源候选时输出以下提示。
 
 ```text
 The daemon host location failed.
@@ -439,7 +476,9 @@ The daemon host location failed.
 
 ### 生成的服务内容
 
-普通服务：
+显式命令使用 `SIGTERM`。自动定位的 .NET 宿主使用 `dotnet <已安装的 DLL 绝对路径>`、`SIGINT` 和 `Environment=DOTNET_NOLOGO=true`。两条路径均追加 `--daemon-environments` 选中的变量，日志目录跟随工作目录，升迁门禁和生命周期脚本沿用同一服务标识。
+
+[服务生成器](../src/Scriptor.Systemd.cs) 与 Containerizer 共用变量名和单行值校验规则。每个已取到值的变量生成一个 `Environment=` 赋值。生成器将 `%` 写成 `%%`。值含空格、等号、引号或反斜杠时，生成器转义反斜杠和双引号，再用双引号包住整项，防止值中的空格引入额外变量。共享解析器恢复赋值中的原始字符，`.application` 不保存环境值。
 
 ```ini
 [Unit]
@@ -447,19 +486,18 @@ Description=<title-or-name>
 
 [Service]
 Type=simple
-WorkingDirectory=<install-path>
-ExecStartPre=mkdir -p <install-path>/logs
-ExecStart=dotnet <install-path>/<host>
+WorkingDirectory=<working-directory>
+ExecStartPre=mkdir -p <working-directory>/logs
+ExecStart=<command>
 Restart=on-failure
 RestartSec=10
-KillSignal=SIGINT
+KillSignal=<signal>
 SyslogIdentifier=<package-identity>
 DynamicUser=no
 PrivateTmp=no
-ReadWritePaths=<install-path> <install-path>/logs /tmp
+ReadWritePaths=<install-path> <working-directory>/logs /tmp
 
-Environment=DOTNET_NOLOGO=true
-<custom-environment-lines>
+<environment-lines>
 
 [Install]
 WantedBy=multi-user.target
@@ -504,7 +542,7 @@ Definition.cs 提供 Load/Resolve 入口；Definition.Loader.cs 收集声明、�
 
 Resolver 生成不可变站点、路径及策略记录；Routing 按请求类别及字面基路径组合应用声明、选择可实现的上游，并区分实际监听与连接目标；Nginx 生成器建立指令树，校验原始叶指令上下文/基数、静态监听冲突和结构化绑定关系，再序列化为 UTF-8、Tab、CRLF。安装根是有类型的 ContentPart，不是可被用户文本碰撞的占位符。公共字面值不被当作 Nginx 运行时表达式；不能安全表示的值明确报错。
 
-ApplicationHost 在普通载荷加载前解析一次宿主和服务。Web 生成条目经 Entry.OpenRead 编码；Installation.Validate/ValidateEntry 在最终目标空间检查普通条目、别名、祖先/子路径冲突，检查与加入顺序无关。输出失败不保存源版本，Profile 输入从不写回。
+ApplicationHost 在普通载荷加载后解析一次宿主和服务。Web 生成条目经 Entry.OpenRead 编码；Installation.Validate/ValidateEntry 在最终目标空间检查普通条目、别名、祖先/子路径冲突，检查与加入顺序无关。输出失败不保存源版本，Profile 输入从不写回。
 
 Package.InstallScripts 的 Delivered 独立于四个生命周期。Tar 复制载荷后先执行 Delivered，再按 DESTDIR 门禁执行 Installed；Debian postinst 仅在 configure 中执行 Delivered/Installed；RPM 在 %post 中执行。生成 .conf 是普通可覆盖载荷，不具有 DEB conffile 或 RPM config 标志。
 
@@ -534,7 +572,7 @@ tar 以 PAX 全局属性 `Manufacturer` 保存厂家，Debian 写入自定义 co
 
 Debian 在原生 KiB 单位的 `Installed-Size` 之外，增加按不变区域格式输出的字节数 `PackageSize`，并增加 `InstallPath`。RPM 将非空白安装路径写入应用字符串标签 `1000003`，同时保留已弃用的 `1056`，兼容既有读取器。应用标签仅作声明；使用 `PREFIXES` 会声明生命周期脚本未提供的重定位能力。现代 RPM 查询格式不暴露未注册的应用标签或已弃用的 `DEFAULTPREFIX` 名称，读取器须按编号检查 Header 条目。
 
-共享 BindingDocument 模型生成安装根 JSON .bindings；三个编码器在发布前通过 EntryCollection.SetBindings 写入普通文件，权限 0644、epoch 时间，计入大小与文件清单。Containerizer 按安装根读取并校验。逻辑 UTF-8 上限 1 MiB、深度 32，禁止重复条目和链接。完整定义及实施边界见 [文件规范](#binding-document)。PackCommand 调用 BindingExtractor 提取应用绑定；Web/Routing 按应用声明组合站点，Nginx 生成器将最终前端绑定、请求类别路由、目标与策略合入同一文档。
+共享 BindingDocument 模型生成安装根 JSON .bindings；三个编码器在发布前通过 EntryCollection.PrepareDocuments 写入普通文件，权限 0644、epoch 时间，计入大小与文件清单。Containerizer 按安装根读取并校验。逻辑 UTF-8 上限 1 MiB、深度 32，禁止重复条目和链接。完整定义及实施边界见 [文件规范](#binding-document)。PackCommand 调用 BindingExtractor 提取应用绑定；Web/Routing 按应用声明组合站点，Nginx 生成器将最终前端绑定、请求类别路由、目标与策略合入同一文档。
 
 ### 应用绑定提取
 
@@ -585,8 +623,8 @@ new TarWriter(gzip, TarEntryFormat.Pax, false)
 生成 `.tar.gz` 的同时，会在输出目录生成一个同名 `.sh` 安装脚本，例如：
 
 ```text
-zongsoft.web@1.0.0-x64.tar.gz
-zongsoft.web@1.0.0-x64.sh
+Zongsoft.Hosting.Web@1.0.0-x64.tar.gz
+Zongsoft.Hosting.Web@1.0.0-x64.sh
 ```
 
 该脚本定位同目录下的 `.tar.gz`，解压到临时目录，并调用解压后的 `install.sh` 完成安装。
@@ -602,7 +640,7 @@ uninstall.sh
 
 归档开头包含 PAX 全局扩展记录，它不是安装文件。`GetTarMetadata` 写入 `Packager`、`PackageName`、`Version`、`Manufacturer`、`Architecture`、`Summary`、`Description`、`PackageSize`；还写入非空白的 `License`、`Homepage`、`Maintainer`、`InstallPath`、`Dependencies`、`Category`。不写入 `BuildTime` 属性。
 
-`PackageName` 使用 `package.PackageName`，保留 daemon 身份和 Edition 确定的最终系统包名，不使用应用身份或归档文件名。`Version` 保留 `package.Version.ToString()` 的完整文本，与生成的 `.version` 一致。`Architecture` 使用 `package.Architecture.ToString().ToLowerInvariant()`，与文件名的架构值一致（如 `x64`、`arm64`、`x86` 或 `arm`）。全部属性在归档改名后仍可读取，不增加选项或载荷条目。
+`PackageName` 使用 `package.PackageName`，由应用名称和可选的 Edition 后缀确定最终系统包名。`Version` 保留 `package.Version.ToString()` 的完整文本，与生成的 `.version` 一致。`Architecture` 使用 `package.Architecture.ToString().ToLowerInvariant()`，与文件名的架构值一致（如 `x64`、`arm64`、`x86` 或 `arm`）。全部属性在归档改名后仍可读取，不增加选项或载荷条目。
 
 `Summary` 按 Summary、Title、应用 Name 顺序选择首个非空白值；Description 为空白时回退到有效摘要。由于 .NET PAX 写入器不接受属性值中的实际换行，这两个字段将反斜杠、CR、LF 分别转义为 `\\`、`\r`、`\n`，读取时解码还原原文，Unicode 保持原样。可选空白值省略，既有 Manufacturer 的纯空白行为保持不变。`Category` 只使用包模型值，不设置格式默认分类；`InstallPath` 描述默认路径，不改变安装时覆盖规则。
 
@@ -781,14 +819,14 @@ Description: <summary-or-title-or-name>
 对非 rooted 条目，`.deb` 的 `EntryPrefix` 是去掉开头 `/` 的安装路径：
 
 ```text
-InstallPath = /opt/zongsoft/web
-EntryName   = opt/zongsoft/web/Zongsoft.Hosting.Web.dll
+InstallPath = /opt/zongsoft/hosting/web
+EntryName   = opt/zongsoft/hosting/web/Zongsoft.Hosting.Web.dll
 ```
 
 Debian 解包后文件位于：
 
 ```text
-/opt/zongsoft/web/Zongsoft.Hosting.Web.dll
+/opt/zongsoft/hosting/web/Zongsoft.Hosting.Web.dll
 ```
 
 对 rooted 条目，prefix 被跳过，因此：
@@ -1025,7 +1063,7 @@ payload 是 gzip 压缩后的 ASCII `cpio` newc 归档。newc header magic：
 
 1. 根据文件路径收集目录，至少包含 `/`。
 2. 写入目录 cpio 条目，模式 `0040000 | entry.Mode`；源目录保留模式，合成父目录为 0755。Header 与 cpio 使用相同目录元数据。
-3. 写入文件 cpio 条目，路径为 `.` + RPM 绝对路径，例如 `./opt/zongsoft/web/Zongsoft.Hosting.Web.dll`。
+3. 写入文件 cpio 条目，路径为 `.` + RPM 绝对路径，例如 `./opt/zongsoft/hosting/web/Zongsoft.Hosting.Web.dll`。
 4. 文件模式为 `0100000 | entry.Mode`。
 5. 写入 `TRAILER!!!` 结束条目。
 6. 原始 cpio 数据补齐到 512 字节边界。
@@ -1117,34 +1155,34 @@ Cake 的 `--compilation` 同时用于依赖还原、编译、测试和制包；`
 
 `PackageMetadataTest` 在 x64、x86、arm64、arm 的实际三格式包中逐项读取字段，核查全部共有应用元数据、生成/版本/根路径载荷字节总数、依赖编码、摘要与描述独立选择、可选空白字段、格式默认值及 RPM 新旧安装路径标签。Header 边界测试覆盖 2 GiB、`uint.MaxValue`、4 GiB 和更大的 64 位值，不分配大载荷。
 
-`Tar_Metadata_IsReadableFromRenamedArchive` 在归档改名后从 PAX 全局头读取包含 daemon 身份和 Edition 的最终包名以及 x64、arm64、x86、arm 架构值，同时覆盖新增元数据、Unicode/多行文本、依赖区间和替代项、不写入 BuildTime 及载荷条目不变。其他 tar 元数据测试覆盖载荷字节总数与版本身份、空可选值省略、摘要/描述回退及反斜杠、CR、LF 的独立转义；非法依赖测试加入 tar，验证失败保留既有产物。来源元数据测试同时覆盖没有 daemon 身份和 Edition 的包名。
+`Tar_Metadata_IsReadableFromRenamedArchive` 在归档改名后从 PAX 全局头读取包含应用名和 Edition 的最终包名以及 x64、arm64、x86、arm 架构值，同时覆盖新增元数据、Unicode/多行文本、依赖区间和替代项、不写入 BuildTime 及载荷条目不变。其他 tar 元数据测试覆盖载荷字节总数与版本身份、空可选值省略、摘要/描述回退及反斜杠、CR、LF 的独立转义；非法依赖测试加入 tar，验证失败保留既有产物。来源元数据测试同时覆盖没有 Edition 的包名。
 
 使用 [README](../README.zh-Hans.md#快速开始) 中生成的真实项目安装包；以下命令从 hosting 仓库根目录执行，只检查包内容。安装与卸载用法见 [README 包格式](../README.zh-Hans.md#包格式)。
 
 ### tar.gz
 
 ```bash
-tar -tzf ./packages/zongsoft.web@1.0.0-x64.tar.gz
-tar -xOf ./packages/zongsoft.web@1.0.0-x64.tar.gz install.sh
-tar -xOf ./packages/zongsoft.web@1.0.0-x64.tar.gz uninstall.sh
+tar -tzf ./packages/Zongsoft.Hosting.Web@1.0.0-x64.tar.gz
+tar -xOf ./packages/Zongsoft.Hosting.Web@1.0.0-x64.tar.gz install.sh
+tar -xOf ./packages/Zongsoft.Hosting.Web@1.0.0-x64.tar.gz uninstall.sh
 ```
 
 ### deb
 
 ```bash
-ar t ./packages/zongsoft.web@1.0.0-x64.deb
-dpkg-deb --info ./packages/zongsoft.web@1.0.0-x64.deb
-dpkg-deb --contents ./packages/zongsoft.web@1.0.0-x64.deb
+ar t ./packages/Zongsoft.Hosting.Web@1.0.0-x64.deb
+dpkg-deb --info ./packages/Zongsoft.Hosting.Web@1.0.0-x64.deb
+dpkg-deb --contents ./packages/Zongsoft.Hosting.Web@1.0.0-x64.deb
 ```
 
 ### rpm
 
 ```bash
-rpm -qip ./packages/zongsoft.web@1.0.0-x64.rpm
-rpm -qlp ./packages/zongsoft.web@1.0.0-x64.rpm
-rpm -qp --scripts ./packages/zongsoft.web@1.0.0-x64.rpm
-rpm -qpc ./packages/zongsoft.web@1.0.0-x64.rpm
-rpm2cpio ./packages/zongsoft.web@1.0.0-x64.rpm | cpio -t
+rpm -qip ./packages/Zongsoft.Hosting.Web@1.0.0-x64.rpm
+rpm -qlp ./packages/Zongsoft.Hosting.Web@1.0.0-x64.rpm
+rpm -qp --scripts ./packages/Zongsoft.Hosting.Web@1.0.0-x64.rpm
+rpm -qpc ./packages/Zongsoft.Hosting.Web@1.0.0-x64.rpm
+rpm2cpio ./packages/Zongsoft.Hosting.Web@1.0.0-x64.rpm | cpio -t
 ```
 
 ## 参考资料

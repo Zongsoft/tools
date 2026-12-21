@@ -6,7 +6,7 @@ This document is for maintainers. It describes the source structure, command pip
 
 For installation, configuration, and release workflows, see the [packager README](../README.md).
 
-Application examples use the real [Zongsoft.Hosting.Web](https://github.com/Zongsoft/hosting/tree/main/web/default) host. Staging directories, the Bash working directory, and example versions follow the [README quick start](../README.md#quick-start). The host DLL is `Zongsoft.Hosting.Web.dll`; `--daemon:zongsoft.web` selects the package and service identity. Automatic Web configuration uses the host's web.profile; the root-alias section separately demonstrates ordinary payload with a user-supplied manual.conf.
+Application examples use the real [Zongsoft.Hosting.Web](https://github.com/Zongsoft/hosting/tree/main/web/default) host. Staging directories, the Bash working directory, and example versions follow the [README quick start](../README.md#quick-start). The host DLL is `Zongsoft.Hosting.Web.dll`; `--name:Zongsoft.Hosting.Web` sets the package name. `--daemon:zongsoft.web` selects the main service. Automatic Web configuration uses the host's web.profile; the root-alias section separately demonstrates ordinary payload with a user-supplied manual.conf.
 
 The hosting root scripts select the host with source and accept a framework override. When omitted, the tool resolves framework from its variable providers; `--compilation` supplies the build configuration. Daemon declares `Environment,DOTNET_ENVIRONMENT` for generated services; Web also declares `ASPNETCORE_ENVIRONMENT`. Terminal disables daemon support, so the variable list does not set an interactive process environment. Building, deploying, and creating migration artifacts happen outside this tool; standalone `pack.cmd` only collects existing payloads. See the [quick start](../README.md#quick-start) for script setup and commands.
 
@@ -41,7 +41,7 @@ The main design choices are:
 | `Generator.Deb.cs` | Write the Debian `ar` container, `control.tar.gz`, and `data.tar.gz`. |
 | `Generator.Rpm.cs` | Write the RPM lead, signature/header, metadata header, and gzip cpio payload. |
 | `Migration.cs` | Locate external migration artifacts by final application identity, validate PAX metadata, attach unchanged files, and provide installation coordination scripts. |
-| `ApplicationHost.cs` | Resolve the application host and existing or generated service once. |
+| `ApplicationHost.cs` | Resolve the service source, working directory, and startup command once and validate the installed entry point. |
 | `Scriptor.Systemd.cs` | Generate/collect systemd units and compose application, migration and Web lifecycle scripts. |
 | `Web/Definition*.cs` | Collect [Zongsoft.Core](https://github.com/Zongsoft/framework/tree/main/Zongsoft.Core) Profile declarations and resolve replacement, inheritance, variables and validation. |
 | `Web/Configurator*.cs` | Configurator contract, Nginx directive model/validation, deterministic serialization and relocatable content. |
@@ -75,9 +75,9 @@ flowchart TD
     D --> E["Normalize source/output paths and validate writeback"]
     E --> F["Create Package.Tar/Deb/Rpm"]
     F --> M["Locate and validate optional migration artifacts"]
-    M --> G["Resolve application host"]
-    G --> H["Load ordinary package entries"]
-    H --> N["Attach unchanged migration archive and launcher"]
+    M --> H["Load ordinary package entries"]
+    H --> G["Resolve the service and validate installed paths"]
+    G --> N["Attach unchanged migration archive and launcher"]
     N --> W["Load Web Profile, generate and attach hoster configuration"]
     W --> L["Generate service and lifecycle scripts; validate targets"]
     L --> V["Replace installation root .version with memory entry"]
@@ -114,7 +114,7 @@ The loaded manifest is updated in memory: replace the selected Edition in place,
 
 With writeback enabled, once all package artifacts have been published, manifest input writes both `.edition` and `.version` through `ArtifactPublisher` as a group, replacing any existing identifier or creating it if missing. The identifier records the final selected name, Edition and version. Identifier-only input atomically updates only `.version`. With neither input, valid explicit name/version are required and both files are staged and committed together without overwriting concurrently created files. Failures restore the pair. Source save failure retains the package and reports the affected paths; parse, validation and package failures never save source files.
 
-`EntryCollection.Load` excludes the direct source `.edition`, including explicit aliases. File entries targeting the installation-root `.edition` are omitted too; other subdirectory files retain ordinary selection rules. `SetVersion` writes a unique installation-root `.version` memory entry in mode `0644`, replaces same-target ordinary and rooted entries, and bypasses exclusions. All encoders and RPM digests use `Entry.OpenRead()`; nested `.version` files remain ordinary payload.
+`EntryCollection.Load` excludes the direct source `.edition`, including explicit aliases. File entries targeting the installation-root `.edition` are omitted too; other subdirectory files retain ordinary selection rules. Before binding extraction, `SetVersion` writes a unique installation-root `.version` memory entry in mode `0644`, replaces same-target ordinary and rooted entries, and bypasses exclusions. All encoders and RPM digests use `Entry.OpenRead()`; nested `.version` files remain ordinary payload.
 
 Debug references the local [Zongsoft.Core](https://github.com/Zongsoft/framework/tree/main/Zongsoft.Core) build and Release references the centrally configured NuGet package. Both must provide `ApplicationManifest`, `Editions.Current` and `ProfileOptions.Directives`; Web loading uses `ProfileDirectiveBehavior.Strict` to require imports.
 
@@ -133,7 +133,7 @@ Common optional settings:
 | Option | Default | Description |
 | --- | --- | --- |
 | `--source` | Current directory | Input directory. |
-| `--migration` | Empty | Original migration input name, optionally with a directory; bare names search source and ancestors plus each direct `.migration/` child using final Edition, Version, and Runtime. |
+| `--migration` | Empty | Original migration input name, optionally with a directory; bare names search source and ancestors plus each direct `.migration/` child using the final edition, version and target RID. |
 | `--output` | `source` | Always an output directory; relative paths use `source`. A filename cannot be specified. |
 | `--exclude` | Empty | Comma- or semicolon-separated patterns skipped during entry collection. |
 | `--edition` | Current or the sole Edition | Product Edition, included in the package name. |
@@ -142,7 +142,7 @@ Common optional settings:
 | `--architecture` | `x64` | Target architecture. |
 | `--writeback` | `false` | Save source version files after successful publication. |
 | `--overwrite` | `false` | Replace existing output files. |
-| `--install-path` | Derived from package identity | Installation directory. |
+| `--install-path` | Derived from the application name | Installation directory. |
 | `--title` | Empty | Human-readable title. |
 | `--summary` | Empty | Short description or file path. |
 | `--description` | Empty | Long description or file path. |
@@ -158,7 +158,11 @@ Systemd and lifecycle options:
 | Option | Description |
 | --- | --- |
 | `--daemon` | Systemd unit filename/identity; `none`, `disable`, and `disabled` disable it. |
+| `--daemon-command` | Explicit foreground command. Omit it for .NET host lookup. |
+| `--daemon-directory` | Working directory for a generated service. Defaults to the installation root. |
 | `--daemon-environments` | Comma- or semicolon-separated variable names written into the generated service. |
+| `--runtime` | Optional runtime family and version or `provided`. |
+| `--libraries` | Additional native libraries with optional ABI constraints. |
 | `--installing` / `--installed` | Before/after installation scripts. |
 | `--uninstalling` / `--uninstalled` | Before/after uninstallation scripts. |
 | `--preinstalling` / `--postinstalling` | Prepend/append to `installing`. |
@@ -240,7 +244,6 @@ The abstract `Package` class holds metadata shared by all formats:
 - `Version`
 - `Platform`
 - `Architecture`
-- `Runtime`
 - `Framework`
 - `Title`
 - `Summary`
@@ -263,9 +266,9 @@ identity
 identity-edition
 ```
 
-`identity` defaults to `name`. A supplied, enabled `--daemon` instead uses the filename part of the daemon identity, removing an optional `.service` suffix.
+`identity` is the resolved application name. An Edition adds a suffix to the package name. The service identifier is independent.
 
-`Package.GetFileName` generates output filenames for all three formats. Here `name` means the package `identity`, including the daemon precedence above:
+`Package.GetFileName` uses the following patterns for all three formats.
 
 ```text
 <name>@<version>-<architecture>.<extension>
@@ -275,15 +278,19 @@ identity-edition
 Examples:
 
 ```text
-zongsoft.web@1.0.0-x64.deb
-zongsoft.web-enterprise@1.0.0-x64.rpm
+Zongsoft.Hosting.Web@1.0.0-x64.deb
+Zongsoft.Hosting.Web-enterprise@1.0.0-x64.rpm
 ```
 
-Architecture uses `Architecture.ToString().ToLowerInvariant()`, such as `x64` or `arm64`. Extensions are `tar.gz`, `deb`, and `rpm`; filenames contain name, optional Edition, version, and architecture. The tar `.sh` entry uses the same stem. Runtime Identifier matches migration artifacts and is not part of installation-package filenames.
+Architecture uses `Architecture.ToString().ToLowerInvariant()`, such as `x64` or `arm64`. Extensions are `tar.gz`, `deb`, and `rpm`; filenames contain name, optional Edition, version, and architecture. The tar `.sh` entry uses the same stem.
 
-### Runtime Identifier
+### Target platform and RID
 
-`Utility.GetRuntimeIdentifier()` combines platform and architecture:
+`Package` stores `Platform` and `Architecture` separately. `Package.ToString()` calls `Utility.FormatRid()` on demand and returns `<PackageName>@<Version>_<RID>`. For example, the package identity `example-enterprise@1.0.0_linux-x64` corresponds to the DEB filename `example-enterprise@1.0.0-x64.deb`.
+
+`Migration.Load()` computes the RID once with the same method. It uses that value to locate the migration archive and script and requires an exact match with the `Runtime` field in the archive’s global PAX header. `PackageOptions.Runtime` and `PackageOptions.Libraries` describe application requirements only. For example, `--runtime:jre@21` sets `runtime` in `.application` to `java@21` while migration lookup still uses the target platform and architecture.
+
+RID examples
 
 ```text
 linux + x64   => linux-x64
@@ -309,7 +316,7 @@ Rules:
 - Lowercase the name.
 - Replace every dot with `/` to form nested directories.
 - Without dots, use `/opt/<name>`.
-- The Web example sets `--daemon:zongsoft.web`, yielding `/opt/zongsoft/web`; `--name:Zongsoft.Hosting.Web` still locates the host DLL.
+- The Web example uses `--name:Zongsoft.Hosting.Web` to locate `Zongsoft.Hosting.Web.dll` and derive `/opt/zongsoft/hosting/web`. The unit name is `zongsoft.web.service`.
 
 ## Loading package entries
 
@@ -327,11 +334,13 @@ entryName = file path relative to source
 For `.deb` and `.rpm`, the installation path prefixes `entryName`:
 
 ```text
-InstallPath = /opt/zongsoft/web
-EntryName   = opt/zongsoft/web/Zongsoft.Hosting.Web.dll
+InstallPath = /opt/zongsoft/hosting/web
+EntryName   = opt/zongsoft/hosting/web/Zongsoft.Hosting.Web.dll
 ```
 
 For `.tar.gz`, `EntryPrefix` is `null`: application files stay at the archive root, and `install.sh` copies them to the destination during installation.
+
+`Package.InstallPath`, `EntryCollection` and `ApplicationHost` use [ApplicationPath](../../.shared/ApplicationPath.cs), shared with Containerizer, for installation targets. It removes empty and `.` segments, rejects `..` and control characters, and preserves case and the leading slash of absolute paths. Collection distinguishes rooted aliases from application-relative paths before normalizing entry names. Exclusion matching, conflict checks, service entry validation, binding extraction and all three encoders use those names. Source file lookup and ordinary command arguments retain their own semantics. The tar encoder converts absolute aliases beneath the installation root to application-relative targets before checking the first segment of every target. It reserves `install.sh` and `uninstall.sh` for generated scripts and `.root` for rooted entries, including paths that would create those names as implicit directories.
 
 ### Explicit collection
 
@@ -391,37 +400,63 @@ Handling by format:
 
 ### File permissions
 
-On Unix-like hosts:
+On Unix-like hosts, `Utility.Unix.GetFileMode` keeps the source file’s read, write and execute bits for the owner, group and others. On Windows or when all nine bits are zero, the source filename determines the initial mode. Files with a `.sh`, `.dll` or `.exe` extension and files without an extension get `0755`. Other files get `0644`.
 
-```text
-File.GetUnixFileMode(path) & rwx mask
-```
-
-On Windows, or when usable permissions cannot be read:
-
-- `.sh`, `.dll`, `.exe`, and extensionless files use `0755`.
-- Other files use `0644`.
+For a packaged program launched directly by the main unit, Packager adds execute bits based on read access when it prepares [service package metadata](#service-package-metadata).
 
 ## Systemd generator
 
 All three package types currently use `Scriptor.Systemd`.
 
-A supplied, enabled `--daemon` overrides only the package filename, system package name, and default installation path. `Package.Name` retains `--name` to locate the .NET host DLL.
+`--daemon` selects the main unit. `Package.Name` determines the default installation path, the package identity and the assembly candidate for automatic .NET discovery.
 
 ### Service file resolution
 
-An empty `--daemon` defaults to lowercase `Package.Name` as the service identity, without Edition.
+`PackCommand` loads the ordinary payload before `ApplicationHost.Resolve` selects the service source. `PackageOptions.Daemon` reads the command, directory, and environment names from the same variable view. Explicit options take precedence over `.env` and system environment variables. A supplied command or directory that evaluates to an empty value fails validation.
 
-The flow is:
+1. `--daemon:none`, `--daemon:disable`, and `--daemon:disabled` disable the service.
+2. The identifier defaults to lowercase `Package.Name` without an Edition. An identifier ending in `.service` that points to an existing file includes that file unchanged under its basename at the installation root. Relative filenames resolve against `source`. When the same file is already present at its source-relative path, the unit replaces that entry. A different file at the destination causes an error. Disabled and existing services reject command and directory overrides.
+3. Other identifiers name a generated service. Packager appends the suffix if needed and validates the filename. An explicit command bypasses .NET host lookup. `Scriptor.Systemd` generates a `0644` unit in memory and rejects a payload conflict at the target.
 
-1. Disable service generation for `--daemon:none`, `--daemon:disable`, or `--daemon:disabled`.
-2. Otherwise look under `source` for the file specified by `--daemon`.
-3. If it exists, add it to package entries.
-4. Otherwise generate the `.service` file in memory and add it, without a fixed temporary path. Validate the service filename before adding the entry.
+### Explicit command and working directory
+
+The working directory defaults to the installation root. Both `.` and `./` select that root. Relative directories resolve under it. Absolute directories must equal the root or fall within it, comparing whole path segments. Working directories, explicit file references and absolute program paths allow letters, digits, `/`, `.`, `_`, `-`, `+` and `@`. [ApplicationPath](../../.shared/ApplicationPath.cs) collapses repeated slashes and `.` segments and rejects `..` segments.
+
+Packager and Containerizer both link [ApplicationCommand](../../.shared/ApplicationCommand.cs). The parser splits a single foreground command on spaces. It rejects control characters, quotes, backslashes, `$`, `%`, backticks, pipes, redirection, command separators and standalone `..` or `../file` references. By default, `ApplicationCommand.TryParse` requires an absolute path or a program name without `/` as the first token. A bare program name must match `[a-zA-Z0-9_][a-zA-Z0-9_.+-]*`. The parser compares the basename of a normalized path with exact, case-sensitive shell names and rejects the `.sh` suffix. This check applies only to the program.
+
+Only `ApplicationHost.ResolveCommand` enables `allowRelativeProgram` when parsing `--daemon-command` after variable evaluation. This allows a `./` program path. Before generating the unit, it expands each standalone `./` token to an absolute path using the working directory and preserves other arguments. Expanded references and an absolute executable under the installation root must identify ordinary payload files. The root `.version` is reserved for replacement. An automatically generated .NET command must parse as `dotnet` with one assembly argument. Packager preserves existing units and validates their working directory and command with the same reader as Containerizer.
+
+Validation compares installed paths case-sensitively after aliases and exclusions. Regular tar entries resolve against the installation root. Rooted aliases, deb entries, and rpm entries resolve from the filesystem root. An explicit directory entry or any descendant establishes the working directory. Packaging neither looks up commands on the target system nor runs them.
+
+### Service package metadata
+
+[ApplicationHost.GetDocument](../src/ApplicationHost.Document.cs) reads the final main unit in the installed payload. `EntryCollection` resolves relative entries and absolute aliases against the same installation paths, recognizes directories implied by child entries and checks for generated file conflicts. Binding extraction and Web installation checks share `GetInstalledPath`. The binding extractor includes `.version` when checking for conflicts at the installation root and its ancestors. Generated services also require `logs` in the working directory to be usable as a directory. The shared [application contract](application-contract.md) records the path relative to the installation root, the normalized working directory and the ordered arguments. Each generator calls `EntryCollection.PrepareDocuments` before computing package metadata and digests. The root `.application` and `.bindings` entries are reserved and generated in memory.
+
+The [entry snapshot](../src/Package.Snapshot.cs) captures each source file on its first lookup by installed entry, including the supplied main unit, any framework configuration read by the validator and the entry files it checks. Generated entries already own their bytes. The snapshot preserves the source path, size, timestamp, mode and rooted flag. A size mismatch during capture fails packaging. Other aliases and unrelated files keep their original sources.
+
+Files up to 1 MiB stay in memory. Larger entry files stream to private temporary files opened with `DeleteOnClose`. Each `Entry.OpenRead()` returns an independent read-only stream, so the RPM header digest and CPIO writer read identical bytes. The generator holds the snapshot through publication. On success or failure it restores the original entries and closes the temporary files. The [snapshot tests](../test/PackageArtifactTest.Snapshot.cs) cover source replacement, repeated packaging, file modes and cleanup.
+
+[ApplicationDocument.ReadService](../../.shared/ApplicationDocument.Service.cs) parses supplied and generated main units into the nested `ApplicationDocument.ServiceDefinition` model. It skips a leading UTF-8 BOM and reads all `[Service]` sections in file order. The unit must declare exactly one working directory and one startup command across those sections. `ApplicationHost.GetDocument` uses `Directory` and `Command` directly to validate the payload and write the handoff document. Containerizer enforces its account and environment constraints during planning.
+
+Supplied and generated units share the same [file mode rules](../README.md#file-modes). `ApplicationHost.GetDocument` resolves the program path from the first token of `ExecStart` in the main unit, locates a unique regular file by its installed path and validates the program. For a program backed by a source file, `Snapshot.Capture` adds execute permission for each class with read access on that installed entry alone. For a bare command, [ApplicationPath.GetProgramPaths](../../.shared/ApplicationPath.cs) supplies the search order for packaged files. Arguments and other aliases of the same file keep their modes. All three formats receive the final mode before writing the payload. The RPM header and CPIO payload use the mode of the same entry.
+
+`ApplicationDocument.ReadService` joins continued lines before reading the directory, command, service type, identity, environment and stop signal. `ApplicationHost.GetDocument` selects the program by installation target and search path, then passes it to the shared [ApplicationEntry](../../.shared/ApplicationEntry.cs) resolver. ELF bindings take precedence over interpreter names, which take precedence over same-name configuration files. [DotnetEntry](../../.shared/DotnetEntry.cs) locates the assembly for `dotnet` using the [host command rules](application-contract.md#net-host-commands). Automatically detected DLLs and recognized package entry files share the same snapshot even when the runtime is omitted or set to `provided`.
+
+For Linux programs launched directly from the package, Packager checks the snapshot for an ELF entry point or [script interpreter](../../.shared/ApplicationCommand.cs). It reads up to 256 bytes of the interpreter line and requires an absolute path. `PATH` lookup skips directories implied by installed entries. For built-in shared frameworks, the main assembly determines both configuration paths. The [handoff contract](application-contract.md) defines the development file exclusion and mutually exclusive framework declarations.
+
+The [apphost reader](../../.shared/DotnetEntry.AppHost.cs) inspects up to 1 MiB of writable ELF64 load segments. For 32-bit host packages it applies the same limit after the ELF header. Following the [.NET host layout](https://github.com/dotnet/runtime/blob/v10.0.0/src/native/corehost/corehost.cpp), it locates the bundle signature and the preceding little-endian 64-bit offset. A zero offset selects the zero-padded UTF-8 assembly path. A single-file publish points to a bundle header inside the file. Validation and encoding use snapshots of the host and external assembly. Framework configuration retains its original bytes. Parsing follows the [contract](application-contract.md#net-host-commands) for the BOM and per-framework patch requirements.
+
+[Requirement validation](../../.shared/ApplicationDocument.Requirements.cs) normalizes aliases and explicit versions without selecting a release. With a declared built-in runtime, the producer checks the installed JAR, [Node.js script](../../.shared/NodeEntry.cs), [Python entry](../../.shared/PythonEntry.cs) or .NET entry and adjacent framework metadata. Python module discovery runs in the target environment. For direct ELF entries, the producer checks architecture and entry information via the shared [ELF64 reader](../../.shared/ElfFile.cs) or the ELF32 header for x86 and Arm host packages. Containerizer resolves distribution libraries and checks the resulting image.
+
+Both makers compile the shared source defining `ApplicationDocument.RuntimeNames` and `ApplicationDocument.LibraryNames`. The first name in each group is canonical. The remaining names are aliases. Initialization checks for case-insensitive collisions before freezing each map. `ApplicationHost` selects entry validation by canonical runtime name. Packager reads no Containerizer installation profiles and omits default releases, download URLs and distribution package names from `.application`.
+
+For a Java requirement, `ApplicationHost` passes the full main service command to the shared [JavaEntry](../../.shared/JavaEntry.cs) parser. It reads [launch options and their values](application-contract.md#java-entry) from left to right and returns the path immediately following a valid `-jar`. A main class or another launch mode ends the search. Packager resolves the JAR against the working directory, checks for a regular file after applying aliases and exclusions, and preserves the application arguments in `command`.
+
+The shared parser consumes `--check-hash-based-pycs` and its separate value before locating the Python script or `-m` module. The same option after the entry belongs to the application. Packager still requires `.py` or `.pyz` for Python files and `.jar` for Java archives when validating built-in runtime requirements. Containerizer also protects extensionless entries when checking `file!`, including applications with `runtime=provided`.
 
 ### Host lookup
 
-Generating a `.service` requires locating the .NET host, in this order:
+Generated services without `--daemon-command` use the following .NET host lookup order.
 
 1. `<source>/<name>.dll`
 2. The unique `.exe` under `<source>`, inferring a same-named `.dll`
@@ -430,7 +465,9 @@ Generating a `.service` requires locating the .NET host, in this order:
 
 Steps 3 and 4 are skipped when `framework` or `compilation` is empty or whitespace. Neither option triggers compilation; ordinary file packaging, a .NET host in the source directory, and an existing service file do not require either option. A file-only package can use `--daemon:none` to skip host resolution entirely.
 
-A failed lookup reports:
+[ApplicationHost](../src/ApplicationHost.cs) resolves the source DLL, then matches its physical source against regular files in the final payload. It maps both installation-relative and root aliases to absolute Linux paths. Exactly one DLL target must remain under the installation root. A missing DLL next to the selected `.exe`, exclusion, substitution by an unrelated file or ambiguous targets fail before publication. The working directory is checked independently.
+
+When no source candidate is found, Packager reports the following message.
 
 ```text
 The daemon host location failed.
@@ -438,7 +475,9 @@ The daemon host location failed.
 
 ### Generated service content
 
-A regular service:
+Explicit commands use `SIGTERM`. Automatically detected .NET hosts use `dotnet <installed-dll-path>`, `SIGINT`, and `Environment=DOTNET_NOLOGO=true`. Both modes append the variables selected by `--daemon-environments` and place logs under the working directory. The migration gate and lifecycle scripts share the service identifier.
+
+The [service generator](../src/Scriptor.Systemd.cs) shares name and single-line value validation with Containerizer. Each resolved variable produces one `Environment=` assignment. The generator writes `%` as `%%`. For values containing spaces, equals signs, quotes or backslashes, it escapes backslashes and double quotes and encloses the entire assignment in double quotes. This keeps text after a space from becoming another variable. The shared parser decodes these assignments to recover their original values. Environment values stay out of `.application`.
 
 ```ini
 [Unit]
@@ -446,19 +485,18 @@ Description=<title-or-name>
 
 [Service]
 Type=simple
-WorkingDirectory=<install-path>
-ExecStartPre=mkdir -p <install-path>/logs
-ExecStart=dotnet <install-path>/<host>
+WorkingDirectory=<working-directory>
+ExecStartPre=mkdir -p <working-directory>/logs
+ExecStart=<command>
 Restart=on-failure
 RestartSec=10
-KillSignal=SIGINT
+KillSignal=<signal>
 SyslogIdentifier=<package-identity>
 DynamicUser=no
 PrivateTmp=no
-ReadWritePaths=<install-path> <install-path>/logs /tmp
+ReadWritePaths=<install-path> <working-directory>/logs /tmp
 
-Environment=DOTNET_NOLOGO=true
-<custom-environment-lines>
+<environment-lines>
 
 [Install]
 WantedBy=multi-user.target
@@ -503,7 +541,7 @@ Loading uses [Zongsoft.Core](https://github.com/Zongsoft/framework/tree/main/Zon
 
 Resolver produces immutable site, route and policy records. Routing combines application declarations by request kind and literal base path, selects an implementable upstream and keeps actual listeners separate from connection targets. Nginx builds a directive tree, validates native context/cardinality, static listener conflicts and structured binding relationships, then emits UTF-8, Tab and CRLF. Installation-root references are typed ContentPart values, not text placeholders that can collide with input. Common literal values never silently become runtime expressions; unrepresentable values fail.
 
-ApplicationHost resolves the host and service once before ordinary payload collection. Generated entries use Entry.OpenRead. Installation.Validate/ValidateEntry check normalized destination conflicts, aliases and ancestor/descendant paths in either insertion order. Failed publication does not save source versions; Profile input is never saved.
+ApplicationHost resolves the host and service once after ordinary payload collection. Generated entries use Entry.OpenRead. Installation.Validate/ValidateEntry check normalized destination conflicts, aliases and ancestor/descendant paths in either insertion order. Failed publication does not save source versions; Profile input is never saved.
 
 Package.InstallScripts.Delivered is separate from the four lifecycle phases. Tar runs it after payload copying and before the DESTDIR-gated Installed stage. Debian runs Delivered/Installed only in postinst configure; RPM runs them in %post. Generated .conf files are replaceable payloads without DEB conffile or RPM config flags.
 
@@ -532,7 +570,7 @@ The complete field mapping is in [README application metadata](../README.md#appl
 
 Debian adds `PackageSize` in invariant-culture bytes alongside its native KiB `Installed-Size`, and adds `InstallPath`. RPM adds the nonblank installation path as application string tag `1000003`, retaining deprecated tag `1056` for existing readers. The application tag is informational: adding `PREFIXES` would advertise relocation support that the lifecycle scripts do not provide. Modern RPM query formats do not expose unregistered application tags or the deprecated `DEFAULTPREFIX` name; readers must inspect the numeric header entries.
 
-The shared BindingDocument model produces JSON .bindings in the installation root. Each generator calls EntryCollection.SetBindings before publication, adding a regular file with mode 0644 and epoch time to size totals and file lists. Containerizer locates and validates it under the installation root. Limits are 1 MiB of logical UTF-8 and depth 32; duplicate entries and links fail. See the [format specification](#binding-document) for the contract and implementation boundaries. PackCommand invokes BindingExtractor for application bindings; Web/Routing composes sites from application declarations, and the Nginx generator adds effective frontend bindings, request-kind routes, targets and policy to the same document.
+The shared BindingDocument model produces JSON .bindings in the installation root. Each generator calls EntryCollection.PrepareDocuments before publication, adding a regular file with mode 0644 and epoch time to size totals and file lists. Containerizer locates and validates it under the installation root. Limits are 1 MiB of logical UTF-8 and depth 32; duplicate entries and links fail. See the [format specification](#binding-document) for the contract and implementation boundaries. PackCommand invokes BindingExtractor for application bindings; Web/Routing composes sites from application declarations, and the Nginx generator adds effective frontend bindings, request-kind routes, targets and policy to the same document.
 
 ### Application binding extraction
 
@@ -583,8 +621,8 @@ Entries therefore use PAX tar, supporting longer paths and extended metadata.
 Generation also writes a companion `.sh` installer into the output directory:
 
 ```text
-zongsoft.web@1.0.0-x64.tar.gz
-zongsoft.web@1.0.0-x64.sh
+Zongsoft.Hosting.Web@1.0.0-x64.tar.gz
+Zongsoft.Hosting.Web@1.0.0-x64.sh
 ```
 
 The launcher locates the adjacent `.tar.gz`, extracts it to a temporary directory, and invokes its `install.sh`.
@@ -600,7 +638,7 @@ uninstall.sh
 
 A PAX global extended record starts the archive; it is not an installed file. `GetTarMetadata` writes `Packager`, `PackageName`, `Version`, `Manufacturer`, `Architecture`, `Summary`, `Description`, and `PackageSize`. Nonblank `License`, `Homepage`, `Maintainer`, `InstallPath`, `Dependencies`, and `Category` values are also written. No `BuildTime` attribute is written.
 
-`PackageName` uses `package.PackageName`, preserving the final system package name determined by the daemon identity and Edition; it does not use the application identity or archive filename. `Version` uses the full `package.Version.ToString()` and matches the generated `.version`. `Architecture` uses `package.Architecture.ToString().ToLowerInvariant()`, matching the filename's architecture value (for example `x64`, `arm64`, `x86`, or `arm`). All values remain readable after the archive is renamed, without additional options or payload entries.
+`PackageName` uses `package.PackageName`, which combines the application name with the optional Edition suffix. `Version` uses the full `package.Version.ToString()` and matches the generated `.version`. `Architecture` uses `package.Architecture.ToString().ToLowerInvariant()`, matching the filename's architecture value (for example `x64`, `arm64`, `x86`, or `arm`). All values remain readable after the archive is renamed, without additional options or payload entries.
 
 `Summary` selects the first nonblank value from Summary, Title, and application Name; a blank Description falls back to the effective summary. Since the .NET PAX writer rejects literal line breaks in values, both fields escape backslashes, CR, and LF as `\\`, `\r`, and `\n`. Readers decode these sequences to restore the original text; Unicode remains literal. Optional blank values are omitted; the existing Manufacturer whitespace behavior remains unchanged. `Category` uses only the package value, without a format-specific default. `InstallPath` describes the default path and does not change installation-time overrides.
 
@@ -779,14 +817,14 @@ The payload uses gzip + Ustar tar. Directory entries precede ordinary files, whi
 For non-rooted entries, `.deb` uses the installation path without its leading `/` as `EntryPrefix`:
 
 ```text
-InstallPath = /opt/zongsoft/web
-EntryName   = opt/zongsoft/web/Zongsoft.Hosting.Web.dll
+InstallPath = /opt/zongsoft/hosting/web
+EntryName   = opt/zongsoft/hosting/web/Zongsoft.Hosting.Web.dll
 ```
 
 After extraction:
 
 ```text
-/opt/zongsoft/web/Zongsoft.Hosting.Web.dll
+/opt/zongsoft/hosting/web/Zongsoft.Hosting.Web.dll
 ```
 
 Rooted entries skip the prefix:
@@ -1023,7 +1061,7 @@ Generation proceeds as follows:
 
 1. Collect directories from file paths, including at least `/`.
 2. Write directory cpio entries with mode `0040000 | entry.Mode`; preserve source-directory modes and use 0755 for synthesized parents. Header and cpio use the same directory metadata.
-3. Write file cpio entries with `.` prefixed to the absolute RPM path, such as `./opt/zongsoft/web/Zongsoft.Hosting.Web.dll`.
+3. Write file cpio entries with `.` prefixed to the absolute RPM path, such as `./opt/zongsoft/hosting/web/Zongsoft.Hosting.Web.dll`.
 4. Use file mode `0100000 | entry.Mode`.
 5. Write the terminating `TRAILER!!!` entry.
 6. Pad uncompressed cpio data to a 512-byte boundary.
@@ -1115,34 +1153,34 @@ Cake's `--compilation` selects the same configuration for restore, build, tests,
 
 `PackageMetadataTest` reads actual three-format packages field by field for x64, x86, arm64, and arm. It checks all shared application metadata, generated/version/rooted payload byte totals, dependency encoding, independent summary/description selection, blank optional fields, native defaults, and both RPM installation-path tags. Header boundary tests cover sizes at 2 GiB, `uint.MaxValue`, 4 GiB, and larger 64-bit values without allocating large payloads.
 
-`Tar_Metadata_IsReadableFromRenamedArchive` reads the final package name, including the daemon identity and Edition, and x64, arm64, x86, and arm architecture values from the PAX global header after renaming the archive. It also covers the added metadata, Unicode/multiline text, dependency ranges and alternatives, no BuildTime, and unchanged payload entries. Additional tar metadata tests cover payload byte totals and version identity, omitted empty optional values, summary/description fallback, and distinct escaping of backslashes, CR, and LF. Invalid dependency tests include tar and verify that existing artifacts survive failure. The provenance test also covers the package name without a daemon identity or Edition.
+`Tar_Metadata_IsReadableFromRenamedArchive` reads the final package name, including the application name and Edition, and x64, arm64, x86, and arm architecture values from the PAX global header after renaming the archive. It also covers the added metadata, Unicode/multiline text, dependency ranges and alternatives, no BuildTime, and unchanged payload entries. Additional tar metadata tests cover payload byte totals and version identity, omitted empty optional values, summary/description fallback, and distinct escaping of backslashes, CR, and LF. Invalid dependency tests include tar and verify that existing artifacts survive failure. The provenance test also covers the package name without an Edition.
 
 Use packages produced by the [README quick start](../README.md#quick-start). The following commands run from the hosting checkout root and only inspect package contents. For installation and uninstallation, see [README package formats](../README.md#package-formats).
 
 ### tar.gz
 
 ```bash
-tar -tzf ./packages/zongsoft.web@1.0.0-x64.tar.gz
-tar -xOf ./packages/zongsoft.web@1.0.0-x64.tar.gz install.sh
-tar -xOf ./packages/zongsoft.web@1.0.0-x64.tar.gz uninstall.sh
+tar -tzf ./packages/Zongsoft.Hosting.Web@1.0.0-x64.tar.gz
+tar -xOf ./packages/Zongsoft.Hosting.Web@1.0.0-x64.tar.gz install.sh
+tar -xOf ./packages/Zongsoft.Hosting.Web@1.0.0-x64.tar.gz uninstall.sh
 ```
 
 ### deb
 
 ```bash
-ar t ./packages/zongsoft.web@1.0.0-x64.deb
-dpkg-deb --info ./packages/zongsoft.web@1.0.0-x64.deb
-dpkg-deb --contents ./packages/zongsoft.web@1.0.0-x64.deb
+ar t ./packages/Zongsoft.Hosting.Web@1.0.0-x64.deb
+dpkg-deb --info ./packages/Zongsoft.Hosting.Web@1.0.0-x64.deb
+dpkg-deb --contents ./packages/Zongsoft.Hosting.Web@1.0.0-x64.deb
 ```
 
 ### rpm
 
 ```bash
-rpm -qip ./packages/zongsoft.web@1.0.0-x64.rpm
-rpm -qlp ./packages/zongsoft.web@1.0.0-x64.rpm
-rpm -qp --scripts ./packages/zongsoft.web@1.0.0-x64.rpm
-rpm -qpc ./packages/zongsoft.web@1.0.0-x64.rpm
-rpm2cpio ./packages/zongsoft.web@1.0.0-x64.rpm | cpio -t
+rpm -qip ./packages/Zongsoft.Hosting.Web@1.0.0-x64.rpm
+rpm -qlp ./packages/Zongsoft.Hosting.Web@1.0.0-x64.rpm
+rpm -qp --scripts ./packages/Zongsoft.Hosting.Web@1.0.0-x64.rpm
+rpm -qpc ./packages/Zongsoft.Hosting.Web@1.0.0-x64.rpm
+rpm2cpio ./packages/Zongsoft.Hosting.Web@1.0.0-x64.rpm | cpio -t
 ```
 
 ## References

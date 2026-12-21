@@ -18,7 +18,7 @@ README 面向使用者；implementation 解释当前契约和实现；本文件�
 | CLI、source、版本、输入选择 | src/ManifestFactory.cs、ContainerizeCommand*、ContainerManifest.cs、ContainerManifest.Component.cs |
 | .settings、参数和环境 | src/ServiceDefaults.cs、ServiceSettings.cs、ServiceOptions.cs |
 | 服务准备、模板、镜像规则 | src/ServicePlanner.cs、TemplateCatalog.cs、ImageReference.cs |
-| 包元数据与应用入口 | src/PackageReader*、ApplicationPlanner.cs、ApplicationPlanner.Bindings.cs |
+| 包元数据与应用入口 | src/PackageReader*、[主服务解析](../.shared/ApplicationDocument.Service.cs)、ApplicationPlanner.cs、ApplicationPlanner.Bindings.cs |
 | Web 交接及资源 | src/WebPackage.cs、`WebIngress`*；核对 Packager 实际生成资产 |
 | 发行版、构建底图和版本覆盖 | src/Distribution.cs、Distribution.Catalog.cs、templates/distributions/*.profile，按 Core 的空格分层语法（如 `[versions 3 release]`）核对默认版本、别名、版本覆盖及清单回放 |
 | 应用镜像、运行环境缓存 | src/ApplicationImageBuilder*、RuntimeEnvironmentCache.cs |
@@ -48,7 +48,7 @@ README 面向使用者；implementation 解释当前契约和实现；本文件�
 - CLI source 自身相对于调用目录，其余受管本地路径相对于最终 source；不要把 Linux 目标路径交给宿主平台路径规范化。
 - 服务 settings 的读写统一复用 Core Settings；通过条目回调保留名称、重复项和单行值校验，不另建正则拆分或 ADO.NET 引号规则。序列化使用 Add 保留显式空值与首尾空白，回归检查 Core 读回结果及完成清单回放。
 - plan 共用规划但不连接引擎，不读取 .mirrors，不写 .settings。只有组件列表完整制作成功后补缺 tag；任何清单回放不重新合并默认文件。失败保留编辑后的草稿。
-- 输入包描述只在同次准备中复用；提取、哈希和交付完整性校验不能因复用描述而跳过。组件顺序由只读组件关联保留。
+- `plan` 复用安装包描述前校验内容。制作时先核对包与 TAR 配套脚本的快照，再从快照读取元数据和 Web 资源、安装镜像并记录包摘要。回归覆盖同路径换包、仅更换脚本、共用包、原件删除和清单回放。组件顺序由只读组件关联保留。
 - JSON 协议版本由 `ContainerBundlePlan` 定义，字段按模型语义命名、camelCase 序列化，不增加旧字段别名或为命名调整递增协议号。修改模型时同时检查制作、消费、生成上下文和断言。
 - 区分来源 tag、目标 manifest digest、index digest、image ID 和完整本地 reference。固定身份不得回退；制作导出不污染来源镜像的发行标签。 Podman 的 manifests:null 单镜像投影须在原请求拉取后核对平台及仓库摘要，再固定身份；不能把缺失 config 普遍视为已验证，也不能让固定摘要回退 tag。
 - 缓存保留锁、哈希校验及代际原子切换。runtime 缓存不能收录应用或业务数据；run 缓存必须完成内部清理并停引擎后才标记干净。
@@ -62,6 +62,20 @@ README 面向使用者；implementation 解释当前契约和实现；本文件�
 使用 [仓库要求的 SDK/分析器工具链](../AGENTS.md#代码规范检查)。目标框架、工具版本和专用依赖以各项目文件为准；通用版本与构建属性由仓库根配置维护。
 
 默认使用 Release，它从包源引用 Core；Debug 使用相邻 framework 仓库的本地 Core 输出。不要为单工具任务顺带构建其他工具或修改其依赖。
+
+### 安装包交接回归
+
+跨工具改动先分别严格构建 Packager 和 Containerizer。将本地构建的同一目标框架的两个制作端输出目录及[交接脚本](test/verify-packages.sh)只读挂载到断网的 Linux 测试容器，镜像须已有匹配的 .NET SDK 和本机架构的 Linux apphost 包、`sh`、`realpath` 和 `/usr/bin/true`。以下示例使用容器内的挂载路径。
+
+```sh
+sh /test/verify-packages.sh /pack/Zongsoft.Tools.Packager.dll /cz/Zongsoft.Tools.Containerizer.dll
+```
+
+脚本在临时目录生成三种安装包，核对[应用交接契约](../packager/docs/application-contract.zh-Hans.md)、多服务和实例名选择、嵌套的空 `.application` 与非 UTF-8 辅助服务的普通载荷处理、五种内置运行时的别名及运行库合并结果在草稿和回放中的规范名称、显式运行时与 ABI 约束、使用本地 SDK 离线生成的普通和单文件 apphost、宿主改名及 PATH 查找、缺少绑定程序集和挂载覆盖的拒绝行为、`dotnet exec` 的程序集选择与挂载保护、已有服务中的 BOM、动态身份与环境文件指令、Python 已有服务、制包时拦截缺失的主 DLL、JAR 和脚本、Python 模块的延迟验证、Node.js 主脚本和挂载冲突、Java 搜索路径、JVM 选项与启动 JAR 选择、主类后的 `-jar` 参数、`runtime=provided` 下 Python、Node.js 和 Java 无扩展名入口的挂载保护与普通配置挂载、ELF 架构、脚本与无效入口。正例重新规划草稿，反例检查退出码及未发布制品或草稿。
+
+使用手工构造的安装包单独覆盖读取端的入口缺失、架构筛选和元数据拒绝。验证环境变量时检查 `PATH`、运行时主目录、`PYTHONPATH`、`PYTHONSAFEPATH`、`LD_LIBRARY_PATH`、`DOTNET_ROLL_FORWARD` 的主服务值、清单覆盖、未展开草稿和制作时求值。验证运行时版本交集时交换包和清单的声明，并覆盖锁定回放。脚本不安装产物，不执行应用或调用容器引擎。制作、归档和执行器验证仍分别进行。
+
+ASP.NET Core 要覆盖共享框架自己的配置、冲突补丁、缓存复核和最终镜像。分别在有、无 `file!` 时检查 Python 模块搜索变量的缺值提示。用断网探测验证模块及父包的路径、链接、独立字节码、缓存、扩展模块和权限，覆盖版本化标准库 ZIP、`lib-dynload` 和 `site-packages`，确认没有导入业务模块。脚本与 ELF 的权限检查使用非特权身份。
 
 ### 托管代码
 

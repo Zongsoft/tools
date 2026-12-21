@@ -33,7 +33,7 @@ partial class Generator
 	#region 公共方法
 	public static void Deb(this Package package, string output, bool overwrite)
 	{
-		package.Entries.SetBindings(package.Bindings);
+		using var snapshot = package.Entries.PrepareDocuments();
 
 		using var publisher = new ArtifactPublisher(output, overwrite, package.FileName);
 		using(var stream = new FileStream(publisher.StagePath(package.FileName), FileMode.CreateNew, FileAccess.Write))

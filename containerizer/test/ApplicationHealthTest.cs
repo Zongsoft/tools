@@ -73,8 +73,9 @@ public sealed class ApplicationHealthTest
 
 	private static ContainerManifest.Component Create(string address)
 	{
-		var package = new PackageReader.Descriptor { Name = "example", Bindings = new() };
-		package.Texts["example.service"] = "[Service]\nWorkingDirectory=/opt/example\nEnvironment=ASPNETCORE_URLS=http://127.0.0.1:9000\nExecStart=dotnet /opt/example/example.dll" + (address == null ? "" : " --urls " + address) + "\n";
+		var package = new PackageReader.Descriptor { Name = "example", InstallPath = "/opt/example", Bindings = new() };
+		PackageFixtures.SetService(package, "example.service", "[Service]\nWorkingDirectory=/opt/example\nEnvironment=ASPNETCORE_URLS=http://127.0.0.1:9000\nExecStart=dotnet /opt/example/example.dll" + (address == null ? "" : " --urls " + address) + "\n");
+		package.Entries["/opt/example/example.dll"] = PackageReader.EntryKind.File;
 		return new(new PackageReader.Candidate("example.tar.gz", package));
 	}
 }

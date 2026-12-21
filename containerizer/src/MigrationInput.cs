@@ -33,6 +33,8 @@ namespace Zongsoft.Tools.Containerizer;
 internal static partial class MigrationInput
 {
 	#region 公共方法
+	public static bool IsArchiveName(string path) => GetArchiveRegex().IsMatch(Path.GetFileName(path));
+
 	public static Entry Parse(string path)
 	{
 		var match = GetArchiveRegex().Match(Path.GetFileName(path));

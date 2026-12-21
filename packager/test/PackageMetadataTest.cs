@@ -17,6 +17,28 @@ public sealed class PackageMetadataTest
 {
 	#region 元数据
 	[Theory]
+	[InlineData(Platform.Linux, Architecture.X64, null, "example@2.7.1_linux-x64", "example@2.7.1-x64.tar.gz")]
+	[InlineData(Platform.Linux, Architecture.Arm64, "Enterprise", "example-Enterprise@2.7.1_linux-arm64", "example-Enterprise@2.7.1-arm64.tar.gz")]
+	[InlineData(Platform.Windows, Architecture.X64, "", "example@2.7.1_win-x64", "example@2.7.1-x64.tar.gz")]
+	public void PackageIdentityUsesTargetPlatformAndArchitectureIndependentlyOfApplicationRuntime(
+		Platform platform, Architecture architecture, string edition, string identity, string fileName)
+	{
+		var options = new PackageOptions
+		{
+			["runtime"] = "java@21",
+			["libraries"] = "openssl@3",
+			["framework"] = "net10.0",
+		};
+		var package = new Package.Tar("example", edition, new Version(2, 7, 1), platform, architecture, options);
+
+		Assert.Equal(identity, package.ToString());
+		Assert.Equal(fileName, package.FileName);
+		Assert.Equal("java@21", options.Runtime);
+		Assert.Equal("openssl@3", options.Libraries);
+		Assert.Equal("net10.0", package.Framework);
+	}
+
+	[Theory]
 	[InlineData(Architecture.X64, "x64", "amd64", "x86_64")]
 	[InlineData(Architecture.X86, "x86", "i386", "i386")]
 	[InlineData(Architecture.Arm64, "arm64", "arm64", "aarch64")]
@@ -45,7 +67,7 @@ public sealed class PackageMetadataTest
 			package.Summary = "应用摘要";
 			package.Description = "第一段\\path\r\n\r\n  保留缩进\r\n最后一段";
 			package.Dependencies = ["runtime:[10.0,11.0) | alternative:[9.0)", "libssl:[3.0]"];
-			package.Host = new(ApplicationHost.HostKind.Generated);
+			package.Host = new(ApplicationHost.HostKind.None);
 			package.Entries.AddGeneratedContent("payload.txt", "生成载荷", Utility.Unix.Mode644);
 			package.Entries.AddEntry(directory.Path, "settings.conf", "/etc/example/settings.conf", package.EntryPrefix);
 			package.Entries.SetVersion(new(package.Name, package.Edition, package.Version));

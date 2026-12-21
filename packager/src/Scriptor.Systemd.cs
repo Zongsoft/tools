@@ -49,9 +49,9 @@ partial class Scriptor
 
 			var serviceName = host.ServiceName;
 			if(host.Kind == ApplicationHost.HostKind.Existing)
-				_package.Entries.AddEntry(source, host.ServiceSource, null, _package.EntryPrefix);
+				_package.Entries.AddServiceFile(host.ServiceSource, serviceName);
 			else
-				_package.Entries.AddGeneratedContent(serviceName, GenerateDaemon(host, _package), Utility.Unix.Mode644, true);
+				_package.Entries.AddGeneratedContent(serviceName, GenerateDaemon(host, _package), Utility.Unix.Mode644);
 
 			var servicePath = $"{_package.InstallPath}/{serviceName}";
 			var serviceLink = $"/etc/systemd/system/{serviceName}";
@@ -207,46 +207,55 @@ partial class Scriptor
 
 		static string GenerateDaemon(ApplicationHost application, Package package)
 		{
-			var host = application.Entry;
-			var environments = new string[package.Options.Daemon.Environments.Length];
+			var environments = new List<string>();
+			if(application.IsAutomatic)
+				environments.Add("Environment=DOTNET_NOLOGO=true");
 
-			for(int i = 0; i < environments.Length; i++)
+			foreach(var name in package.Options.Daemon.Environments)
 			{
-				var name = package.Options.Daemon.Environments[i];
-				var value = package.Options[name];
+				if(!ApplicationDocument.IsEnvironmentName(name))
+					throw ApplicationDocument.Invalid("service", "Environment=NAME=value");
 
-				if(value != null)
-					environments[i] = $"Environment={name}={value}";
+				var value = package.Options[name];
+				if(value == null)
+					continue;
+
+				if(!ApplicationDocument.IsEnvironmentValue(value))
+					throw ApplicationDocument.Invalid("service", "Environment=NAME=value");
+
+				// systemd 对整项去引号，并将 %% 还原成字面百分号。
+				value = value.Replace("%", "%%");
+				if(value.IndexOfAny([' ', '=', '\\', '\'', '"']) >= 0)
+				{
+					value = value.Replace("\\", "\\\\").Replace("\"", "\\\"");
+					environments.Add($"Environment=\"{name}={value}\"");
+				}
+				else
+					environments.Add($"Environment={name}={value}");
 			}
 
-			using var writer = new StringWriter();
-
-			writer.Write($"""
+			var environment = environments.Count == 0 ? "" : string.Join('\n', environments) + "\n\n";
+			return $"""
 			[Unit]
 			Description={(string.IsNullOrEmpty(package.Title) ? package.Name : package.Title)}
 
 			[Service]
 			Type=simple
-			WorkingDirectory={package.InstallPath}
-			ExecStartPre=mkdir -p {package.InstallPath}/logs
-			ExecStart=dotnet {package.InstallPath}/{host}
+			WorkingDirectory={application.WorkingDirectory}
+			ExecStartPre=mkdir -p {application.WorkingDirectory}/logs
+			ExecStart={application.Command}
 			Restart=on-failure
 			RestartSec=10
-			KillSignal=SIGINT
+			KillSignal={(application.IsAutomatic ? "SIGINT" : "SIGTERM")}
 			SyslogIdentifier={package.PackageIdentity}
 			DynamicUser=no
 			PrivateTmp=no
-			ReadWritePaths={package.InstallPath} {package.InstallPath}/logs /tmp
+			ReadWritePaths={package.InstallPath} {application.WorkingDirectory}/logs /tmp
 
-			Environment=DOTNET_NOLOGO=true
-			{string.Join(Environment.NewLine, environments)}
-
-			[Install]
+			{environment}[Install]
 			WantedBy=multi-user.target
 
-			""");
-
-			return writer.ToString().ReplaceLineEndings("\n");
+			""".ReplaceLineEndings("\n");
 		}
 	}
 }

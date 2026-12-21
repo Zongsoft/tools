@@ -86,6 +86,8 @@ A bundle is produced in this order:
 - **Target host:** run as root on Linux with the matching architecture. If the manifest specifies a distribution, the host must meet its release conditions. Bootstrap can reuse Docker and the Compose plugin or provide engine packages from the bundle or a download.
 - See [built-in distributions](#built-in-distributions) for available versions, aliases and engine package preparation.
 
+The maker and the executor display messages in Simplified Chinese for all Chinese locales, including `zh-TW` and `zh-HK`. Other locales use English. The executor reads the first nonempty value of `LC_ALL`, `LC_MESSAGES` and `LANG`, in that order. To request English diagnostics for one command, run `LC_ALL=C containerizer list`.
+
 These are the implemented target configurations; the observed runtime evidence is narrower. See [Platform and verification boundaries](docs/implementation.md#platform-and-verification-boundaries). A template declaration or a successful ARM64 compilation is not target acceptance.
 
 If image builds need a network proxy, set `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` in the maker process (lowercase names are also accepted). The proxy must be reachable from the build container; with a remote engine, `localhost` refers to that remote environment. These values apply to build requests and are not written into the bundle manifest or application environment.
@@ -149,7 +151,7 @@ Then create the migration archive from the hosting root with [migrate.cmd](https
 
 Containerizer never compiles hosts or generates migrations; it consumes these artifacts.
 
-For a container bundle, Containerizer runs each migration once its required infrastructure is ready. Do not embed the same migration through Packager's `--migration`: leave Migration empty in hosting's `pack.cmd` and select `.migration` in `containerize.cmd`. Use Packager-integrated migrations when installing the application package directly.
+Containerizer runs each migration once its required infrastructure is ready. For container delivery, omit Packager's `--migration` option. In hosting, leave `Migration` empty in `pack.cmd` and select `.migration` in `containerize.cmd`. Reserve Packager's embedded migrations for direct installation.
 
 ### Step 2: Declare shared service defaults
 
@@ -192,7 +194,7 @@ dotnet-containerize plan ^
 
 | Argument or option | Effect |
 | --- | --- |
-| `daemon`, `web/default` | Search each directory by bundle name prefix, architecture and the selected upstream. |
+| `daemon`, `web/default` | Search each host directory by name prefix and upstream, then filter package headers by architecture. Payloads for other architectures are skipped. |
 | `redis mysql rustfs nginx` | Built-in infrastructure and ingress services. `nginx` is optional here: an application with complete `.web/nginx` handoff assets adds it automatically, and declaring it explicitly pins its tag and port mapping. |
 | `--name:zongsoft` | Installation identity; it also prefixes the package search and the migration archive name. |
 | `--version:1.0` | Release version of this bundle. Omitting it uses a date version, which is why the hosting project's own bundles are named like `zongsoft@26.10.6-x64.tar.gz`. |
@@ -202,7 +204,7 @@ dotnet-containerize plan ^
 
 ### Step 4: Review the manifest
 
-`plan` writes `.containerized/zongsoft@<version>-x64.container` and stops there — no engine contact, no image download. The draft for this bundle looks like:
+`plan` writes `.containerized/zongsoft@<version>-x64.container` without contacting the engine or downloading images. Fill in `runtime` for the two applications as in this example.
 
 ```ini
 name=zongsoft
@@ -232,9 +234,11 @@ settings=storage=persistent;access-key=${rustfs:access_key};secret-key=${rustfs:
 
 [zongsoft.daemon]
 package=daemon/.packages/zongsoft.daemon@1.0.0-x64.deb
+runtime=dotnet
 
 [zongsoft.web]
 package=web/default/.packages/zongsoft.web@1.0.0-x64.deb
+runtime=aspnet
 
 [nginx]
 tag=1.30.5
@@ -357,6 +361,7 @@ Deliver a Web application with its certificate, keeping HTTPS internal:
 ```ini
 [example-web]
 package=./packages/example-web.deb
+runtime=aspnet
 probe-host!tenant=demo.example.com
 
 [nginx]
@@ -405,9 +410,11 @@ upstream=debian@13
 
 [orders]
 package=./packages/orders.deb
+runtime=java
 
 [payment]
 package=./packages/payment.rpm
+runtime=nodejs
 upstream=rocky@9
 
 [worker]
@@ -559,19 +566,62 @@ Root fields are `name`, `tag`, `version`, `engine`, `distribution`, `upstream`, 
 | `package` | Packager package path. Mutually exclusive with `image`. |
 | `image` | [Existing application image](#using-an-existing-application-image). A name and tag are enough. |
 | `publish!<binding-id-or-alias>` | Application direct publication: auto, none, or semicolon-separated transport://IP:port values. Variables remain in drafts; missing values produce a planning warning and must be supplied before make. |
+| `user` | [Application user and group](#application-users-and-writable-directories). Packages default to a service account or the built-in account. Existing images retain their own user by default. |
+| `writable` | `package` only. Separate paths under the installation root with semicolons. A single `*` selects the entire application directory. |
 | `health` | JSON command array starting with `CMD` or `CMD-SHELL`. By default `package` checks process liveness and `image` uses the image’s `HEALTHCHECK`. |
 | `tag`, `repository`, `imaging` | Infrastructure image selection and an optional per-service bundle mode. |
 | `settings` | Infrastructure parameters, listed under [Built-in services](#built-in-services). |
 | `template` | Built-in template name or custom template path; defaults to the component name. See the [template reference](docs/templates.md). |
 | `upstream` | Overrides the root build environment for a `package` component only. |
 | `environment!NAME` | Explicit container environment value. An application may override package service values; an infrastructure component must not contradict a parameter mapping. |
-| `dependencies` | Local startup dependencies for infrastructure services and `image` applications. Separate `component`, `component:healthy` or `infrastructure-service:initialized` entries with semicolons. See [Migrations](#migrations). |
-| `dependences` | Only for `package` components. Declares `nginx[@tag]` or `runtime-*`. Runtimes must match the package metadata. |
+| `dependencies` | Local startup dependencies for infrastructure services and [applications](#application-startup-dependencies) (`package` or `image`). Separate `component`, `component:healthy` or `infrastructure-service:initialized` entries with semicolons. See [Migrations](#migrations). |
+| `runtime` | `package` only. Select an [application runtime](#application-runtimes) such as `java`, `node@24`, `python`, `dotnet`, `aspnet` or `provided`. |
+| `libraries` | `package` only. Additional [native libraries](#native-libraries) separated by semicolons, such as `openssl@3;zlib`. |
 | `probe-host!SITE` | Concrete probe hostname for a Web site that declares only wildcard names. |
-| `file!/absolute/container/path` | Mount a maker-side file read-only for an infrastructure service, managed nginx or an image application. An exact target match replaces a template configuration file. |
+| `file!target` | [Mount external files](#mounting-external-files) read-only for applications, infrastructure services or managed nginx. Only `package` accepts relative targets. An exact match replaces a template configuration file. |
 | `data!/absolute/container/path` | An infrastructure service or managed nginx declares a shared directory with `name`. Readers use `service:name`. See [Shared data directories](docs/templates.md#shared-data-directories). |
 | `digest`, `identity`, `timestamp`, `size` | Image identity recorded by the tool, plus optional display metadata, as described in [Image identities and caches](docs/implementation.md#image-identities-and-caches). |
 
+
+For `package` applications, `plan` and `make` compare installed Linux paths case-sensitively. They treat `bin/server`, `bin//server` and `bin/./server` as the same location for architecture and library checks. Rebuild the package if an installation path contains `..`, multiple files resolve to one location or a file occupies a directory path. Manifest entries for `writable` and `file!` still follow their own path syntax.
+
+Finish writing the package before running `plan` or `make`. For a `.tar.gz` file, place the matching `.sh` script alongside it. If a selected file has changed or cannot be read when Containerizer verifies its contents, the command exits with code 2. Check the files and retry.
+
+Before connecting to the container engine, Containerizer takes a temporary snapshot for this build. Replacing the originals after that point leaves the image, Web resources and package digest unchanged for the current build. The manifest retains the original `package` path. Each invocation reads the inputs again, so a `plan` draft does not pin file contents for a later `make`.
+
+Each `package` application needs Packager’s [`.application`](../packager/docs/application-contract.md) at the installation root. Rebuild older packages that lack this file. Its `service` selects the main unit, such as `backend@worker.service`. Other units may coexist. The package name, service name and component section name are independent. The main unit must supply one `WorkingDirectory` and one foreground `ExecStart` matching the document. A `file!` mount cannot replace either file.
+
+`plan` and `make` read `Type=`, `User=`, `Group=`, `Environment=` and `KillSignal=` from the main unit’s `[Service]` sections. They ignore directives with the same names in other sections. The default stop signal is `SIGTERM`. Set `KillSignal=SIGINT` in the main unit to use `SIGINT`. Signal names are case-insensitive and the `SIG` prefix is optional. You can also use Linux signal numbers 1–31 and 34–64 or real-time names such as `RTMIN+1`. Empty, repeated or malformed directives and invalid signals fail planning.
+
+The main service must keep running in the foreground. Both `plan` and `make` reject `Type=oneshot` and `Type=forking`. Configure the application to run in the foreground and update the service type accordingly.
+
+The `.application` and `.bindings` files at the installation root and the main unit named by `service` must each be a nonempty regular UTF-8 file of at most 1 MiB. Links are invalid. If any of these files is empty, `plan` and `make` report its installed path and exit with code `2`. Documents with the same names in subdirectories and other `.service` files are ordinary payload. For example, `templates/.application` may be empty and `templates/other.service` need not follow the main unit format.
+
+Choose an ordinary main unit or a concrete instance such as `worker@east.service`. A template such as `worker@.service` may ship as an auxiliary file. Program paths cannot end in `/` or `/.`. Supplied units use logical lines. A trailing unescaped backslash makes the next line part of the same directive.
+
+Both `plan` and `make` check the main unit’s `ExecStart` and the `command` array in `.application`. Each must start with an absolute path or a program name without `/`, such as `publish`, `refresh` or `finish`. Separate arguments with spaces. Relative script arguments such as `./app.py` in `python ./app.py` and options such as `--config=./settings.json` are allowed.
+
+If an older package uses `ExecStart=./worker --start`, change the program to its installed absolute path (for example, `/opt/zongsoft/server/bin/worker`) and rebuild the package. Setting `WorkingDirectory` does not make a relative program path valid. When generating a unit with Packager, you can use `--daemon-command:"./worker --start"` to expand the program path during packaging.
+
+Start the program directly. Shell programs, `.sh` entry points, standalone `..` or `../file` references, pipes, redirection, command separators, quotes, backslashes, `$` and `%` are unsupported.
+
+### Environment variables in packaged services
+
+Containerizer reads `Environment=` from the main unit’s `[Service]` section. You can set multiple variables on one line. If a value contains spaces, enclose the entire `NAME=value` assignment in single or double quotes.
+
+```ini
+[Service]
+Environment="FOO=one" "BAR=two" 'LABEL=two words'
+Environment=FOO=last EMPTY=
+```
+
+The last assignment wins. Here `FOO` ends up as `last` and `EMPTY` is an empty string. A standalone `Environment=` clears earlier service assignments. An application manifest entry such as `environment!FOO=manifest` takes precedence and sets `FOO` to `manifest`.
+
+- Names use ASCII letters, digits and underscores and cannot start with a digit. Manifest keys are case-insensitive, so one application cannot use both `FOO` and `foo`.
+- Values can contain equals signs and literal `$` characters. Write `%%` for a percent sign, `\\` for a backslash, and `\"` or `\'` for the corresponding quote.
+- Both `plan` and `make` reject unclosed quotes, quotes around just the value, leading or trailing whitespace in values, control characters, line continuations, other escapes and systemd specifiers such as `%i`. Replace `EnvironmentFile=`, `PassEnvironment=` and `UnsetEnvironment=` with explicit assignments or manifest settings.
+
+The completed manifest and Compose file contain the final environment values. Protect both files accordingly.
 
 ### Using an existing application image
 
@@ -596,25 +646,232 @@ dotnet-containerize plan example.container
 dotnet-containerize make .containerized/example@1.0-x64.container
 ```
 
-`plan` checks the manifest and local configuration files, retains tags and leaves the engine untouched. `make` looks for a local image first and resolves a missing name through the registry. Omitting the tag selects `latest`. The container keeps the image’s entrypoint, arguments, working directory and user. `environment!` overrides individual variables. `file!` copies the file unchanged from the final `source` directory and mounts it read-only. Protect bundles containing sensitive files.
+`plan` checks the manifest and local configuration files, retains tags and leaves the engine untouched. `make` looks for a local image first and resolves a missing name through the registry. Omitting the tag selects `latest`. The container keeps the image’s entrypoint, arguments and working directory. Omitting `user` also retains the original user. `environment!` overrides individual variables. `file!` copies the file unchanged from the final `source` directory and mounts it read-only. Protect bundles containing sensitive files.
 
 Omit `health` if the image already provides a valid `HEALTHCHECK`. An explicit check takes precedence. The build fails if neither exists. Application images always travel in the bundle, even with `imaging=online`.
 
-If a gateway needs to wait until `worker` can accept requests, add this component to the same manifest. The example assumes the gateway image has a built-in health check.
+**Repeat a build** with the completed manifest and a separate output directory. Its `image` value pins a repository digest or a local image ID, so moving a tag cannot change the selection. You can also supply `repository@sha256:FULL_DIGEST` or `sha256:FULL_LOCAL_ID` directly. The latter must exist on the maker. **Upgrade** by selecting the new image in the source manifest and incrementing the bundle version. When reusing a tag, build or pull its new image locally first.
+
+Different components in one manifest can use `image` and `package`. Both follow the application maintenance, upgrade and recovery workflow. Image applications skip service templates, `settings`, `runtime` and package bindings. The tool never publishes host ports from `EXPOSE`. Managed nginx ingress, `publish!` and `probe-host!` require a `package` with the corresponding handoff assets.
+
+### Application runtimes
+
+Select one `runtime` in each `package` component that needs a language runtime. This includes .NET and ASP.NET Core. A draft created directly from an installation package leaves `runtime=` blank and warns when the entry requires a selection. Fill it in before `make`. A manifest with a missing required selection or an empty value fails validation. A standalone native executable can omit the field.
+
+| Declaration | Entry in `ExecStart` | Version selection |
+|---|---|---|
+| `java` or `jre` | `java -jar /opt/api/api.jar` | Eclipse Temurin JRE. The [Java profile](templates/runtimes/java.profile) sets the default and lists the available builds. |
+| `nodejs` or `node` | `node /opt/worker/server.mjs` | The [Node.js profile](templates/runtimes/nodejs.profile) sets the default and lists the available builds. Supports `.js`, `.cjs` and `.mjs` entry files. |
+| `python`, `py` or `python3` | `python -m myapp` | [Python applications](#python-applications) support scripts, modules and ZIP applications. See the [Python profile](templates/runtimes/python.profile) for versions. |
+| `dotnet` or `net` | `dotnet /opt/daemon/daemon.dll` | The application’s `runtimeconfig.json` specifies the minimum .NET patch. |
+| `aspnetcore` or `aspnet` | `dotnet /opt/web/web.dll` | Select ASP.NET Core when the configuration includes `Microsoft.AspNetCore.App`. |
+| `provided` | The original package entry | The package or its base already provides the runtime. No version suffix or additional language runtime installation. |
+
+The package can constrain the manifest selection. With `--runtime:jre@17`, the manifest still needs `runtime=java` or a compatible version. Omitting the selection, choosing `java@21` or switching to `provided` fails. A package declaring `provided` requires that same choice. A static native program can omit both declarations. For Java, Node.js and Python, one or two components select a version line. Three or four require an exact match. For example, `java@21.0.13` and `java@21.0.13.1` are incompatible.
+
+Both `plan` and `make` check the main service’s entry file. For built-in runtimes, include the launch JAR, Node.js main script, Python script or `.pyz`, or the main DLL for `dotnet` or `dotnet exec` in the package. A `runtimeconfig.json` alone cannot supply the DLL. The same check applies when the manifest alone selects the runtime.
+
+When launching a .NET apphost directly, include its bound main DLL. A recognized `#!` script can share its name with a `.runtimeconfig.json` file without requiring a DLL. After renaming `worker` to `launcher`, the entry remains `worker.dll`. For `ExecStart=launcher`, include the host directory in the unit’s `PATH` or set `environment!PATH=/opt/zongsoft/server/bin:/usr/bin:/bin` in the manifest. The manifest takes precedence. The tools follow the search order without adding the working directory automatically.
+
+With `environment!PATH=${app_path}`, `plan` uses an available `.env` value to locate the executable and keeps the expression in the draft. If the variable is missing, `plan` reports it and `make` checks the resolved path. The search skips known package directories with the same name. For `node node/server.js`, you can mount `file!node/settings.json` even if `PATH` includes `.`.
+
+The same variable rules apply to `PYTHONPATH`, `PYTHONSAFEPATH`, `LD_LIBRARY_PATH` and runtime locations such as `JAVA_HOME`, `PYTHONHOME` and `DOTNET_ROOT`. In `LD_LIBRARY_PATH`, `:` and `;` separate directories. Empty elements denote the working directory. Environment values from the unit file remain literal.
+
+For built-in shared frameworks, place `worker.runtimeconfig.json` beside `worker.dll`. Even with `runtime=provided`, a `file!` mount cannot replace the host, main DLL or its framework configuration. A single-file publish embeds its assembly and needs no external DLL. Use `runtime=provided` when relying on a runtime in the base image.
+
+Give the application user read access to the main DLL and the required framework configuration. For built-in frameworks, exclude the matching `worker.runtimeconfig.dev.json` and avoid combining `framework` or `frameworks` with `includedFrameworks`. A `file!` mount cannot add the development configuration even if the package omits it.
+
+Relative paths start at `WorkingDirectory` and are case-sensitive. For example, with `/opt/zongsoft/server/bin` as the working directory, `java -jar server.jar` needs `bin/server.jar` in the package. Package symlinks must resolve to a regular file. An entry under the installation root must stay inside it. Missing files, directories, special files, dangling links and cycles fail planning. A `file!` mount cannot supply a missing entry.
+
+`runtime=provided` also checks identifiable package entries, including `java -jar worker`, `node worker` and `python manage`. Files supplied by the base image outside the installation root, system commands and modules run with `python -m` depend on the target environment. Planning does not require those files in the package.
+
+With package `--libraries:cpp;openssl@3` and manifest `libraries=libgcc;openssl`, the draft records `libraries=libgcc;libstdc++;openssl@3`. Planning rejects conflicting or unavailable ABIs. Runtime and ELF requirements are checked separately. Replay rereads the package and checks the constraints against the recorded versions and hashes.
+
+`runtime` and `libraries` accept the same names and aliases as [Packager](../packager/docs/application-contract.md). `plan` writes `runtime=NODE` and `libraries=CPP;stdc++` as `runtime=nodejs` and `libraries=libstdc++` in the draft and preserves those names on replay. The main unit still runs `node server.mjs`. Distribution package names such as `libstdc++6` are invalid in `libraries`.
+
+Names and aliases are case-insensitive. You can omit the version after choosing the runtime. For example, `runtime=java` with no package version constraint uses the default in the profile. `runtime=java@21` and `runtime=node@24` select a major line. A minor line or exact release must match a listed build for the target architecture. The maker rejects unsupported versions. It never selects a different major line. For .NET, the major and minor in `runtime=aspnet@10.0` must match `Microsoft.AspNetCore.App`. A full version must match that framework’s declared minimum patch.
+
+Packaged applications launched through `dotnet` support `dotnet app.dll` and `dotnet exec app.dll`. Absolute paths are also supported. Both `plan` and `make` reject host options such as `--runtimeconfig`, `--fx-version` and `--info` and other subcommands before the assembly. Arguments after the DLL reach the application in their original order. The same entry rules apply with `runtime=provided`. A `file!` mount cannot replace the main assembly.
+
+When `runtimeconfig.json` declares both `Microsoft.AspNetCore.App` and `Microsoft.NETCore.App`, specify `runtime=aspnet` once. The file may start with a UTF-8 BOM. The `make` command also checks the .NET requirement of the selected ASP.NET Core patch. A conflicting .NET patch lock stops the build. Omitting `rollForward` or selecting `Minor` or `LatestPatch` permits newer patches within the same major and minor version. With `Disable`, the requested patch must be available or the build fails. Framework settings override `runtimeOptions.rollForward`. Other policies and legacy roll-forward fields are unsupported.
+
+Built-in .NET and ASP.NET Core use the effective `DOTNET_ROLL_FORWARD`. For example, `environment!DOTNET_ROLL_FORWARD=Disable` overrides the main unit’s value and each configured framework policy. An empty value uses the configuration file. Only the three policies above are supported. With `runtime=provided`, the supplied host handles this variable.
+
+```ini
+[api]
+package=./packages/api.tar.gz
+runtime=java
+
+[worker]
+package=./packages/worker.deb
+runtime=node@24
+dependencies=api:healthy
+```
+
+Ship the executable JAR or the Node.js application with its production dependencies, including any native modules built for the target. The maker runs no Maven, Gradle or npm build. Java, Node.js and Python use verified Linux archives. Native DEB and RPM package requirements still have to resolve through the distribution’s repositories. Custom distribution profiles are optional.
+
+`runtime=java` and `runtime=jre` require an executable JAR. In `java -Xmx256m -jar server.jar -jar data.jar`, the entry is `server.jar` and the application receives `-jar data.jar`. Both `plan` and `make` reject `java com.example.Main -jar server.jar` because it launches a class. With `runtime=provided`, `file!` mounts require an identifiable Java entry. See [Java launch options](../packager/docs/application-contract.md#java-entry).
+
+For `node --require ./helper.js --import ./setup.mjs ./server.mjs`, the main script is `./server.mjs`. Include it in the package and keep it clear of `file!` mounts. Use `--` to end interpreter options. Arguments after the script are passed through. An unknown option before the script or a missing main script fails planning with the built-in Node.js runtime. See the [supported option forms](docs/implementation.md#node-entry).
+
+For built-in runtimes, prefer `java`, `node`, `python` or `dotnet` on the image’s default `PATH`. If you override `PATH` in the service or through `environment!PATH`, keep the selected runtime reachable. For example, `environment!PATH=/opt/java/bin:/usr/bin:/bin` works with `runtime=java`. Keep `JAVA_HOME` at `/opt/java` if set. Use `runtime=provided` for a bundled launcher such as `/opt/zongsoft/server/bin/java`. The maker checks the selected program without starting the application. If an earlier executable on `PATH` shadows the selected package program or built-in runtime, the final image check fails.
+
+The completed manifest records the canonical selection, the verified `runtime-id` and, for binary archives, `runtime-sha256`. For multiple shared frameworks, the manifest records each installed version, for example `runtime-id=aspnetcore@10.0.8;dotnet@10.0.9`. Replay requires an exact match for every recorded version, even with `--refresh`. Run `plan` on the completed manifest if the lock is incomplete or you need to select new versions. Existing `image` components keep their own runtimes. Configure the managed nginx tag in `[nginx]`. Web package metadata adds the ingress automatically.
+
+#### Python applications
+
+Select `runtime=python`, `py` or `python3` on a `package` component. Without a more specific package constraint, both `runtime=python@3` and an omitted version select the major and minor line specified by `default` in the [Python profile](templates/runtimes/python.profile). Use `runtime=python@3.13` to select a minor line. An exact version must match a listed archive. Pin the minor line when shipping native extensions.
+
+```ini
+[server]
+package=./packages/server.rpm
+runtime=python
+environment!PYTHONPATH=/opt/server/vendor
+```
+
+The package can use the following service entry.
+
+```ini
+[Service]
+WorkingDirectory=/opt/server
+ExecStart=python -m uvicorn server:app --host 0.0.0.0 --port 8080
+```
+
+Use standard CPython with a glibc-based Linux image. The interpreter is installed under `/opt/python` and takes precedence on `PATH`. System Python stays intact. `py` is a manifest alias. Launch with `python`, `python3` or a matching versioned name such as `python3.13`. The corresponding absolute paths under `/opt/python/bin/` also work. Select `runtime=provided` to use `/usr/bin/python3` or an interpreter in a bundled virtual environment.
+
+| Example `ExecStart` | What the maker checks |
+|---|---|
+| `python3 -u main.py` | The script is readable relative to the working directory or at its absolute path. |
+| `python -m myapp.worker` | The search path contains a runnable module or a package with `__main__.py`. |
+| `python worker.pyz` | The ZIP application contains a top-level `__main__.py`. |
+| `python --check-hash-based-pycs always app.py` | The [Python option](https://docs.python.org/3/using/cmdline.html#cmdoption-check-hash-based-pycs) takes a separate value (`default`, `always` or `never`). The entry script is `app.py`. |
+
+Managed Python rejects application entries using `python -c` or standard input. `make` does not start the application or import the `server:app` argument passed to Uvicorn. Listener and publication settings still come from `.bindings` in the installation root.
+
+**Bundle production dependencies.** Prepare them in a build environment matching the target Linux architecture, Python ABI and system libraries. For example, run `python -m pip install -r requirements.txt --target ./publish/vendor` during the application build. Package `publish/vendor` as `vendor` under the installation root. The example points `PYTHONPATH` at that directory. You can also ship packages alongside the entry script. Avoid copying a development machine’s `.venv`. Containerizer never runs `pip install` or contacts PyPI. Use [`libraries`](#native-libraries) to supply system libraries required by native extensions.
+
+Managed Python defaults to `PYTHONUNBUFFERED=1` for prompt logging and `PYTHONDONTWRITEBYTECODE=1` to avoid bytecode writes in the application directory. Service environment settings and `environment!NAME` can override these defaults. The maker leaves `PYTHONHOME`, `PYTHONPATH` and `VIRTUAL_ENV` unset. Interpreter options such as `-E` and `-I` affect environment handling and module lookup.
+
+For `python -m app.worker`, `file!` cannot replace the module, a package initializer or `__main__`, or introduce a same-name extension module that could take precedence. `plan` checks `.py`, standalone `.pyc`, `.so` and `.abi3.so` files. For built-in Python it also checks the standard library ZIP archive and entry candidates in the standard library, `lib-dynload` and enabled `site-packages` directories. Conflicts involving interpreter-specific extension suffixes or `__pycache__` files are reported during `make` using the Python installed in the image. For example, with `runtime=python@3.13`, `file!/opt/python/lib/python3.13/lib-dynload/app/worker.py` conflicts with this entry.
+
+Even without `file!`, `plan` reports missing variables in `PYTHONPATH` and `PYTHONSAFEPATH` expressions used for module lookup and preserves the expressions in the draft. `-E` and `-I` ignore both variables, `-P` and `-I` skip the default working directory, and `-S` disables directories added by `site`.
+
+### Native libraries
+
+Go, Rust, C and C++ applications can omit `runtime`. For a Linux ELF executable launched directly from the package, `plan` checks the architecture and lists detected dependencies. Both conventional static executables and static PIEs can omit `libraries`. Without explicit library requirements, `make` checks executable permissions and skips the final image library scan. They still use the selected `upstream` for application installation, account setup and health probes.
 
 ```ini
 [gateway]
-image=team/gateway:release
+package=./packages/gateway.tar.gz
+
+[engine]
+package=./packages/engine.rpm
+libraries=openssl@3;zlib
+
+[worker]
+package=./packages/worker.deb
+runtime=node
+libraries=libunwind
+dependencies=gateway:healthy
+```
+
+Directly launched package files such as `/opt/zongsoft/server/bin/server` must be Linux ELF executables or scripts with an absolute `#!` interpreter line, for example `#!/usr/bin/env python3` with LF line endings. Plain text, Windows binaries and a missing packaged program fail `plan`, including with `runtime=provided`. The foreground command restrictions still apply. `make` checks that the application user can read and execute the script and execute its interpreter. For `#!/usr/bin/env python3`, `make` only checks execute access to `/usr/bin/env`. Ensure the image can find `python3` on `PATH` and provides the dependencies of the script. When using `file!`, put the program name immediately after `env -S`, as in `#!/usr/bin/env -S python3 -u`. If options, assignments or quotes obscure the program name, `plan` rejects the mount.
+
+Only `package` components accept `libraries`. Separate case-insensitive names with semicolons. These libraries supplement the entrypoint and runtime requirements, for example for `dlopen` plugins, JNI or native Node.js extensions. With `runtime=provided` the package or base image supplies the language runtime. You can still request shared libraries. `dependencies` controls component startup order independently.
+
+| Built-in names | Purpose |
+|---|---|
+| `glibc` | Use the GNU C library and loader from the base image. The maker never forces a glibc replacement. |
+| `libgcc`, `libstdc++`, `libatomic`, `libunwind` | Compiler runtime, C++ standard library, atomic operations and stack unwinding. `stdc++` and `cpp` are aliases for `libstdc++`. |
+| `openssl`, `zlib`, `zstd`, `icu` | TLS and cryptography, compression and internationalization. |
+
+The [built-in profiles](templates/libraries) map logical names to packages for the build distribution. Use `@` to require a known ABI, such as `openssl@3`. Arbitrary package names, installation commands and undefined versions are rejected. Packages must be available in the selected repositories for the target architecture. The package manager still resolves the application’s own DEB or RPM requirements.
+
+Before writing the archive, `make` checks the loader, shared libraries and available symbol version information in the image. If a required `GLIBC_` or `GLIBCXX_` version is missing, select a compatible `upstream` or rebuild for that target. Dynamically linked musl programs need a matching loader and libraries. Ship unlisted libraries with the application and set the appropriate search path, or provide them in the base image. See [native library resolution and verification](docs/implementation.md#native-library-resolution-and-verification) for coverage limits.
+
+### Application users and writable directories
+
+For a `package`, Containerizer selects the process identity in the following order. Installation still runs as root during the build. The account lives inside the application image.
+
+1. The explicit `user` setting on the component.
+2. Static `User=` and optional `Group=` in the `[Service]` section of the main `.service` file selected by `.application`.
+3. The built-in `app:app` account with UID and GID `12001`, login disabled and home directory `/home/app`.
+
+Save the main service file as UTF-8 with or without a BOM. Both `plan` and `make` read and validate the account even when `[Service]` is the first line. They reject `DynamicUser=yes`, duplicate identity directives, missing values and `Group=` without `User=`. A manifest’s explicit `user` still requires valid account directives in the main unit.
+
+```ini
+[api]
+package=./packages/api.deb
+runtime=aspnet
+user=21001:21002
+writable=cache;uploads/data
+
+[upgrader]
+package=./packages/upgrader.rpm
+runtime=provided
+writable=*
+
+[worker]
+image=team/worker:1
+user=worker:staff
+```
+
+- For packages, `user=UID:GID` selects numeric IDs for the built-in `app:app` account. Conflicts involving the account, group or home directory fail the build. For an existing image, the override only sets the process identity. It creates no accounts and leaves the image unchanged.
+- `user=worker:staff` selects an existing user and group. `user=worker` or a single UID selects the primary group of that account. `make` looks up accounts after package installation or in the existing image. Missing or ambiguous entries fail the build. The generated `user-id` in the completed manifest verifies the mapping on replay.
+- Use `user=root` or `user=0:0` only when root privileges are required. Both produce a warning. Replay of a `stage=complete` package manifest without `user` follows the same order and uses `12001:12001` when the main unit specifies no user. Infrastructure services and managed nginx keep their template settings.
+
+The working directory must be within the package installation root. Containerizer prepares `logs` under the working directory by default and preserves the installed permissions of other application files. Paths in `writable` are relative to the installation root. Containerizer creates missing directories and grants the process user recursive read and write access. With `/opt/api` as the installation root and `/opt/api/bin` as the working directory, the example grants access to `/opt/api/bin/logs`, `/opt/api/cache` and `/opt/api/uploads/data`. Absolute paths, `.`, `..`, empty path segments, links and special files are invalid.
+
+**Reserve `writable=*` for applications that need to update themselves.** Use it alone to include the installation root, all subdirectories and hidden files. This allows changes to executables and configuration and produces a warning. `writable=/` is invalid. This setting creates no host mounts. Changes affect only this application container, disappear when it is recreated and do not update other containers.
+
+### Mounting external files
+
+Declare `file!target=source-file` on the component that reads the file. A `package` application can omit the installation root (`InstallPath`) from the target. For a package installed in `/opt/zongsoft/server` with `/opt/zongsoft/server/bin` as its working directory, the following manifest mounts three read-only files.
+
+```ini
+[gateway]
+package=./packages/gateway.deb
+writable=config
+file!appsettings.json=./conf/prod.json
+file!./config/database.json=./conf/database.json
+file!/etc/gateway/ca.crt=../certs/ca.crt
+```
+
+| Target in the container | Source on the build machine |
+| --- | --- |
+| `/opt/zongsoft/server/appsettings.json` | `./conf/prod.json` |
+| `/opt/zongsoft/server/config/database.json` | `./conf/database.json` |
+| `/etc/gateway/ca.crt` | `../certs/ca.crt` |
+
+- **The target** uses Linux paths. Both `config/database.json` and `./config/database.json` resolve against the installation root declared by the package. If another package installs in `/opt/acme/server/api`, relative targets follow that root. Absolute targets stay fixed. Existing images, infrastructure services and managed nginx require absolute targets.
+- **The source** must be a readable regular file on the build machine. Relative paths resolve against the final `source` directory. You can use `./`, `../`, `${...}` variables or absolute paths. Several targets can share a source. The draft produced by `plan` preserves literal `${...}` and backslashes in source paths. `plan` checks local files. `make` copies the bytes into the bundle without expanding variables in the contents. Protect bundles containing sensitive information.
+- You can mount a new file without creating a placeholder. Mounting over a regular file makes the external copy visible in the container. It stays read-only even in a writable directory or with `writable=*`. Remove the declaration, rebuild and upgrade to expose the original file in the image again.
+- For a `package` application, **`file!` cannot replace startup files**. These include the startup program, its `#!` interpreter, the program selected by `env`, recognized DLLs, JARs, Node.js or Python entry files, and executables of the selected built-in runtime. The check still applies with `runtime=provided`, `user=root` or `writable=*`. If the example above starts with `java -jar ./gateway.jar`, both `plan` and `make` reject `file!bin/gateway.jar`. Rebuild the application package to update its entrypoint.
+- With `runtime=provided`, even entries without a filename extension are protected. When the working directory is the installation root, `python bin/manage` blocks `file!bin/manage` and `java -jar bin/worker` blocks `file!bin/worker`. You can still mount `file!settings.json` for either command. If Containerizer recognizes the interpreter but cannot identify the entry, as with `python -c ...`, it rejects any `file!` mount. Use an explicit entry file or omit `file!`.
+- Targets cannot contain `..`, empty segments or an interior `.`. Targets on the same component cannot coincide or nest. A mount cannot replace a directory, traverse a package link or override package metadata such as `.bindings`. The source and its ancestors must be free of symbolic links. Linux targets are case-sensitive. Manifest keys are case-insensitive, so use distinct spellings such as `file!config/A.json` and `file!./config/a.json` for targets that differ only in case.
+
+The host mounts files from the verified release directory and needs no access to the build machine. Rebuild and upgrade to deploy changes to the source files.
+
+### Application startup dependencies
+
+Both `package` and `image` applications can declare `dependencies`. To start a packaged gateway once the `worker` above is healthy, add this section to the same manifest.
+
+```ini
+[gateway]
+package=./packages/gateway.deb
+runtime=aspnet
 dependencies=worker:healthy
 ```
 
-`worker` and `worker:healthy` mean the same thing. The target can be another application (`image` or `package`) or an infrastructure service anywhere in the manifest. Choose an upstream health check that reflects readiness to serve requests. If the gateway also needs a database initialized by a [migration](#migrations), use `dependencies=worker:healthy;store:initialized` and declare `migration#1.provides=store:initialized` on the migration.
+For a gateway image with a built-in health check, replace both `package` and `runtime` with `image=team/gateway:release`. Keep `dependencies`.
+
+`worker` and `worker:healthy` mean the same thing. The target can be another application (`image` or `package`) or an infrastructure service anywhere in the manifest. A packaged application's default health check only verifies that its process is alive. Set `health` on the upstream when the gateway needs to wait for it to accept requests.
+
+Only infrastructure services can be the target of `initialized`. If the gateway also needs a database initialized by a [migration](#migrations), use `dependencies=worker:healthy;store:initialized` and declare `migration#1.provides=store:initialized` on the migration.
+
+Each component’s `dependencies` can specify only one state per target. Target names are case-insensitive, so `store;STORE:healthy` creates one health dependency. Both `plan` and `make` reject `store:healthy;store:initialized` in either order. A component can still override the default state from a template or service reference with one explicit declaration.
 
 `plan` rejects missing targets, cycles, invalid states, missing initialization providers and dependencies on managed ingress. Applications still start after all migrations finish and all infrastructure is healthy. The executor rechecks direct dependencies before each gateway start or restart. A failed check blocks the operation. Restarting the gateway alone leaves its upstreams running. Supply connection addresses through application configuration.
-
-**Repeat a build** with the completed manifest and a separate output directory. Its `image` value pins a repository digest or a local image ID, so moving a tag cannot change the selection. You can also supply `repository@sha256:FULL_DIGEST` or `sha256:FULL_LOCAL_ID` directly. The latter must exist on the maker. **Upgrade** by selecting the new image in the source manifest and incrementing the bundle version. When reusing a tag, build or pull its new image locally first.
-
-Different components in one manifest can use `image` and `package`. Both follow the application maintenance, upgrade and recovery workflow. Image applications skip service templates, `settings`, `dependences` and package bindings. The tool never publishes host ports from `EXPOSE`. Managed nginx ingress, `publish!` and `probe-host!` require a `package` with the corresponding handoff assets.
 
 ### Web handoff and publication
 
@@ -625,6 +882,7 @@ Nginx TCP/UDP ports come from the packaged bindings and are published on 127.0.0
 ```ini
 [zongsoft.web]
 package=web/default/.packages/zongsoft.web@1.0.0-x64.deb
+runtime=aspnet
 
 [nginx]
 settings=port=80:18080,443:none
@@ -638,7 +896,11 @@ Here container port 80 prefers host port 18080 and container port 443 stays inte
 
 Migrations come from [Migrator](../migrator/README.md) as `<name>(migrate)@<version>_linux-<architecture>.tar.gz` archives with matching `.sh` launchers, selected by `--migration:<directory>` while planning or listed as `migration#N` fields in a manifest. Selected versions must be unique and run in ascending order.
 
-Building only collects the files; target installation and local preview execute them. Rebuild the migration package after changing its connection settings.
+Both `plan` and `make` reject tar, deb and rpm application packages with an embedded migration (exit code 2), even if the manifest also declares a migration. Rebuild the application package without Packager's `--migration` option. Keep the migration archive and matching `.sh` outside the application package and point a `migration#N` field in the manifest's root section to the archive.
+
+You may store application packages and standalone migration archives named by Migrator in the same directory. Automatic package selection skips these archives. Do not set `package` to a migration archive.
+
+During the build, Containerizer collects the migration files without executing SQL. Target installation and local preview execute the migrations. Rebuild the migration package after changing its connection settings.
 
 Migration connections must use addresses and published ports reachable from the installation host. For databases or object storage included in the bundle, use the host loopback address. Application-container service names are not migration connection addresses. During local preview, the installation host is the isolated validation container, whose network differs from the maker machine.
 
@@ -865,7 +1127,7 @@ Shared application runtime environments are cached under `%LOCALAPPDATA%/Zongsof
 
 ### Publish application bindings
 
-Application packages require Packager's root `.bindings`; Web applications also need complete proxy assets. See [Packager declarations](../packager/README.md#application-bindings). Add overrides to an existing application component whose package supplies aliases `web`, `garnet` and `receiver`:
+Application packages require Packager's root `.application` and `.bindings` files. Web applications also need complete proxy assets. See [Packager declarations](../packager/README.md#application-bindings). Add overrides to an existing application component whose package supplies aliases `web`, `garnet` and `receiver`:
 
 ```ini
 [application]

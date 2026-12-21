@@ -32,13 +32,24 @@ namespace Zongsoft.Tools.Containerizer;
 internal static class ServicePlanner
 {
 	#region 公共方法
-	public static List<ServiceBuildContext> Prepare(ContainerManifest manifest, Action<CommandOutletContent> output = null)
+	public static List<ServiceBuildContext> Prepare(ContainerManifest manifest, Action<CommandOutletContent> output = null, PackageReader.Snapshots snapshots = null)
 	{
+		snapshots ??= new();
 		var sources = new List<ServiceBuildContext>();
 
 		foreach(var component in manifest.Components)
 		{
-			var source = component.IsApplication ? ApplicationPlanner.Create(component, manifest) : TemplateCatalog.Read(component, manifest);
+			var package = component.IsPackage ? snapshots.Get(component) : null;
+			var source = component.IsApplication ? ApplicationPlanner.Create(component, manifest, output, package) : TemplateCatalog.Read(component, manifest);
+
+			if(component.IsPackage)
+			{
+				source.Runtime = RuntimeResolver.Resolve(source, manifest, output);
+				source.Runtime?.ValidateLaunch(source, manifest);
+				ApplicationPlanner.ValidateFileMounts(source, manifest);
+				source.Libraries = LibraryPlan.Resolve(source, manifest, output);
+			}
+
 			foreach(var missing in source.MissingSettings.Distinct(StringComparer.OrdinalIgnoreCase))
 			{
 				var message = string.Format(Properties.Resources.NodeBuilder_1_Message, component.Name, missing);
@@ -77,16 +88,30 @@ internal static class ServicePlanner
 			if(source.Component["dependencies"] is not string dependencies)
 				continue;
 
-			if(source.Plan.Kind != "infrastructure" && !source.Component.IsImage)
+			if(source.Plan.Kind is not ("infrastructure" or "application"))
 				throw new ContainerizationException(2, string.Format(Properties.Resources.Manifest_8_Message, source.Plan.Id, "dependencies"));
 
-			foreach(var dependency in ContainerManifest.SplitDependencies(dependencies))
-				ServicePlan.Dependency.Add(source.Plan.Dependencies, dependency, true);
+			ApplyDependencies(source.Plan, dependencies);
 		}
 
 		WebIngress.Plan(manifest, sources);
 		Validate(sources, manifest.Migrations);
 		return sources;
+
+		static void ApplyDependencies(ServicePlan plan, string dependencies)
+		{
+			// 先核对同一组件的显式声明，再覆盖模板及服务引用提供的默认状态。
+			var declared = new OrderedDictionary<string, ServicePlan.Dependency>(StringComparer.Ordinal);
+			foreach(var value in ContainerManifest.SplitDependencies(dependencies))
+			{
+				var dependency = ServicePlan.Dependency.Parse(value, 2);
+				if(!declared.TryAdd(dependency.Name, dependency) && declared[dependency.Name] != dependency)
+					throw new ContainerizationException(2, string.Format(Properties.Resources.Dependency_Conflict_Message, plan.Id, dependency.Name));
+			}
+
+			foreach(var dependency in declared.Values)
+				ServicePlan.Dependency.Add(plan.Dependencies, dependency, replace: true);
+		}
 	}
 
 	public static void Validate(IReadOnlyList<ServiceBuildContext> sources, IReadOnlyList<ContainerBundlePlan.Migration> migrations = null)

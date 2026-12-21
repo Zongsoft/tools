@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using System.Reflection;
 using System.Formats.Tar;
 using System.Threading.Tasks;
@@ -25,16 +26,29 @@ public sealed partial class MigrationPackageTest
 	[InlineData("tar", false)]
 	[InlineData("deb", false)]
 	[InlineData("rpm", false)]
-	public async Task Command_MigrationUsesResolvedSourceEditionVersionAndRuntimeAsync(string format, bool explicitEdition)
+	[InlineData("tar", true, "jre@21")]
+	[InlineData("deb", true, "jre@21")]
+	[InlineData("rpm", true, "jre@21")]
+	public async Task Command_MigrationUsesResolvedSourceEditionVersionAndRidAsync(string format, bool explicitEdition, string runtime = null)
 	{
 		using var directory = new MigrationTestDirectory();
 		directory.Write(".edition", "Zongsoft.Hosting.Web=Enterprise\n\n[Community]\n1.0.0\n\n[Enterprise]\n2.7.1\n");
 		directory.Write("application.txt", "hosting application");
 
+		if(runtime != null)
+			directory.Write("app.jar", "archive");
+
 		var pair = Pair(directory, "releases/zongsoft.bootstrap", "Enterprise", "2.7.1", "linux-arm64");
+		Pair(directory, "releases/zongsoft.bootstrap", "Enterprise", "2.7.1", "linux-x64");
 		Pair(directory, "releases/zongsoft.bootstrap", "Community", "1.0.0", "linux-x64");
 		CommandBase<CommandContext> command = format switch { "tar" => new TarCommand(), "deb" => new DebCommand(), _ => new RpmCommand() };
-		var arguments = new[] { format, "--source:" + directory.Path.Replace('\\', '/'), "--output:out", "--platform:Linux", "--architecture:Arm64", "--framework:net10.0", "--edition:enterprise", "--daemon:disabled", "--install-path:/opt/zongsoft/web", "--migration:releases/zongsoft.bootstrap", "application.txt" };
+		string[] service = runtime == null ? ["--daemon:disabled"] : ["--daemon:worker", "--runtime:" + runtime, "--daemon-command:java -jar app.jar", "app.jar"];
+		string[] arguments =
+		[
+			format, "--source:" + directory.Path.Replace('\\', '/'), "--output:out", "--platform:Linux", "--architecture:Arm64",
+			"--framework:net10.0", "--edition:enterprise", "--install-path:/opt/zongsoft/web", "--migration:releases/zongsoft.bootstrap",
+			.. service, "application.txt",
+		];
 
 		if(!explicitEdition)
 			arguments = arguments.Where(argument => !argument.StartsWith("--edition:", StringComparison.Ordinal)).ToArray();
@@ -53,6 +67,12 @@ public sealed partial class MigrationPackageTest
 			Assert.Equal(File.ReadAllBytes(pair.Archive), Assert.Single(payload, entry => entry.Key.EndsWith(Path.GetFileName(pair.Archive), StringComparison.Ordinal)).Value);
 			Assert.Equal(File.ReadAllBytes(pair.Script), Assert.Single(payload, entry => entry.Key.EndsWith(Path.GetFileName(pair.Script), StringComparison.Ordinal)).Value);
 			Assert.Equal(2, payload.Count(entry => entry.Key.Contains(".migration/", StringComparison.Ordinal)));
+
+			if(runtime != null)
+			{
+				using var document = JsonDocument.Parse(Assert.Single(payload, entry => entry.Key.EndsWith(".application", StringComparison.Ordinal)).Value);
+				Assert.Equal("java@21", document.RootElement.GetProperty("runtime").GetString());
+			}
 		}
 		finally
 		{
@@ -257,7 +277,7 @@ public sealed partial class MigrationPackageTest
 		directory.Write(".version", "zongsoft.daemon@2.7.1");
 		directory.Write("application.txt", "ordinary application");
 
-		var service = directory.Write("zongsoft.daemon.service", "[Unit]\nDescription=Hosting\n[Service]\nExecStart=/bin/true\n");
+		var service = directory.Write("zongsoft.daemon.service", "[Unit]\nDescription=Hosting\n[Service]\nWorkingDirectory=/opt/zongsoft/daemon\nExecStart=/bin/true\n");
 		CommandBase<CommandContext> command = format switch { "tar" => new TarCommand(), "deb" => new DebCommand(), _ => new RpmCommand() };
 		var arguments = new[] { format, "--source:" + directory.Path.Replace('\\', '/'), "--output:out", "--platform:Linux", "--architecture:X64", "--framework:net10.0", "--daemon:zongsoft.daemon.service", "--install-path:/opt/zongsoft/daemon", "application.txt" };
 		var context = new CommandContext(new CommandExecutor(), CommandLine.Parse(CommandLine.Get(arguments) + " " + option)[0], command, null);
@@ -440,6 +460,28 @@ public sealed partial class MigrationPackageTest
 		Assert.DoesNotContain("systemctl start", script);
 	}
 
+	[Theory]
+	[InlineData("tar")]
+	[InlineData("deb")]
+	[InlineData("rpm")]
+	public void Package_ExplicitDaemonCommandPreservesMigrationGate(string format)
+	{
+		using var directory = new MigrationTestDirectory();
+		var package = Create(format, directory, daemon: "zongsoft.daemon");
+		package.Options["daemon-command"] = "java -jar ./server.jar";
+		directory.Write("server.jar", "application");
+		package.Entries.Load(directory.Path, ["server.jar"]);
+		var pair = Pair(directory, "releases/zongsoft.bootstrap", null, "2.7.1", "linux-x64");
+		package.Migration = Migration.Load(package, "releases/zongsoft.bootstrap");
+		package.Migration.Attach(package);
+		package.Scriptor.Script();
+		package.Pack(directory.Path, true);
+
+		var script = ReadInstalled(directory.Path, format);
+		AssertOrdered(script, "ExecStartPre=/bin/sh", Path.GetFileName(pair.Script) + "\" apply", "systemctl start");
+		Assert.Contains("zongsoft.daemon.service.d/20-packager-migration.conf", script);
+	}
+
 	[Fact]
 	public void Package_MigrationWithoutResolvableDaemon_FailsInsteadOfDroppingMigration()
 	{
@@ -468,7 +510,7 @@ public sealed partial class MigrationPackageTest
 	#region 辅助方法
 	private static Package Create(string format, MigrationTestDirectory directory, string edition = null, Architecture architecture = Architecture.X64, string daemon = "zongsoft.daemon.service", string installed = null)
 	{
-		directory.Write("zongsoft.daemon.service", "[Unit]\nDescription=Hosting\n[Service]\nExecStart=/bin/true\n");
+		directory.Write("zongsoft.daemon.service", "[Unit]\nDescription=Hosting\n[Service]\nWorkingDirectory=/opt/zongsoft/daemon\nExecStart=/bin/true\n");
 
 		var options = new PackageOptions(Utility.CreateEvaluator(new global::Zongsoft.Common.Variables
 		{
@@ -493,9 +535,9 @@ public sealed partial class MigrationPackageTest
 		return package;
 	}
 
-	private static (string Archive, string Script) Pair(MigrationTestDirectory directory, string input, string edition, string version, string runtime, string failure = null)
+	private static (string Archive, string Script) Pair(MigrationTestDirectory directory, string input, string edition, string version, string rid, string failure = null)
 	{
-		var name = input + (edition == null ? "" : "-" + edition) + "(migrate)@" + version + "_" + runtime;
+		var name = input + (edition == null ? "" : "-" + edition) + "(migrate)@" + version + "_" + rid;
 		var archive = directory.Write(name + ".tar.gz", "");
 		var script = directory.Write(name + ".sh", "#!/bin/sh\n# opaque external launcher, never executed by tests\nexit 0\n");
 
@@ -505,7 +547,7 @@ public sealed partial class MigrationPackageTest
 		var metadata = new Dictionary<string, string>();
 
 		if(failure != "missing-runtime")
-			metadata["Runtime"] = failure == "runtime-mismatch" ? "win-x64" : runtime;
+			metadata["Runtime"] = failure == "runtime-mismatch" ? "win-x64" : rid;
 		if(failure != "missing-migrator")
 			metadata["Migrator"] = failure == "empty-migrator" ? " " : "Zongsoft.Tools.Migrator@0.10.0.0";
 

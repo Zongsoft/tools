@@ -53,7 +53,7 @@ public sealed class PackageLifecycleTest
 		using var reader = new TarReader(gzip);
 		var metadata = Assert.IsType<PaxGlobalExtendedAttributesTarEntry>(reader.GetNextEntry());
 		Assert.Equal(expected, metadata.GlobalExtendedAttributes["Architecture"]);
-		Assert.Equal("zongsoft.web-Enterprise", metadata.GlobalExtendedAttributes["PackageName"]);
+		Assert.Equal("Zongsoft.Hosting.Web-Enterprise", metadata.GlobalExtendedAttributes["PackageName"]);
 		Assert.Equal($"Zongsoft.Tools.Packager@{typeof(Package).Assembly.GetName().Version}", metadata.GlobalExtendedAttributes["Packager"]);
 		Assert.Equal("Hosting Manufacturer", metadata.GlobalExtendedAttributes["Manufacturer"]);
 		Assert.Equal("1.0.0", metadata.GlobalExtendedAttributes["Version"]);

@@ -25,9 +25,9 @@ public sealed class RuntimeEnvironmentCacheTest : IDisposable
 	[Fact]
 	public void InstalledRuntimeSelectsACompatibleStableVersion()
 	{
-		Assert.Equal("dotnet-runtime-10.0.8", RuntimeEnvironmentCache.GetInstalledRuntime("dotnet-runtime-10.0.0",
+		Assert.Equal("dotnet@10.0.8", GetRuntime("dotnet@10.0.0").Verify(
 			"Microsoft.NETCore.App 9.0.9 [/usr/share/dotnet]\nMicrosoft.NETCore.App 10.0.8 [/usr/share/dotnet]\nMicrosoft.NETCore.App 10.0.10-preview [/usr/share/dotnet]\n"));
-		Assert.Throws<ContainerizationException>(() => RuntimeEnvironmentCache.GetInstalledRuntime("dotnet-runtime-10.0.2", "Microsoft.NETCore.App 10.0.1 [/usr/share/dotnet]\n"));
+		Assert.Throws<ContainerizationException>(() => GetRuntime("dotnet@10.0.2").Verify("Microsoft.NETCore.App 10.0.1 [/usr/share/dotnet]\n"));
 	}
 
 	[Theory]
@@ -55,12 +55,12 @@ public sealed class RuntimeEnvironmentCacheTest : IDisposable
 	public async Task RefreshReplacesOnlyTheRequiredEnvironmentOncePerInvocationAsync()
 	{
 		await this.PrepareAsync("podman");
-		await this.PrepareAsync("podman", runtime: "aspnetcore-runtime-10.0.0");
+		await this.PrepareAsync("podman", runtime: "aspnetcore@10.0.0");
 
 		var cache = new RuntimeEnvironmentCache(new("podman", _runner), Path.Combine(_root, "cache"), true);
 		var distribution = new ContainerManifest().GetDistribution("debian@13");
-		await cache.PrepareAsync(distribution, "x64", "dotnet-runtime-10.0.0", this.GetNewContextPath(), TestContext.Current.CancellationToken);
-		await cache.PrepareAsync(distribution, "x64", "dotnet-runtime-10.0.0", this.GetNewContextPath(), TestContext.Current.CancellationToken);
+		await cache.PrepareAsync(distribution, "x64", GetRuntime("dotnet@10.0.0"), this.GetNewContextPath(), TestContext.Current.CancellationToken);
+		await cache.PrepareAsync(distribution, "x64", GetRuntime("dotnet@10.0.0"), this.GetNewContextPath(), TestContext.Current.CancellationToken);
 
 		Assert.Equal(3, _runner.Builds);
 		Assert.Equal(2, Directory.GetFiles(Path.Combine(_root, "cache"), "*.tar", SearchOption.AllDirectories).Length);
@@ -131,7 +131,7 @@ public sealed class RuntimeEnvironmentCacheTest : IDisposable
 			_runner.Digest = $"sha256:{new string('c', 64)}";
 
 		_runner.Patch = 9;
-		await this.PrepareAsync("podman", runtime: change == "minimum" ? "dotnet-runtime-10.0.9" : "dotnet-runtime-10.0.0");
+		await this.PrepareAsync("podman", runtime: change == "minimum" ? "dotnet@10.0.9" : "dotnet@10.0.0");
 		Assert.Equal(2, _runner.Builds);
 		Assert.Single(Directory.GetFiles(Path.Combine(_root, "cache"), "*.tar", SearchOption.AllDirectories));
 	}
@@ -147,7 +147,7 @@ public sealed class RuntimeEnvironmentCacheTest : IDisposable
 		using var cancellation = new CancellationTokenSource();
 
 		var cache = new RuntimeEnvironmentCache(new("podman", _runner), cacheRoot);
-		var waiting = cache.PrepareAsync(new ContainerManifest().GetDistribution("debian@13"), "x64", "dotnet-runtime-10.0.0", this.GetNewContextPath(), cancellation.Token);
+		var waiting = cache.PrepareAsync(new ContainerManifest().GetDistribution("debian@13"), "x64", GetRuntime("dotnet@10.0.0"), this.GetNewContextPath(), cancellation.Token);
 
 		Assert.False(waiting.IsCompleted);
 		cancellation.Cancel();
@@ -180,12 +180,105 @@ public sealed class RuntimeEnvironmentCacheTest : IDisposable
 		Assert.Empty(_runner.Containers);
 	}
 
+	[Theory]
+	[InlineData("missing")]
+	[InlineData("path")]
+	[InlineData("minimum")]
+	[InlineData("invalid")]
+	public async Task SharedFrameworkDependencyRechecksCachedMetadataAsync(string change)
+	{
+		const string RUNTIME = "aspnetcore@10.0.0";
+		await this.PrepareAsync("podman", runtime: RUNTIME);
+		await this.PrepareAsync("podman", runtime: RUNTIME);
+		Assert.Equal(1, _runner.Builds);
+		Assert.Single(_runner.Calls, args => args.Contains("/bin/cat"));
+
+		var metadata = Assert.Single(Directory.GetFiles(Path.Combine(_root, "cache"), "environment.json", SearchOption.AllDirectories));
+		var record = JsonNode.Parse(File.ReadAllText(metadata));
+
+		switch(change)
+		{
+			case "missing":
+				record.AsObject().Remove("Framework");
+				break;
+			case "path":
+				record["Framework"]["Path"] = "/shared/10.0.9/Microsoft.AspNetCore.App.runtimeconfig.json";
+				break;
+			case "minimum":
+				record["Framework"]["Content"] = """{"runtimeOptions":{"framework":{"name":"Microsoft.NETCore.App","version":"10.0.9"}}}""";
+				break;
+			case "invalid":
+				record["Framework"]["Content"] = "invalid";
+				break;
+		}
+
+		File.WriteAllText(metadata, record.ToJsonString());
+		await this.PrepareAsync("podman", runtime: RUNTIME);
+		Assert.Equal(2, _runner.Builds);
+		Assert.Equal(2, _runner.Calls.Count(args => args.Contains("/bin/cat")));
+		Assert.Empty(_runner.Images);
+		Assert.Empty(_runner.Containers);
+	}
+
+	[Fact]
+	public async Task FrameworkSettingsRejectHigherPatchesInCachedAndRebuiltEnvironmentsAsync()
+	{
+		var cache = new RuntimeEnvironmentCache(new("podman", _runner), Path.Combine(_root, "cache"));
+		var distribution = new ContainerManifest().GetDistribution("debian@13");
+		var package = new PackageReader.Descriptor { Name = "api", InstallPath = "/opt/api", Bindings = new() };
+		PackageFixtures.SetService(package, "api.service", "[Service]\nWorkingDirectory=/opt/api\nExecStart=dotnet api.dll\nEnvironment=DOTNET_ROLL_FORWARD=Disable\n");
+		package.Entries["/opt/api/api.dll"] = PackageReader.EntryKind.File;
+		package.Metadata["/opt/api/api.runtimeconfig.json"] = """
+			{"runtimeOptions":{"framework":{"name":"Microsoft.NETCore.App","version":"10.0.8","rollForward":"Minor"}}}
+			""";
+		var component = new ContainerManifest.Component(new PackageReader.Candidate("api.tar.gz", package)) { ["runtime"] = "dotnet" };
+		var runtime = RuntimeResolver.Resolve(ApplicationPlanner.Create(component, new()), new(), null);
+
+		await PrepareAsync();
+		await PrepareAsync();
+		Assert.Equal(1, _runner.Builds);
+		Assert.Contains("10[.]0[.]8", Assert.Single(_runner.Recipes));
+
+		var metadata = Assert.Single(Directory.GetFiles(Path.Combine(_root, "cache"), "environment.json", SearchOption.AllDirectories));
+		var record = JsonNode.Parse(File.ReadAllText(metadata));
+		record["Runtimes"] = "Microsoft.NETCore.App 10.0.9 [/shared]";
+		File.WriteAllText(metadata, record.ToJsonString());
+
+		_runner.Patch = 9;
+		var error = await Assert.ThrowsAsync<ContainerizationException>(PrepareAsync);
+		Assert.Contains("Microsoft.NETCore.App 10.0.8", error.Message);
+		Assert.Equal(2, _runner.Builds);
+
+		_runner.Patch = 8;
+		await PrepareAsync();
+		Assert.Equal(3, _runner.Builds);
+
+		Task PrepareAsync() => cache.PrepareAsync(distribution, "x64", runtime, this.GetNewContextPath(), TestContext.Current.CancellationToken);
+	}
+
+	[Theory]
+	[InlineData("debian@13", "apt-cache madison aspnetcore-runtime-10.0", "10[.]0[.]8")]
+	[InlineData("rocky@9", "dnf install -y", "aspnetcore-runtime-10.0-10.0.8-*")]
+	public async Task CompletedFrameworkSelectionUsesThePinnedPatchOnCacheMissAsync(string upstream, string command, string patch)
+	{
+		var cache = new RuntimeEnvironmentCache(new("podman", _runner), Path.Combine(_root, "cache"));
+		var distribution = new ContainerManifest().GetDistribution(upstream);
+		var runtime = new RuntimePlan([new(RuntimeCatalog.Find("aspnet"), new Version(10, 0, 1), new Version(10, 0, 8))]);
+
+		await cache.PrepareAsync(distribution, "x64", runtime, this.GetNewContextPath(), TestContext.Current.CancellationToken);
+		await cache.PrepareAsync(distribution, "x64", runtime, this.GetNewContextPath(), TestContext.Current.CancellationToken);
+
+		var recipe = Assert.Single(_runner.Recipes);
+		Assert.Contains(command, recipe);
+		Assert.Contains(patch, recipe);
+	}
+
 	[Fact]
 	public async Task EngineAndRuntimeFamiliesUseSeparateCachesAsync()
 	{
 		await this.PrepareAsync("podman");
 		await this.PrepareAsync("docker");
-		await this.PrepareAsync("podman", runtime: "aspnetcore-runtime-10.0.0");
+		await this.PrepareAsync("podman", runtime: "aspnetcore@10.0.0");
 		await this.PrepareAsync("podman", runtime: null);
 
 		Assert.Equal(4, _runner.Builds);
@@ -193,18 +286,18 @@ public sealed class RuntimeEnvironmentCacheTest : IDisposable
 	}
 
 	[Theory]
-	[InlineData("alinux@4", "dotnet-runtime-10.0.0", "dnf install -y dotnet-runtime-10.0")]
-	[InlineData("ubuntu@22.04", "dotnet-runtime-10.0.0", "ppa:dotnet/backports")]
-	[InlineData("ubuntu@24.04", "dotnet-runtime-10.0.0", "ppa:dotnet/backports")]
-	[InlineData("ubuntu@26.04", "dotnet-runtime-10.0.0", "ppa:dotnet/backports")]
-	[InlineData("rhel@10", "dotnet-runtime-10.0.0", "dnf install -y dotnet-runtime-10.0")]
-	[InlineData("centos@10", "dotnet-runtime-10.0.0", "dnf install -y dotnet-runtime-10.0")]
+	[InlineData("alinux@4", "dotnet@10.0.0", "dnf install -y dotnet-runtime-10.0")]
+	[InlineData("ubuntu@22.04", "dotnet@10.0.0", "ppa:dotnet/backports")]
+	[InlineData("ubuntu@24.04", "dotnet@10.0.0", "ppa:dotnet/backports")]
+	[InlineData("ubuntu@26.04", "dotnet@10.0.0", "ppa:dotnet/backports")]
+	[InlineData("rhel@10", "dotnet@10.0.0", "dnf install -y dotnet-runtime-10.0")]
+	[InlineData("centos@10", "dotnet@10.0.0", "dnf install -y dotnet-runtime-10.0")]
 	[InlineData("debian@13", null, "apt-get install -y --no-install-recommends ca-certificates curl")]
 	[InlineData("rocky@9", null, "command -v curl >/dev/null 2>&1 || dnf install -y curl-minimal")]
 	public async Task EnvironmentRecipeInstallsRequiredRuntimeAndProbeDependenciesAsync(string distribution, string runtime, string expected)
 	{
 		await new RuntimeEnvironmentCache(new("podman", _runner), Path.Combine(_root, "cache"))
-			.PrepareAsync(new ContainerManifest().GetDistribution(distribution), "x64", runtime, this.GetNewContextPath(), TestContext.Current.CancellationToken);
+			.PrepareAsync(new ContainerManifest().GetDistribution(distribution), "x64", GetRuntime(runtime), this.GetNewContextPath(), TestContext.Current.CancellationToken);
 
 		Assert.Contains(expected, Assert.Single(_runner.Recipes));
 		if(distribution == "alinux@4")
@@ -213,10 +306,19 @@ public sealed class RuntimeEnvironmentCacheTest : IDisposable
 	#endregion
 
 	#region 私有方法
+	private static RuntimePlan GetRuntime(string value)
+	{
+		if(value == null)
+			return null;
+
+		var parts = value.Split('@');
+		return new RuntimePlan([new(RuntimeCatalog.Find(parts[0]), Version.Parse(parts[1]))]);
+	}
+
 	private string GetNewContextPath() => Path.Combine(_root, $"build-{Guid.NewGuid():N}");
-	private Task<ImagePlan> PrepareAsync(string engine, bool refresh = false, string runtime = "dotnet-runtime-10.0.0") =>
+	private Task<ImagePlan> PrepareAsync(string engine, bool refresh = false, string runtime = "dotnet@10.0.0") =>
 		new RuntimeEnvironmentCache(new(engine, _runner), Path.Combine(_root, "cache"), refresh)
-			.PrepareAsync(new ContainerManifest().GetDistribution("debian@13"), "x64", runtime, this.GetNewContextPath(), TestContext.Current.CancellationToken);
+			.PrepareAsync(new ContainerManifest().GetDistribution("debian@13"), "x64", GetRuntime(runtime), this.GetNewContextPath(), TestContext.Current.CancellationToken);
 	#endregion
 
 	#region 嵌套类型
@@ -276,7 +378,9 @@ public sealed class RuntimeEnvironmentCacheTest : IDisposable
 			if(args[0] is "create" or "run")
 				this.Containers.Add(args[Array.IndexOf(args, "--name") + 1]);
 			if(args[0] == "run")
-				output = $"Microsoft.NETCore.App 10.0.{this.Patch} [/usr/share/dotnet]\nMicrosoft.AspNetCore.App 10.0.{this.Patch} [/usr/share/dotnet]\n";
+				output = args.Contains("/bin/cat") ?
+					JsonSerializer.Serialize(new { runtimeOptions = new { framework = new { name = "Microsoft.NETCore.App", version = $"10.0.{this.Patch}" } } }) :
+					$"Microsoft.NETCore.App 10.0.{this.Patch} [/usr/share/dotnet]\nMicrosoft.AspNetCore.App 10.0.{this.Patch} [/usr/share/dotnet]\n";
 
 			if(args[0] == "export")
 			{

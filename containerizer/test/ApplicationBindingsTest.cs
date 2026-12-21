@@ -278,8 +278,9 @@ public sealed class ApplicationBindingsTest
 
 	private static ServiceBuildContext Create(BindingDocument document, ContainerManifest manifest, params (string Key, string Value)[] overrides)
 	{
-		var package = new PackageReader.Descriptor { Name = "example", Bindings = BindingDocument.Deserialize(document.Serialize()) };
-		package.Texts["example.service"] = "[Service]\nWorkingDirectory=/opt/example\nEnvironment=ASPNETCORE_URLS=http://127.0.0.1:9000\nExecStart=dotnet /opt/example/example.dll --urls http://127.0.0.1:8069\n";
+		var package = new PackageReader.Descriptor { Name = "example", InstallPath = "/opt/example", Bindings = BindingDocument.Deserialize(document.Serialize()) };
+		PackageFixtures.SetService(package, "example.service", "[Service]\nWorkingDirectory=/opt/example\nEnvironment=ASPNETCORE_URLS=http://127.0.0.1:9000\nExecStart=dotnet /opt/example/example.dll --urls http://127.0.0.1:8069\n");
+		package.Entries["/opt/example/example.dll"] = PackageReader.EntryKind.File;
 		var component = new ContainerManifest.Component(new PackageReader.Candidate("example.tar.gz", package));
 
 		foreach(var (key, value) in overrides)

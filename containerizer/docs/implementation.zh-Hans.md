@@ -71,7 +71,7 @@ ContainerBundlePlan
 
 组件按声明顺序保留，依赖补入的 nginx 追加到列表。上下文直接关联组件，后续构建不依赖平行列表下标。镜像身份在写出前确定；序列化只读取模型。
 
-plan 和 make 共用服务准备，但 plan 不连接引擎、不读取 `.mirrors`、不收集系统依赖。缺少必填设置时，plan 输出待填诊断并保存草稿；其他无效结构仍报错。运行时解析保留在应用镜像构建入口，不把 make 阶段的检查提前变成 plan 的外部操作。
+`plan` 和 `make` 共用服务准备与本地运行时声明校验。`plan` 不连接引擎、不读取 `.mirrors`、不收集系统依赖。缺少必填服务设置时，`plan` 提示补填并保存草稿。运行时下载、安装和镜像探测仅在制作时执行。
 
 ### Profile、变量与路径
 
@@ -102,11 +102,37 @@ source 的 CLI 值相对于调用目录；其他受管本地路径相对于最�
 
 ### 包和升迁输入
 
-`PackageReader.Select` 返回路径与已读描述；同一次准备复用该描述，组件包路径变更后重新读取。Web 资源提取仍重新读取包，容器包文件仍做完整性校验，不建立跨命令包元数据缓存。
+目录选包先按名称和格式缩小候选范围，再读取 tar 的 PAX 全局属性、DEB control 的 `Architecture` 或 RPM 头的架构标签。跳过其他架构的载荷，指定路径和选中的包仍须完整读取并核对架构。无法识别的包头会报错。
+
+`PackageReader` 从同一个文件流计算安装包的 SHA-256 并读取元数据。对于 `.tar.gz`，描述对象还记录同名 `.sh` 的独立摘要。组件改用其他包路径时重新读取描述。`plan` 在复用描述前核对文件内容，文件大小和修改时间不参与判断。
+
+制作时，`PackageReader.Snapshots` 在服务规划阶段把安装包和配套脚本复制到私有工作区内各应用构建上下文的 `input/`。它先核对副本与选包时的摘要，再从副本重读 `.application`、`.bindings`、主服务和其他元数据。同一路径被多个组件引用时，后续组件核对选包摘要，从首份快照复制构建输入并复用其描述。校验失败时退出码为 2，此时尚未连接引擎或发布产物。
+
+`ServiceBuildContext` 保存本次快照的描述，Web 资源提取先核对快照摘要，再按已记录的载荷位置和资源清单读取普通文件，复用安装路径索引，跳过元数据和 ELF 分析。镜像安装使用 `input/` 中的文件。`containerizer.json` 的 `package.hash` 仍是安装包本身的 SHA-256。脚本摘要仅用于本次校验。清单序列化沿用组件的原始包路径。工作区与交付目录分开，成功、失败和取消时均清理快照，后续调用重新选取输入。
 
 支持 Packager 的 tar + 同名 Shell、deb 和 rpm；读取包身份、架构、安装目录、服务文件、`runtimeconfig` 与 Web 元数据。三格式均从 InstallPath 下读取普通 JSON .bindings 文件，限长 1 MiB 并通过共享模型校验，保存在 Descriptor.Bindings。目录候选按当前目录、`.packages` 顺序查找，各层先按 upstream 选择 DEB 或 RPM，省略时两者同级，再查找 tar；只对目标架构和名称前缀匹配项进行选择，候选项多于一个时交互选择，绝不按文件日期选择版本。
 
-通过 `package` 声明的应用要求唯一且可解析的服务定义、`ExecStart` 和 `WorkingDirectory`。入口为前台参数数组；有歧义的 Shell 包装或复杂命令应在上游修正。应用配置随原包安装进镜像，不按文件扩展名拆成现场配置挂载。
+目录选择先按 Migrator 标准文件名排除独立升迁归档，再读取应用候选的包头。显式路径仍执行应用包校验。主服务最后生效的 `Type=oneshot` 或 `Type=forking` 无法对应容器的前台进程模型，读取端在规划入口时拒绝。
+
+[ApplicationPath](../../.shared/ApplicationPath.cs) 由 Packager 和 Containerizer 的制作项目分别链接。`PackageReader` 读取 `InstallPath` 和条目名时重新规范化路径，去掉重复的 `/` 和 `.` 路径段，拒绝 `..`、反斜杠和控制字符。tar 普通条目相对于安装根，`.root/` 下的条目和 deb、rpm 载荷从文件系统根定位。`PackageReader.Descriptor` 按区分大小写的绝对安装路径记录普通文件、目录、链接和特殊条目，按需从子项补全隐式目录。拒绝重复文件和非目录父项。RPM 中链接数大于一的普通文件按链接处理，不能用作 Web 资源。服务工作目录和入口查找、ELF 分析、`.runtimeconfig.json`、`.bindings`、可写目录及挂载冲突检查均使用这一视图。普通启动参数原样保留。
+
+`PackageReader.Read` 确定 `InstallPath` 后，按安装后的路径统一检查三种格式。若 `<InstallPath>/.migration/` 直属文件或链接的名称包含 `(migrate)@` 且以 `.tar.gz` 或 `.sh` 结尾，就判定为内嵌升迁，匹配区分大小写。归档或脚本任一项存在，制作端就会在构建镜像前报告输入错误（退出码 2），避免安装脚本在构建过程中执行升迁。错误信息标明安装包和包内条目的路径，提示在清单根节用 `migration#N` 独立声明升迁。
+
+`PackageReader` 使用共享的[文档读取器](../../.shared/ApplicationDocument.cs)读取安装根的 [`.application`](../../packager/docs/application-contract.zh-Hans.md)。DEB 控制归档不能提供安装载荷元数据。`package` 应用必须具备此文档。规划器按相对路径选择主服务，核对规范工作目录与完整有序的启动参数，拒绝链接逃逸。辅助服务不参与启动配置。`ApplicationPlanner` 读取 `ExecStart` 时使用与 Packager 共同链接的 [ApplicationCommand](../../.shared/ApplicationCommand.cs)，对生成和自带的服务文件执行同一校验。解析器按空格拆分，只对首项的程序名做区分大小写的 Shell 名称和 `.sh` 后缀检查。具体语法见 [Packager 启动命令规则](../../packager/docs/implementation.zh-Hans.md#显式命令与工作目录)。
+
+读取器按归一化后的安装路径精确匹配 `InstallPath/.application` 和 `InstallPath/.bindings`。TAR 必须先在全局 PAX 头声明安装根，开始登记载荷后不得改写。DEB 先从 `control` 确定安装根，再读取 `data.tar.gz`。读取器将文档中的 `service` 相对于安装根解析，只有命中的服务文件参与启动校验。如果该文件在归档中排在文档之前，读取器从同一文件流的载荷起点回读至该条目，跳过其他文件，不缓存辅助服务内容。三个必需文件均须为非空、无链接的 UTF-8 普通文件，单个上限为 1 MiB。提取零字节的普通载荷时，读取器直接写出空文件，无需访问数据流。
+
+只有安装根的 `.version`、`.web/nginx/<包名>.conf` 和对应的 `.conf.template` 按版本或 Web 配置读取。TAR 登记载荷后不能改变包名。嵌套或其他安装目录中的同名文件按普通载荷处理。根 `.web` 仍须符合 Web 包结构约束。
+
+[PackageReader](../src/PackageReader.cs) 为各格式保留载荷偏移。选择内置共享框架后，`Descriptor.ReadFrameworkConfiguration` 用同一打开的文件流复核原包摘要并回读解析后的主配置路径。文件须为非空的 UTF-8 普通文件，最大 1 MiB。配置按绝对路径独立缓存，避免把某个组件的选择应用到其他组件。无关的 `.runtimeconfig.json` 不参与解码和挂载保护。
+
+`ApplicationDocument` 在反序列化 `.application` 和读取主服务时分别校验 `command[0]` 和 `ExecStart` 首项。两处都要求绝对路径或不含 `/` 的程序名。即使两处都写成 `./worker`，规划仍会失败，诊断会指出该相对程序路径。读取器保留 `python ./app.py` 等命令中的相对参数。
+
+主服务的 `Environment=` 由[共享服务解析器](../../.shared/ApplicationDocument.Service.cs)按声明顺序解析，遵循 [systemd.exec](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#Environment=) 的覆盖与重置语义。[支持的语法](../README.zh-Hans.md#安装包服务环境变量) 只取 [systemd.syntax](https://www.freedesktop.org/software/systemd/man/latest/systemd.syntax.html#Quoting) 中可在单行清单回放的部分。解析器按引号外的空格或制表符分项，在每项的第一个等号处分隔名称和值。它不展开服务中的变量，也不读取宿主环境文件。
+
+[规划器](../src/ApplicationPlanner.Environment.cs)先检查解析结果中的环境指令错误，再复制服务环境、应用显式 `environment!`，最后校验变量名能否在清单中共存。运行时搜索路径、配置摘要和 Compose 均使用合并后的值。草稿保留显式声明，制作时将每个最终变量写为独立的 `environment!` 条目。完成清单中的值按字面量读取，重新生成草稿时转义模板标记和反斜杠。Compose 独立转义 `$`。
+
+路径规范化用于检查，原始参数数组直接写入镜像的 `ENTRYPOINT`。Containerizer 不重复展开 Packager 的文件引用，不执行 Shell 求值。运行时解析、ELF 检查和 `file!` 入口保护使用同一组参数。包内配置随原包安装进镜像，只有显式声明的 [`file!`](#外部文件挂载) 才会为应用生成外部挂载。
 
 升迁输入只识别明确选择的 `<前缀>(migrate)@<version>_linux-<architecture>.tar.gz` 与配套 `.sh`。CLI 目录候选可多选；清单按正整数 migration# 序号读取，校验版本升序、唯一与架构。没有选择项就没有升迁，不从应用包或默认目录补取。制作不解析业务 SQL、不连接数据库；记录归档和入口的组合哈希并原样交付。独立 `hosting/containerize.cmd` 包装脚本只负责菜单、文件选择与命令调用，工具不依赖这些脚本，也不读取其默认目录约定。
 
@@ -131,7 +157,7 @@ Podman 的 manifest inspect 若把已知 OCI/Docker 单镜像投影为 manifests
 | 缓存层 | 身份与内容 | 失效及更新 |
 | --- | --- | --- |
 | 引擎镜像 | 来源镜像、平台、摘要及已验证关联 | 内容/平台证据不匹配时重新解析；基础服务 tag 不受 --refresh 控制 |
-| 应用公共运行环境 | 按引擎、upstream、架构、运行时家族及主次版本分组；系统文件、curl/CA 和运行时，不含应用 | 签名包含底图 digest、平台与安装配方；校验归档哈希、长度、环境及运行时要求 |
+| 应用公共运行环境 | 按引擎、upstream、架构、运行时类型及版本分组。共享框架按主次版本复用，二进制归档按完整制品版本隔离 | 签名包含底图摘要、平台、安装命令和运行时环境变量，核对归档摘要、长度、环境和版本要求 |
 | bootstrap | 用户缓存中按规范化 source 哈希、目标发行版、架构、收集脚本、底图、软件源标识和系统匹配条件隔离的系统包集合 | 显式导入优先，其次缓存；不受 --refresh 控制 |
 | run 底图 | 外层引擎中的 systemd/转发工具底图，以配方和架构标识 | 校验归属；不包含任何已安装应用状态 |
 | run 镜像存储 | 按应用隔离的内部 Docker 存储卷 | 仅在完整清理、环境匹配及干净标记成立时复用 |
@@ -154,19 +180,107 @@ Podman 构建使用已验证的本地镜像并禁止拉取；Docker 使用独立
 
 ## 应用、Web 与服务准备
 
-### 运行时与应用健康
+### 应用运行时
 
-`ApplicationPlanner` 从入口 DLL 的 `runtimeconfig` 选择 .NET/ASP.NET Core 运行时；显式 runtime-* 依赖必须匹配。自包含入口不额外安装框架运行时，但仍准备探测依赖。构建安装同主次版本的当前可用补丁，校验不低于包要求的最低补丁，并记录最终镜像实际报告的版本。`runtime=system` 使用底图已有的软件源。`ubuntu/版本` 在安装 .NET 9 及以上运行时时启用 `ppa:dotnet/backports`。其他显式配置的软件源使用对应的 Microsoft 仓库。底图是否提供指定版本取决于其架构和可用的软件源。
+[RuntimeResolver](../src/Runtimes/RuntimeResolver.cs) 在[内置配置](../templates/runtimes)中解析应用显式声明的 `runtime`。识别启动程序或引用外部主程序集的 apphost 可诊断漏填，工具不从包内元数据自动选择运行时类型。直接用安装包生成草稿时，缺少必要声明会留空并提示填写。使用清单时必须补齐。原生程序可省略语言运行时，单独规划共享库。`provided` 表示安装包或底图已提供运行环境。
+
+**包内入口文件。** [ApplicationPlanner.ResolveEntry](../src/ApplicationPlanner.cs) 核对主服务与 `.application` 后，使用共享的 [ApplicationEntry](../../.shared/ApplicationEntry.cs) 记录包内程序、解释器类型、入口文件、框架配置路径或 Python 模块。它按服务工作目录规范化 Linux 路径，再由 [ElfDirectory.Resolve](../src/Libraries/ElfDirectory.cs) 解析包内目录和文件链接。解析结果须在 `PackageReader.Descriptor.Entries` 中标记为普通文件，且不能是未解析的链接。安装根内的路径还须在解析后保持在根内。检查只使用安装包快照中的路径和条目类型，保留原始启动参数。`plan` 发布草稿前及 `make` 访问引擎前均执行此检查。
+
+内置运行时要求包中提供文件入口。`provided` 允许 Java、Python 和 Node.js 使用明确的无扩展名入口，安装根外且包未提供的路径留给底图。系统程序仍按命令搜索路径验证，Python 模块由目标解释器查找。对 `dotnet` 和 `dotnet exec`，按命令中的 DLL 路径确定同名 `.runtimeconfig.json`，查找时解析包内目录链接。框架元数据与主 DLL 分别检查。
+
+[运行时目录](../src/Runtimes/RuntimeCatalog.cs)和[运行库目录](../src/Libraries/LibraryCatalog.cs)分别用共享的 `ApplicationDocument.RuntimeNames` 和 `ApplicationDocument.LibraryNames` 解析声明。[配置加载器](../src/TemplateCatalog.cs)要求 `templates/runtimes` 和 `templates/libraries` 中的 `.profile` 文件名与各自的规范名称一一对应，拒绝缺失、多余、以别名命名或根级声明 `aliases` 的配置。`provided` 不加载专用配置。发行版自身的别名仍由发行版配置定义。
+
+[运行要求校验](../../.shared/ApplicationDocument.Requirements.cs) 在查找制品前对包与清单的规范化声明取交集。交集计算和制品筛选共用 `MatchesVersion`，一段和两段按完整数字段匹配前缀，三段和四段精确匹配，忽略构建号，清单保留自身的规范运行时选择。回放重新读取包并用交集筛选锁定版本。两端共用 `NormalizeLibraries` 合并显式运行库，保留具体 ABI 并按名称排序。`LibraryPlan` 用发行版目录校验可用性和 ABI，将结果写回组件。运行时自身与 ELF 推断的库分别计算。
+
+**.NET 入口。** `ApplicationEntry.Resolve` 按[宿主命令规则](../../packager/docs/application-contract.zh-Hans.md#net-宿主命令)校验主服务。共享的 [DotnetEntry](../../.shared/DotnetEntry.cs) 只读取 `dotnet` 或 `dotnet exec` 紧随的程序集。同一解析结果用于入口校验、框架选择、挂载冲突检查和镜像构建检查。后续参数不参与入口选择。
+
+[ServiceBuildContext.GetPackageProgram](../src/ServiceBuildContext.cs) 选中的程序同时用于入口解析和原生库规划。先合并服务与清单的环境，按 [PATH 搜索规则](../../packager/docs/application-contract.zh-Hans.md#net-宿主命令)定位程序并解析包内链接。共享的 [apphost 读取器](../../.shared/DotnetEntry.AppHost.cs) 从可写 ELF 加载段识别绑定，单文件宿主无需外置程序集。多文件宿主按实际程序目录定位绑定的 DLL，即使宿主已改名或与解释器同名。当 ELF 没有可识别的绑定、程序名也未匹配解释器时，同名框架配置会触发同名 DLL 检查。已确认的 `#!` 脚本跳过这个推断。构建最终镜像时以应用身份检查实际程序和程序集的访问权限。
+
+程序位置和文件参数在去掉多余分隔符和 `.` 段前先检查目录语法，安装根本身不能作为入口。裸命令跳过显式和隐式目录。`PATH` 暂缺时，明确选择 Java、Node.js 或 Python 的应用仍校验入口参数和挂载。同名 apphost 只在可能使用该宿主时推迟入口选择。
+
+**共享框架。** 识别 `.dll` 扩展名时忽略大小写，按主程序集路径查找同名 `runtimeconfig.json`，保留路径大小写。[共享解析器](../../.shared/ApplicationDocument.Requirements.cs) 跳过开头的一个 UTF-8 BOM，合并 `runtimeOptions.framework` 和 `runtimeOptions.frameworks`，拒绝未知、重复或版本无效的框架。配置文件通过校验后，非空 `DOTNET_ROLL_FORWARD` 优先于各框架的 `rollForward`，框架项优先于全局值。覆盖策略作用于每个框架的精确补丁标志，安装、缓存复核和回放使用同一标志。`Disable` 精确到补丁，省略、`Minor` 和 `LatestPatch` 在声明的主次版本内选择。其他策略、`applyPatches` 和 `rollForwardOnNoCandidateFx` 均被拒绝。应用声明 ASP.NET Core 时以它为主框架，否则以 .NET 为主框架。首次安装请求主框架以及所有要求精确补丁的框架，显式 `runtime` 及可选版本须匹配主框架。
+
+内置共享框架沿主 DLL 的实际路径查找配置，拒绝同名 `.runtimeconfig.dev.json`，也拒绝同时出现 `includedFrameworks` 和 `framework` 或 `frameworks`。最终镜像以应用身份检查主 DLL 与必需配置的读取权限。
+
+公共环境、缓存记录和最终镜像都按框架标识检查 `dotnet --list-runtimes` 的输出。`Disable` 只匹配指定的补丁，即使同时安装了更高版本。其余框架在相同主次版本中选取满足最低要求的最高稳定补丁。任一项不满足时，已有缓存失效并重建，新建环境或最终镜像校验失败则终止制作。完成清单的 `runtime-id` 和归档的 `ServicePlan.Package.Runtime` 都以分号连接各项 `名称@实际版本`。主框架排在首位。应用同时声明两个框架时，ASP.NET Core 在前，.NET 在后。回放时锁定项必须完整且顺序一致，每个框架选出的补丁都须与锁定值相同。
+
+[共享框架校验](../src/Runtimes/RuntimePlan.Framework.cs) 从选中补丁的安装目录断网读取 `Microsoft.AspNetCore.App.runtimeconfig.json`，使用同一 `DOTNET_ROLL_FORWARD` 策略解析它对 `Microsoft.NETCore.App` 的要求，再与应用直接声明的要求取交集。仅声明 ASP.NET Core 时也要核验传递依赖。锁定标识仍只记录应用直接声明的框架。缓存保存所选配置的路径和内容，缺失、路径不匹配或无法通过复核时重建。
+
+发行版配置中的 `runtime=system` 使用底图已有软件源，`ubuntu/版本` 在安装 .NET 9 及以上版本时启用 `ppa:dotnet/backports`，其他显式配置使用相应 Microsoft 仓库。回放时先核对缓存中的全部框架。需要重建时，APT 或 DNF 在同一次安装中请求各框架锁定的版本。发行版的软件包修订号可以不同，无法还原或验证时制作失败。
+
+**二进制归档。** Java、Node.js 和 Python 的配置定义默认版本线、目标制品地址、SHA-256、系统运行库和安装目录。制作端按照声明的版本范围和目标架构筛选制品，在构建容器中通过 HTTPS 获取，按内置摘要校验通过后才解压。将运行时的命令目录加入 `PATH`，Java 另外设置 `JAVA_HOME`。复制文件系统不会传递镜像环境变量，最终 `FROM scratch` 阶段会重新写入这些运行时变量。公共缓存不包含应用内容和应用账号的创建步骤。
+
+**版本来源与环境。** [运行时目录](../src/Runtimes/RuntimeCatalog.cs)通过配置中的 `executable` 和 `executables` 识别启动程序。声明别名不扩展可执行文件列表。归档配置根级 `default` 指定未填写版本时选用的版本线，`[release …]` 中的 `version` 标识一个具体制品。[.NET 配置](../templates/runtimes/dotnet.profile)和 [ASP.NET Core 配置](../templates/runtimes/aspnetcore.profile)从应用元数据确定版本要求，因此没有固定的 `default`。运行时配置可用 `[environment]` 声明静态环境变量默认值。变量随运行时环境参与缓存签名并写入最终镜像，应用环境只在应用层覆盖。
+
+**Java 入口。** 两端通过 `ApplicationEntry.Resolve` 调用 [JavaEntry](../../.shared/JavaEntry.cs)。内置 Java 按[应用交接契约](../../packager/docs/application-contract.zh-Hans.md#java-entry)识别可执行 JAR。规划和草稿回放均保留完整命令，只将启动 JAR 路径写入 `RuntimePlan.File`。主类、模块或源文件之后的 `-jar` 无法指定入口。
+
+<a id="node-entry"></a>
+
+**Node.js 入口。** [NodeEntry](../../.shared/NodeEntry.cs) 为 `-r`、`--require`、`--import`、`--loader`、`--experimental-loader`、`-C`、`--conditions`、`--env-file` 等列出的选项读取操作数。长选项可用独立值或 `=值`，短选项可紧接操作数。`--enable-source-maps` 等开关不取值，内存上限及可选的调试地址用 `=` 赋值。`--` 后的第一个参数是脚本。遇到脚本即停止解析，启动参数数组保持原样。内置运行时要求 `.js`、`.cjs` 或 `.mjs` 主脚本以工作目录为基准、解析包内链接后指向普通文件。制作端不加载预加载模块。`file!` 的入口保护复用这一解析器，`provided` 还允许明确的无扩展名主脚本，例如 `node --require ./helper.js -- worker`。无法确定主脚本的 Node.js 命令不能与文件挂载合用。
+
+**启动程序与环境。** [RuntimePlan](../src/Runtimes/RuntimePlan.Launch.cs) 按组件覆盖后的服务环境校验。裸命令须在 `PATH` 中有内置候选。安装包中的文件和链接不得占用内置程序路径或重定向其上级目录。运行时配置指定的主目录变量、生效的 `PYTHONHOME`、`DOTNET_ROOT` 及其目标架构变量须指向匹配的安装目录。`ApplicationPlanner.ResolveEnvironment` 仅求值清单中显式指定的 `PATH`、`DOTNET_ROLL_FORWARD`、运行时主目录、`PYTHONPATH`、`PYTHONSAFEPATH` 和 `LD_LIBRARY_PATH`，保留服务原值和草稿表达式。缺少变量时提示补充，依赖实际值的检查延至制作。最终构建以应用身份逐项查找首个可执行普通文件，按文件身份与选定的包内程序或运行时核对，避免 Shell 内建命令干扰。apphost 按包内程序处理。公共缓存创建和最终镜像验证均使用配置对应的绝对程序路径或 `/usr/bin/dotnet`，应用的预加载设置不会传入探测进程。
+
+**Python。** [Python 配置](../templates/runtimes/python.profile)收录 [Python Build Standalone](https://docs.astral.sh/python-build-standalone/) 的常规 GIL 版 CPython，使用 x64 和 ARM64 的 Linux GNU `install_only_stripped` 归档。安装到 `/opt/python`，不在 `/usr/bin` 创建或替换解释器。首次解析时，省略版本或只指定默认版本线的主版本都会选择配置的主次版本。同一次版本内选取符合要求的最高补丁。完成清单回放仍按 `cpython@` 加实际版本和归档摘要验证。
+
+[PythonEntry](../../.shared/PythonEntry.cs) 区分短选项、带值的 `-W` 和 `-X`、`-m` 模块、脚本与 ZIP 应用。业务参数保持原样。最终镜像中的探测以应用身份断网运行，使用 `-I -S -B` 隔离应用搜索路径、禁用 `site` 自动加载和字节码写入。探测核对解释器路径、实现和安装根，加载 `ssl`、`sqlite3`、`ctypes` 和 `zlib`。它检查脚本可读性和 ZIP 根入口，或用 `PathFinder` 逐段查找模块及包的 `__main__`。工作目录、显式 `PYTHONPATH` 和标准安装路径按入口选项参与查找，不导入应用。探测不执行 `.pth` 文件、应用自定义导入钩子或动态加载的扩展，无法验证这些机制或全部第三方依赖。
+
+探测以应用身份检查模块链中实际文件的可读性。没有挂载时省去候选路径收集与输出。有挂载时返回原始路径、链接目标、`cache_from_source` 推导的字节码路径及解释器按 `EXTENSION_SUFFIXES` 识别的同名扩展候选。制作端在归档前重新检查这些路径与 `file!` 的冲突。
+
+**验证与回放。** [RuntimePlan](../src/Runtimes/RuntimePlan.cs) 验证公共运行环境，命中缓存时核对保存的版本输出。最终镜像以应用身份在断网环境中再次验证。探测只执行运行时命令，即使应用使用 .NET apphost 也不会启动业务程序。Java 的构建版本可能输出到标准错误流。实际验证的身份同时写入 `ServicePlan.Package.Runtime` 和完成清单的 `runtime-id`。二进制归档还以 `runtime-sha256` 绑定目标制品。默认版本变更后回放仍须匹配已锁定的制品。重新规划会解除锁定，使用 `--refresh` 回放完成清单时仍保留锁定身份。锁定运行时不会冻结所有操作系统软件包。
 
 应用包在构建环境执行原安装流程，服务启动被构建适配控制；最终镜像只保留运行所需文件和前台入口，不把现场执行器作为应用启动器。
 
+### 原生运行库解析与验证
+
+[LibraryPlan](../src/Libraries/LibraryPlan.cs) 独立于语言运行时和启动依赖。`package` 可以只声明 `libraries`。制作端合并入口引用的系统库、运行时配置中的 `libraries` 和用户补充项。[LibraryCatalog](../src/Libraries/LibraryCatalog.cs) 只加载[工具自带的库配置](../templates/libraries)，以 `upstream` 的格式、发行版和版本匹配。版本覆盖优先于发行版、包格式和根字段。`provides` 列出共享库文件名，`abi` 用于校验显式版本和展开 `${abi}`，`packages` 提供软件包名。仅底图提供的库使用 `base=true`。库名称与别名不区分大小写，实际 Linux 文件名区分大小写，未知文件名不会直接传给安装命令。
+
+**程序格式。** 安装根内的绝对程序路径须在包内解析成功。其他绝对路径及 `PATH` 候选在安装包提供时同样检查。底图可以提供安装根外的程序，但解析链接后，程序路径的上级目录不能是包内普通文件。[ElfDirectory](../src/Libraries/ElfDirectory.cs) 解析包内链接，与 Packager 共用[脚本解析器](../../.shared/ApplicationCommand.cs)，读取至多 256 字节来识别 `#!` 行，拒绝截断行、CRLF、制表符以外的控制字符和非法解释器路径。`make` 检查镜像内脚本的读取和执行权限以及解释器的执行权限，不执行脚本。ELF 入口地址须落在可执行 `PT_LOAD` 段的文件内容范围内。该规则用于主程序（含 PIE），能排除没有入口的普通共享对象。
+
+**安装包分析。** TAR、DEB 和 RPM 共用 [ELF 读取器](../../.shared/ElfFile.cs)。按 ELF64 小端程序头读取 `PT_LOAD`、`PT_INTERP` 和 `PT_DYNAMIC`，将虚拟地址映射到文件范围内。无需节名或调试信息。压缩流中的大文件通过临时文件随机访问，元数据读取设有边界。仅检查直接入口及其加载链中的目标架构。没有解释器和 `DT_NEEDED` 依赖的入口按静态程序处理，包括带动态段的静态 PIE。静态入口保留底图、安装流程、应用身份和探测工具。
+
+**查找与校验。** [ElfDirectory](../src/Libraries/ElfDirectory.cs) 在包内路径或镜像文件系统中解析链接。查找支持 `$ORIGIN`、`DT_RPATH`、`LD_LIBRARY_PATH`、`DT_RUNPATH`、多架构和常用系统目录。`LD_LIBRARY_PATH` 同时接受 `:` 和 `;`，空项代表工作目录。`RPATH` 和 `RUNPATH` 只按冒号拆分，`RUNPATH` 只用于直接依赖。包内可解析的私有库继续参与递归检查。未知共享库可由最终镜像提供。纯静态入口未显式声明运行库时，制作端跳过最终文件系统导出，仍检查包内 ELF 和最终镜像中的程序执行权限。此时不会重新解析安装脚本可能替换的 ELF。对动态链接入口或显式库声明，制作端创建未启动的临时容器并导出最终文件系统，检查加载器、依赖闭包及可用的 `DT_VERNEED` 与 `DT_VERDEF` 版本集合。缺失、不兼容或架构错误阻止归档。该检查不执行 `ldd` 或业务入口，不模拟完整加载器缓存、硬件优化目录、代码控制的动态加载和所有符号重定位。特殊搜索目录应显式配置。应用启动仍须在目标环境验收。
+
+**缓存与回放。** 规范化的有效库集合参与公共缓存分区，签名还包含实际安装配方。公共环境不保存应用文件。草稿和完成清单仅保留用户显式声明的规范名称和 ABI 限制，回放时依据包和配置重新解析及验证，不锁定发行版软件包修订号。交付镜像包含所需的库，现场执行器不解析库配置。
+
 ### 直接交付应用镜像
 
-`package` 与 `image` 互斥。两种来源都生成 `Kind=application`，使用相同的维护、升迁、健康检查和恢复流程。只有安装包进入 `PackageReader`、绑定与 Web 规划、运行时解析和 `ApplicationImageBuilder`。已有镜像的 `ServicePlan.Package` 为空，Compose 省略 `entrypoint`、`command`、`working_dir` 和 `user`，保留镜像默认值。
+`package` 与 `image` 互斥。两种来源都生成 `Kind=application`，使用相同的维护、升迁、健康检查和恢复流程。只有安装包进入 `PackageReader`、绑定与 Web 规划、运行时解析和 `ApplicationImageBuilder`。已有镜像的 `ServicePlan.Package` 为空，Compose 省略 `entrypoint`、`command` 和 `working_dir`，仅在组件显式指定运行身份时写入 `user`。
 
 规划时 `ImageReference` 解析名称、标签、仓库摘要或完整本地 ID。制作时先按原引用检查本地引擎与目标 Linux 架构。名称在本地不存在时走已有仓库和镜像源解析流程。能够确认仓库及目标平台清单摘要时，完成清单写入 `image=仓库@摘要`。仅有本地镜像时写入 `image=镜像ID`。指定 ID 必须在本地匹配，指定的仓库摘要也不能降级为标签或本地 ID。两种路径都按确认的 ID 导出镜像，复用现有离线应用协议。
 
-镜像应用、基础服务和托管 nginx 的 `file!` 共用文件校验与收集逻辑，拒绝链接、缺失文件、非法容器路径及重叠挂载。清单可以按精确目标路径替换模板的 `[configuration]` 项。配置正文不求值，现场从已核验的发行目录只读挂载。显式 `health` 写入 Compose。省略时，制作端检查 Docker 的 `Config.Healthcheck` 或 Podman 的顶层 `Healthcheck`，让引擎执行镜像自带的检查。没有可用命令时拒绝制作。
+显式 `health` 写入 Compose。省略时，制作端检查 Docker 的 `Config.Healthcheck` 或 Podman 的顶层 `Healthcheck`，让引擎执行镜像自带的检查。没有可用命令时拒绝制作。
+
+### 外部文件挂载
+
+[`file!` 声明](../README.zh-Hans.md#挂载外部文件)由 `ServiceBuildContext.ApplyFiles` 处理。清单保留目标的原始写法。只有 `package` 可以使用相对目标，制作端去掉可选的前导 `./`，将其余部分拼接到包的完整 `InstallPath` 下，再按 Linux 绝对路径校验。路径比较区分大小写，以 `/` 为目录边界。重复或嵌套挂载会失败，只有模板内置的 `[configuration]` 允许被同目标的显式声明替换。
+
+`ApplicationPlanner` 先确定入口、工作目录和可写目录，再检查挂载。制作端按照包内条目和子项识别显式及隐式目录，禁止占用这些目录、工作目录、可写目录及其上级目录。目标和上级路径不得经过包内链接或特殊文件，已有普通文件不能用作上级目录。`PackageReader` 读取的安装根文档 `.application` 和 `.bindings`、选定的主服务文件、根 `.version` 和 Web 配置等元数据不能被挂载覆盖。校验依据是包内记录与规划结果，底图和安装脚本额外创建的路径仍需在目标环境核实。
+
+解析运行时后，`ServicePlanner.Prepare` 在连接容器引擎前调用 `ApplicationPlanner.ValidateFileMounts`，规划和清单回放执行相同的检查。`file!` 相对目标从 `InstallPath` 定位，启动命令中的相对文件从 `WorkingDirectory` 定位。制作端解析包内符号链接，按区分大小写的 Linux 路径比较。挂载与受保护文件同名或互为上下级路径时，返回退出码 2，报告组件、挂载目标和入口路径。
+
+裸命令只按搜索路径生成候选。`.` 和空项代表工作目录。受保护的路径来自启动程序、无路径命令的 `PATH` 候选、已识别的入口文件和内置运行时的可执行文件。对于 `dotnet` 和 apphost，即使使用 `provided`，也保护外部主 DLL 及对应的 `.runtimeconfig.json` 和 `.runtimeconfig.dev.json`。普通业务参数保持原样，其他脚本、配置和证书可按原规则挂载。
+
+Python `-m` 先按解释器选项求值模块查找所需的环境变量，再按需枚举挂载候选。因此缺值提示不依赖是否有挂载。当前目录和 `PYTHONPATH` 按选项参与查找，外供环境只检查已知路径。内置 CPython 依据版本补充标准库 ZIP、标准库目录、`lib-dynload` 和启用的 `site-packages`，覆盖模块、各级包的 `__init__` 和入口包的 `__main__`。规划时检查 `.py`、独立 `.pyc`、`.so` 和 `.abi3.so`。`make` 使用目标解释器检查每个初始搜索目录中的各级模块扩展候选，防止挂载新增优先加载的命名空间包路径。
+
+[挂载校验](../src/ApplicationPlanner.Files.cs) 仅在存在 `file!` 时运行。对于 `#!/usr/bin/env python3` 和 `#!/usr/bin/env -S python3 -u`，校验覆盖 `env` 和按有效 `PATH` 查找的 `python3` 候选路径。若 `-S` 后的选项、赋值或引号让程序名无法直接确定，规划时拒绝挂载。`ApplicationEntry.Resolve` 根据启动程序名选择入口解析规则，与运行时由谁提供无关。使用 `provided` 时，`PythonEntry.Parse` 和 `JavaEntry.Parse` 按命令位置识别脚本和 `-jar` 目标，不要求扩展名。若已识别的解释器无法确定入口，或入口路径无法解析，`plan` 和 `make` 在规划阶段拒绝挂载。内置运行时仍要求 Python 文件以 `.py` 或 `.pyz` 结尾，Java 归档以 `.jar` 结尾。
+
+源文件相对于最终 `source` 解析。写入草稿前，`ContainerManifest` 将已求值的 `file!` 源路径重新转义，完成清单直接保留原值。规划和收集都会检查文件可读性及链接，在 Unix 上先用 `test -f` 排除设备和命名管道。`CollectConfiguration` 在镜像构建完成后按字节复制到 `config/<组件>/<目标路径哈希前 16 位>/<源文件名>`。文件内容不进入镜像构建上下文或公共运行环境缓存。挂载与文件内容参与 `ConfigurationHash`，文件纳入归档完整性校验。
+
+Compose 从发行目录创建只读绑定挂载，设置 `create_host_path=false`，按发行版策略添加 SELinux 标签。Linux 执行器将配置文件权限设置为 `0444`，非 root 应用可读取。应用升级可以更换或移除挂载，重启沿用当前发行目录。基础服务的配置变更仍受升级约束。
+
+### 应用运行身份与权限
+
+[ApplicationDocument.ReadService](../../.shared/ApplicationDocument.Service.cs) 跳过文件开头的 UTF-8 BOM，按顺序读取所有 `[Service]` 段。每次规划应用时，[ApplicationPlanner](../src/ApplicationPlanner.cs) 只解析一次主服务文件。`ApplicationDocument.ServiceDefinition.Validate` 核对 `.application` 中的相对工作目录和有序启动参数。规划器从同一结果取得 `User`、`Group`、`Environment` 和 `KillSignal`，缺省停止信号为 `SIGTERM`。解析器分别记录首个不支持的身份和环境指令名，供规划器报告错误。缺少等号的身份指令也会触发[身份校验](../src/ApplicationPlanner.User.cs)。 停止信号去掉首尾空白，按 Linux x64 和 ARM64 的信号编号统一为带 `SIG` 前缀的名称。省略指令才使用缺省值，重复、缺值、缺少等号和未知信号均在规划时拒绝。
+
+`ApplicationPlanner` 在规划时按[运行用户规则](../README.zh-Hans.md#应用运行用户及可写目录)选择身份并校验目录。`root`、`0` 和对应的完整 root 用户组组合统一为 `0:0`。禁止混用 root 与普通用户或组。即使显式设置 `user`，也须校验服务身份。完成清单缺少 `user` 时，回放和重新规划都优先采用主服务声明，其次使用 `12001:12001`。基础服务模板的 `user` 与数据目录的 `data-owner` 仍各自生效。
+
+安装包的账号与目录只在独立应用镜像中准备，不写入公共运行环境缓存。完整的非零数字对走单次构建。[权限脚本](../templates/application-user.sh) 在安装后检查 `app`、UID、GID 与主目录，按需创建禁止登录的账号和主组，将 `/home/app` 设为 `0700`。已有镜像的数字对直接传给 Compose。
+
+名称或省略组的声明由 `ApplicationUser` 解析。制作端从未启动的临时容器读取 `/etc/passwd` 与 `/etc/group`，要求条目唯一且 UID、GID 非零。安装包先构建 `installed` 阶段，以便查找安装过程创建的账号。安装后的文件系统只在当前工作区中转，最终阶段复用它，安装脚本只执行一次。完成清单保留 `user` 并以 `user-id` 固定查到的数字对。回放时重新核对，重新规划时移除旧的 `user-id`。
+
+`writable` 以包元数据 `InstallPath` 为边界，`logs` 以 `WorkingDirectory` 为基准。安装前检查目标是否已被底图占用，安装后检查路径各级和整个授权子树，拒绝符号链接、多重硬链接、特殊文件以及 setuid/setgid 位。只修改授权目录树的属主和属组，并用 `u+rwX` 保留普通文件的执行属性。`*` 包含安装根本身，禁止指向文件系统根或公共系统目录。该设置不生成挂载。
+
+安装包最终镜像以数字 `USER` 检查工作目录、入口程序、可识别的 DLL 或 JAR 以及可写目录的访问权限，不启动应用。制作端核对镜像 `Config.User`，并将相同的数字对写入 `ServicePlan.User` 与 Compose 的 `user`。已有镜像只在显式覆盖时写入后两者。
 
 ### 应用绑定与健康检查
 
@@ -285,11 +399,15 @@ Compose 项目名来自规范化 name 加 name 哈希，不包含 tag 或版本�
 
 首次安装和重装时，执行器依次启动当前可运行的服务、检查升迁依赖、执行升迁，成功后再启动下一组服务。升级复用已运行的基础服务。恢复时，成功的升迁只复核本地标记，失败的升迁仍须显式重试。执行器不单独保存 `initialized` 标志。
 
-基础服务只能依赖基础服务。`image` 应用的 `dependencies` 复用 `ServicePlan.Dependencies`，可要求基础服务或其他应用健康。只有基础服务可以作为 `initialized` 的目标，状态由升迁提供。制作端与归档读取端都拒绝缺项、循环和跨阶段的无效依赖。安装包的 `dependences` 仍由运行时与 nginx 规划处理。
+`ServicePlanner` 先合并模板依赖和服务引用。同一目标的默认状态以 `initialized` 优先。随后对每个组件的显式 `dependencies` 单独校验。`ServicePlan.Dependency.Parse` 将目标 ID 转成小写，省略状态等同于 `healthy`。按首次出现的顺序保留每个目标，重复的同一状态只计一次，状态冲突时报告组件和目标并停止规划。校验通过后，显式状态覆盖对应的默认状态，其他依赖保持不变。草稿和完成清单保留用户声明，归档的 `ServicePlan.Dependencies` 对每个目标只记录一项。
+
+以上规则适用于基础服务、`package` 应用和 `image` 应用。基础服务只能依赖基础服务。应用可要求基础服务或任一来源的其他应用健康。只有基础服务可以作为 `initialized` 的目标。制作端与归档读取端都拒绝缺失目标、缺少初始化提供者、循环和跨阶段的无效依赖。
+
+`dependencies` 只描述组件之间的启动依赖。安装包的 Web 元数据触发托管入口规划，`WebIngress` 将应用加入 nginx 的依赖列表，应用先于 nginx 启动。
 
 执行器按 `Schedule.Services` 的依赖顺序启动应用。每个应用在全部升迁和基础服务检查完成后才可启动，启动后须等自身健康才轮到下一个应用。基础服务只在下游需要或阶段检查时等待。Compose 使用 `--no-deps`，依赖等待由执行器负责。
 
-每次启动或重启基础服务和镜像应用前，执行器重新检查各个直接依赖的健康状态，同一目标在本次检查中只等待一次。安装事务已执行或复核升迁。对当前发行执行 `start` 或 `restart` 时，执行器先按提供者去重，复核直接依赖要求的升迁成功记录和本地 `check`。单独重启一个组件时，检查失败会保留该组件的运行状态。
+每次启动或重启基础服务或应用前，执行器重新检查各个直接依赖的健康状态，同一目标在本次检查中只等待一次。安装事务已执行或复核升迁。对当前发行执行 `start` 或 `restart` 时，执行器先按提供者去重，复核直接依赖要求的升迁成功记录和本地 `check`。单独重启一个组件时，检查失败会保留该组件的运行状态。
 
 `DockerHost.WaitForHealthAsync` 要求容器正在运行且健康状态为 `healthy`，沿用各服务的启动宽限期、检查间隔、重试次数和超时。等待失败会中止当前阶段，阻止后续升迁和应用启动。`recover` 使用原事务重新检查。
 
@@ -338,6 +456,9 @@ TCP 转发通过内部 socat 接到实际宿主发布端口，外层读取真实
 | 静态执行器 | 在 Alpine、Debian、Ubuntu、Rocky Linux、Alibaba Cloud Linux 3 和 4、Anolis OS 8 的 x64 镜像中用同一文件验证归档校验、子进程、`prepare`、`list` 和 `status`，Docker 与 Compose 使用命令替身。在 Alpine 和 Debian 中另验证 DNS、HTTPS 下载和不受信任证书的拒绝 |
 | ARM64 模拟运行 | 在 Alpine 和 Debian 文件系统中用 QEMU 验证协议、双语诊断和归档校验。使用 QEMU 启动子进程，配合引擎和包管理器命令替身，验证 `prepare`、`list`、`status` 和 HTTPS 证书信任。尚未进行真机验收 |
 | 发行版镜像 | 在[内置发行版](../README.zh-Hans.md#内置发行版)的 x64 镜像中核对包管理器、`os-release` 和 `existing` 包目标条件，运行原生执行器的 `--protocol`、`list` 和中文错误诊断。发行版矩阵的 ARM64 检查限于镜像架构清单和制作计划。引擎安装、应用运行时安装和完整生命周期仍需逐平台验收 |
+| 应用运行时 | 在隔离的 x64 Podman 容器中，Debian 13 和 Rocky Linux 9 验证了工具生成的 Java 和 Node.js 安装命令、归档校验及非 root 用户运行最小 JAR 和 `.mjs` 程序。Ubuntu 24.04 也验证了归档校验和非 root 运行。ARM64 仅核对制品元数据与制作计划，完整应用包安装及真机运行仍待验收 |
+| Python | x64 Podman 在 Debian 13 制作并断网运行脚本及 ZIP 应用，在 Rocky Linux 9 制作并断网运行随包交付的 Uvicorn 模块，验证 MarkupSafe 原生扩展和系统解释器共存。使用 TAR 样本检查模块缺失、ZIP 缺少入口及探测不导入应用。Ubuntu 24.04 以非 root 身份检查所有内置版本线的标准库。ARM64 仅核对归档摘要、ELF 架构和规划，DEB 与 RPM 使用测试样本。 |
+| 原生运行库 | 在 x64 Podman 中使用 TAR 样本制作 Debian 13 的静态 Go、C++ 和带私有库的 C 应用，以及 Rocky Linux 9 的 Rust GNU 应用。重新加载归档内镜像，以非 root 身份断网运行默认入口。验证缺少 musl 加载器和 GLIBCXX 版本不兼容时拒绝制作。其他 x64 样本覆盖 CGO、静态 C、静态 PIE 和静态链接 musl 的 Rust 程序。DEB、RPM 和 ARM64 原生库检查使用自动化测试样本。 |
 | 隔离实际运行 | Windows + rootful Podman 下，Debian 13 x64 的 tar/deb 与 Rocky 9 x64 的 rpm 制作/预演；包含 daemon、Web、离线 bootstrap、隔离 MySQL/对象存储升迁、HTTP/指标访问、端口避让、会话数据隔离及清理 |
 | Consul | 在隔离的 x64 Podman 网络中验证 Leader 选举、Client 加入、服务注册与发现、注销、键值读写，以及重启和重建后的恢复。ARM64 仅核对镜像元数据和清单规划 |
 | RocketMQ | 在隔离的 x64 Podman 网络中验证向 NameServer 注册、查询路由、通过 Remoting 和 gRPC 发送消息，复用数据卷重建 Broker 后读回两条消息。Dashboard 使用默认端口 8082 和自定义容器端口 9191 时均能查询到 Broker 和测试主题。ARM64 仅核对镜像元数据和清单规划 |
@@ -352,7 +473,11 @@ TCP 转发通过内部 socat 接到实际宿主发布端口，外层读取真实
 
 [发布脚本](../executor/build/publish.sh)将 `linux-x64`、`linux-arm64` 映射到对应的 `linux-musl-*` 构建目标。每次发布都使用新的中间目录。脚本检查 ELF 位数、架构和 PIE 标志，发现程序解释器、共享库依赖或 `GLIBC_*` 版本要求时停止交付。工具包为每个架构保留一个执行文件。OpenSSL 等静态库更新后，需要重新构建并交付执行器。HTTPS 仍使用目标环境的证书信任配置。
 
-内置模板的架构列表是输入能力声明，不是每个镜像 tag 的兼容保证。现场执行器采用 .NET 固定区域性模式，独立于系统 ICU。Linux x64 构建会分别在英文和简体中文环境下启动执行器，核对错误退出码和本地化输出。CI 还在 Debian 精简镜像中对同一文件执行 `--protocol` 和 `list`。按 `LC_ALL`、`LC_MESSAGES`、`LANG` 的顺序读取首个非空区域设置，为简体中文选择 `zh-CN` 资源，其他情况使用英文。应用与升迁程序仍有各自的运行依赖。用专属隔离环境验证软件包事务和生命周期，不把单元测试、交叉编译或共享内核预演描述为生产环境验收。
+内置模板的架构列表是输入能力声明，不是每个镜像 tag 的兼容保证。应用与升迁程序仍有各自的运行依赖。用专属隔离环境验证软件包事务和生命周期，不把单元测试、交叉编译或共享内核预演描述为生产环境验收。
+
+制作端和执行器共用 `Resources.zh.resx`。制作端通过 .NET 的父区域性回退读取 `zh` 资源，生成 `README.zh-Hans.md` 时仍显式请求简体中文。现场执行器采用 .NET 固定区域性模式，无需系统 ICU。它按 `LC_ALL`、`LC_MESSAGES`、`LANG` 的顺序读取首个非空值，取首个 `-`、`_`、`.` 或 `@` 之前的语言代码。代码为 `zh` 时直接选用简体中文资源，忽略大小写，其他情况使用默认英文资源。
+
+Linux x64 构建会分别在英文和简体中文环境下启动执行器，核对错误退出码和本地化输出。CI 还在 Debian 精简镜像中对同一文件执行 `--protocol` 和 `list`。
 
 退出码由当前入口保留：0 成功；2 输入；3 平台/能力；4 获取、完整性或执行；5 bootstrap 事务；6 健康；7 升迁、恢复或执行器取消；8 现场锁冲突；9 卸载清理；制作/预演启动取消为 130。具体命令的阶段诊断与残留状态应和退出码一起判断。
 

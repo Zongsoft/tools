@@ -34,7 +34,7 @@ namespace Zongsoft.Tools.Containerizer;
 partial class PackageReader
 {
 	#region 私有方法
-	private static void ReadRpm(FileStream stream, Descriptor result)
+	private static string ReadRpmHeader(FileStream stream, Descriptor result = null)
 	{
 		var lead = new byte[96];
 		stream.ReadExactly(lead);
@@ -42,18 +42,26 @@ partial class PackageReader
 		if(!lead.AsSpan(0, 4).SequenceEqual<byte>([0xed, 0xab, 0xee, 0xdb]))
 			throw new ContainerizationException(2, Properties.Resources.PackageReader_12_Message);
 
-		ReadHeader(stream);
+		ReadHeader(stream, result == null);
 		stream.Position = (stream.Position + 7) & ~7L;
 
-		var fields = ReadHeader(stream);
-		result.Name = fields.GetValueOrDefault(1000);
-		result.Version = fields.GetValueOrDefault(1001);
-		result.Architecture = fields.GetValueOrDefault(1022);
-		result.InstallPath = fields.GetValueOrDefault(1000003);
+		var fields = ReadHeader(stream, result == null);
+		if(result != null)
+		{
+			if(fields.GetValueOrDefault(1125) is not (null or "gzip"))
+				throw new ContainerizationException(2, Properties.Resources.PackageReader_13_Message);
 
-		if(fields.GetValueOrDefault(1125) is not (null or "gzip"))
-			throw new ContainerizationException(2, Properties.Resources.PackageReader_13_Message);
+			result.Name = fields.GetValueOrDefault(1000);
+			result.Version = fields.GetValueOrDefault(1001);
+			result.InstallPath = fields.GetValueOrDefault(1000003);
+			result.Payloads = [stream.Position];
+		}
 
+		return fields.GetValueOrDefault(1022);
+	}
+
+	private static void ReadRpm(Stream stream, Descriptor result, Selection selection)
+	{
 		using var gzip = new GZipStream(stream, CompressionMode.Decompress, true);
 		var header = new byte[110];
 
@@ -80,14 +88,35 @@ partial class PackageReader
 
 			var mode = Convert.ToInt32(Encoding.ASCII.GetString(header, 14, 8), 16);
 			var links = Convert.ToInt64(Encoding.ASCII.GetString(header, 38, 8), 16);
-			var consumed = Capture(result, name, gzip, size, (mode & 0xf000) == 0x8000, (mode & 0xf000) == 0xa000 || (mode & 0xf000) == 0x8000 && links != 1);
+			var kind = (mode & 0xf000) switch
+			{
+				0x4000 => EntryKind.Directory,
+				0x8000 when links == 1 => EntryKind.File,
+				0x8000 or 0xa000 => EntryKind.Link,
+				_ => EntryKind.Special,
+			};
+
+			string target = null;
+			if((mode & 0xf000) == 0xa000 && size is > 0 and <= 4096)
+			{
+				var bytes = new byte[size];
+				gzip.ReadExactly(bytes);
+				target = Encoding.UTF8.GetString(bytes);
+			}
+
+			var consumed = Capture(result, selection, name, gzip, size, kind, target);
+			if(selection?.Text != null)
+				return;
+
+			if(target != null)
+				consumed = size;
 			Skip(gzip, size - consumed);
 
 			Skip(gzip, (4 - size % 4) % 4);
 		}
 	}
 
-	private static Dictionary<int, string> ReadHeader(Stream stream)
+	private static Dictionary<int, string> ReadHeader(Stream stream, bool architectureOnly)
 	{
 		var header = new byte[16];
 		stream.ReadExactly(header);
@@ -111,6 +140,9 @@ partial class PackageReader
 		{
 			var item = indices.AsSpan(index * 16, 16);
 			var tag = BinaryPrimitives.ReadInt32BigEndian(item);
+			if(architectureOnly && tag != 1022)
+				continue;
+
 			var type = BinaryPrimitives.ReadInt32BigEndian(item[4..]);
 			var offset = BinaryPrimitives.ReadInt32BigEndian(item[8..]);
 

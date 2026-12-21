@@ -37,23 +37,59 @@ internal sealed partial class ApplicationImageBuilder(ContainerEngine engine, Bu
 		var component = source.Component;
 		var package = source.Package;
 
-		var runtime = ApplicationPlanner.ResolveRuntime(source);
+		var runtime = source.Runtime;
 		var upstream = component.ResolveUpstream(manifest);
 		var directory = Path.Combine(workspace, source.Plan.Id);
-		var baseline = await environments.PrepareAsync(upstream, manifest["architecture"], runtime, directory, cancellation);
+		var baseline = await environments.PrepareAsync(upstream, manifest["architecture"], runtime, directory, cancellation, source.Libraries);
 
 		using var timing = Utility.MeasureOutput(output, Properties.Resources.Run_Elapsed, string.Format(Properties.Resources.NodeBuilder_PrepareImage, source.Plan.Id));
-		PrepareImage(component["package"], package, source, directory);
+		var dockerfile = PrepareImage(source, directory);
+		string home = null;
+
+		// 安装脚本可能创建账号。仅在需要查名时保留本次安装结果，避免重复执行安装。
+		if(source.Plan.User != null && !ApplicationUser.IsNumeric(source.Plan.User))
+		{
+			Files.Write(Path.Combine(directory, "Dockerfile"), dockerfile.ToString(), true);
+			home = await this.ResolveUserAsync(source, directory, baseline.Platform, cancellation);
+			dockerfile.Clear().AppendLine("FROM scratch AS installed").AppendLine("ADD installed.tar /");
+		}
+
+		PrepareFinalImage(dockerfile, source, directory, home);
 
 		var reference = buildResources.RegisterImage();
-		await engine.BuildAsync(directory, baseline.Platform, reference, cancellation, "final");
+		await this.BuildStageAsync(source, directory, baseline.Platform, reference, "final", cancellation);
 
 		await using var resources = new BuildResources(engine, error);
 		if(runtime != null)
-			runtime = RuntimeEnvironmentCache.GetInstalledRuntime(runtime, await engine.RunAsync(["run", "--name", resources.RegisterContainer(), "--rm", "--network", "none", "--entrypoint", "dotnet", reference, "--list-runtimes"], directory, cancellation));
+		{
+			var actual = await runtime.ProbeAsync(engine, resources, reference, directory, cancellation);
+			component["runtime-id"] = runtime.Verify(actual.Output, actual.Metadata);
+
+			if(runtime.Python != null)
+				await runtime.Python.VerifyAsync(engine, resources, reference, directory, source, cancellation);
+
+			if(runtime.Release != null)
+				component["runtime-sha256"] = runtime.Release.Hash;
+		}
+
+		if(source.Libraries?.RequiresVerification == true)
+		{
+			// 只导出已创建但未启动的容器。检查的是最终镜像，而非制作机或缓存底图。
+			var container = resources.RegisterContainer();
+			var archive = Path.Combine(directory, "filesystem.tar");
+			await engine.RunAsync(["create", "--name", container, "--entrypoint", "/bin/true", reference], directory, cancellation);
+			await engine.RunAsync(["export", "--output", archive, container], directory, cancellation);
+			source.Libraries.Verify(archive, cancellation);
+			File.Delete(archive);
+		}
 
 		using var inspected = JsonDocument.Parse(await engine.InspectAsync(reference, cancellation));
-		var id = inspected.RootElement[0].GetProperty("Id").GetString();
+		var image = inspected.RootElement[0];
+		if(source.Plan.User != null && (!image.TryGetProperty("Config", out var config) ||
+			!config.TryGetProperty("User", out var user) || user.GetString() != source.Plan.User))
+			throw new ContainerizationException(4, string.Format(Properties.Resources.ApplicationUser_Build_Message, source.Plan.Id, source.Plan.User));
+
+		var id = image.GetProperty("Id").GetString();
 
 		if(!id.StartsWith("sha256:", StringComparison.Ordinal))
 			id = $"sha256:{id}";
@@ -73,12 +109,42 @@ internal sealed partial class ApplicationImageBuilder(ContainerEngine engine, Bu
 			Version = package.Version,
 			Architecture = package.Architecture,
 			Format = package.Format,
-			Hash = Files.Hash(component["package"]),
-			Runtime = runtime,
+			Hash = package.Hash,
+			Runtime = component["runtime-id"],
 			BaseImageReference = $"{baseline.Repository}@{baseline.Digest}"
 		};
 
 		await engine.ExportAsync(source.Plan.Image.Id, Path.Combine(delivery, source.Plan.Image.Archive), cancellation);
+	}
+	#endregion
+
+	#region 私有方法
+	private async Task BuildStageAsync(ServiceBuildContext source, string directory, string platform, string reference, string target, CancellationToken cancellation)
+	{
+		try
+		{
+			await engine.BuildAsync(directory, platform, reference, cancellation, target);
+		}
+		catch(ContainerizationException exception) when(source.Plan.User != null && exception.Message.Contains("containerizer-user:", StringComparison.Ordinal))
+		{
+			var message = string.Format(Properties.Resources.ApplicationUser_Build_Message, source.Plan.Id, source.Plan.User);
+			throw new ContainerizationException(exception.Code, $"{message}{Environment.NewLine}{exception.Message}", exception);
+		}
+	}
+
+	private async Task<string> ResolveUserAsync(ServiceBuildContext source, string directory, string platform, CancellationToken cancellation)
+	{
+		await using var resources = new BuildResources(engine, error);
+		var installed = resources.RegisterImage();
+		await this.BuildStageAsync(source, directory, platform, installed, "installed", cancellation);
+		var container = resources.RegisterContainer();
+		await engine.RunAsync(["create", "--name", container, "--entrypoint", "/bin/true", installed], null, cancellation);
+
+		var accounts = Path.Combine(directory, "accounts");
+		Files.CreatePrivateDirectory(accounts);
+		var home = await ApplicationUser.ResolveAsync(engine, source, container, accounts, cancellation);
+		await engine.RunAsync(["export", "--output", Path.Combine(directory, "installed.tar"), container], directory, cancellation);
+		return home;
 	}
 	#endregion
 }

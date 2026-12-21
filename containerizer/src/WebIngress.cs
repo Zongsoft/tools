@@ -34,7 +34,7 @@ internal static partial class WebIngress
 		{
 			var component = source.Component;
 
-			if(source.Package.Web == null && ((component["dependences"] ?? "").Split(';', StringSplitOptions.TrimEntries).Contains("nginx") || component.Values.Keys.Any(key => key.StartsWith("probe-host!", StringComparison.OrdinalIgnoreCase))))
+			if(source.Package.Web == null && component.Values.Keys.Any(key => key.StartsWith("probe-host!", StringComparison.OrdinalIgnoreCase)))
 				throw WebPackage.CreateException(component.Name, ".bindings/sites");
 		}
 

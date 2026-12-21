@@ -199,7 +199,7 @@ public sealed partial class MigrationPackageTest
 		using var directory = new MigrationTestDirectory();
 		var package = Create(format, directory, "Enterprise");
 		var source = SetSearchSource(directory, package);
-		directory.Write("hosting/web/zongsoft.daemon.service", "[Unit]\nDescription=Hosting\n[Service]\nExecStart=/bin/true\n");
+		directory.Write("hosting/web/zongsoft.daemon.service", "[Unit]\nDescription=Hosting\n[Service]\nWorkingDirectory=/opt/zongsoft/daemon\nExecStart=/bin/true\n");
 		var pair = Pair(directory, "bootstrap", "Enterprise", "2.7.1", "linux-x64");
 		package.Migration = Migration.Load(package, "bootstrap");
 		package.Migration.Attach(package);

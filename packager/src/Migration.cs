@@ -68,10 +68,12 @@ public sealed class Migration
 		if(!Regex.IsMatch(package.InstallPath, @"^/(?:[A-Za-z0-9._+-]+/)*[A-Za-z0-9._+-]+$") || package.InstallPath.Split('/').Any(part => part is "." or ".."))
 			throw new InvalidOperationException(Properties.Resources.MigrationInstallPathInvalid_Message);
 
-		var prefix = name + (string.IsNullOrEmpty(package.Edition) ? "" : "-" + package.Edition) + "(migrate)@" + package.Version + "_" + package.Runtime;
+		var rid = Utility.FormatRid(package.Platform, package.Architecture);
+		var edition = string.IsNullOrEmpty(package.Edition) ? "" : "-" + package.Edition;
+		var prefix = $"{name}{edition}(migrate)@{package.Version}_{rid}";
 		var migration = Locate(Path.GetDirectoryName(path), prefix, searchParents);
 
-		Validate(migration.Archive, package.Runtime);
+		Validate(migration.Archive, rid);
 		return migration;
 	}
 
@@ -124,16 +126,16 @@ public sealed class Migration
 			archiveName, scriptName, Utility.Indent(string.Join(Environment.NewLine, searched)), Environment.NewLine), Path.Combine(directory, archiveName));
 	}
 
-	private static void Validate(string archive, string expectedRuntime)
+	private static void Validate(string archive, string expectedRid)
 	{
 		using var stream = File.OpenRead(archive);
 		using var gzip = new GZipStream(stream, CompressionMode.Decompress);
 		using var reader = new TarReader(gzip);
 
 		if(reader.GetNextEntry() is not PaxGlobalExtendedAttributesTarEntry metadata ||
-			!metadata.GlobalExtendedAttributes.TryGetValue("Runtime", out var runtime) || runtime != expectedRuntime ||
+			!metadata.GlobalExtendedAttributes.TryGetValue("Runtime", out var rid) || rid != expectedRid ||
 			!metadata.GlobalExtendedAttributes.TryGetValue("Migrator", out var generator) || string.IsNullOrWhiteSpace(generator))
-			throw new InvalidDataException(string.Format(Properties.Resources.MigrationMetadataInvalid_Message, archive, expectedRuntime));
+			throw new InvalidDataException(string.Format(Properties.Resources.MigrationMetadataInvalid_Message, archive, expectedRid));
 	}
 	#endregion
 

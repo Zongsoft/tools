@@ -61,6 +61,258 @@ namespace Zongsoft.Tools.Containerizer.Properties {
         }
 
         /// <summary>
+        ///   查找类似 Invalid application contract (.application) at &apos;{0}&apos; ({1}). Check the main service, installed paths and runtime requirements. 的本地化字符串。
+        /// </summary>
+        internal static string ApplicationInvalid_Message {
+            get {
+                return ResourceManager.GetString("ApplicationInvalid.Message", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Warning: {0} can modify its entire installation directory ({1}), including programs and configuration. 的本地化字符串。
+        /// </summary>
+        internal static string ApplicationUser_All_Message {
+            get {
+                return ResourceManager.GetString("ApplicationUser.All.Message", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Cannot prepare the user or writable directories of {0} ({1}). Check account conflicts, paths and file permissions. 的本地化字符串。
+        /// </summary>
+        internal static string ApplicationUser_Build_Message {
+            get {
+                return ResourceManager.GetString("ApplicationUser.Build.Message", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 {0} has an invalid application setting or service directive ({1}). 的本地化字符串。
+        /// </summary>
+        internal static string ApplicationUser_Invalid_Message {
+            get {
+                return ResourceManager.GetString("ApplicationUser.Invalid.Message", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Application {0} has an invalid KillSignal. Specify one Linux signal name or number in the main service or omit the directive to use SIGTERM. 的本地化字符串。
+        /// </summary>
+        internal static string ApplicationSignal_Invalid {
+            get {
+                return ResourceManager.GetString("ApplicationSignal.Invalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Warning: {0} will run as root ({1}). 的本地化字符串。
+        /// </summary>
+        internal static string ApplicationUser_Root_Message {
+            get {
+                return ResourceManager.GetString("ApplicationUser.Root.Message", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Cannot resolve user or group {1} for {0} in the installed image. Check the account and its numeric IDs. 的本地化字符串。
+        /// </summary>
+        internal static string ApplicationUser_Unknown_Message {
+            get {
+                return ResourceManager.GetString("ApplicationUser.Unknown.Message", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 The entrypoint of {0} does not match the selected runtime ({1}). 的本地化字符串。
+        /// </summary>
+        internal static string RuntimePlan_Entry {
+            get {
+                return ResourceManager.GetString("RuntimePlan.Entry", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 The entry file &apos;{1}&apos; for application &apos;{0}&apos; must resolve to a regular file in the package. Check the working directory, installed path and links. 的本地化字符串。
+        /// </summary>
+        internal static string RuntimePlan_EntryFile {
+            get {
+                return ResourceManager.GetString("RuntimePlan.EntryFile", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Application {0} has an invalid or unavailable runtime declaration or lock ({1}). Check the version, architecture and runtime profile. 的本地化字符串。
+        /// </summary>
+        internal static string RuntimePlan_Invalid {
+            get {
+                return ResourceManager.GetString("RuntimePlan.Invalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Application {0} cannot use the built-in runtime with {1}. Use the built-in executable and its search path or select runtime=provided for a bundled runtime. 的本地化字符串。
+        /// </summary>
+        internal static string RuntimePlan_Location {
+            get {
+                return ResourceManager.GetString("RuntimePlan.Location", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Invalid built-in runtime profile ({0}). 的本地化字符串。
+        /// </summary>
+        internal static string RuntimePlan_Profile {
+            get {
+                return ResourceManager.GetString("RuntimePlan.Profile", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Specify runtime for application {0} before making the bundle. Use provided for a bundled runtime. 的本地化字符串。
+        /// </summary>
+        internal static string RuntimePlan_Required {
+            get {
+                return ResourceManager.GetString("RuntimePlan.Required", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 The runtime in the image does not satisfy {0}. Check the installed version and the completed manifest. 的本地化字符串。
+        /// </summary>
+        internal static string RuntimePlan_Verification {
+            get {
+                return ResourceManager.GetString("RuntimePlan.Verification", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Cannot identify the executable JAR for &apos;{0}&apos;. Use java [options] -jar app.jar [args]. Check the JVM options and place -jar before any main class, module or source file. 的本地化字符串。
+        /// </summary>
+        internal static string JavaEntry_Invalid {
+            get {
+                return ResourceManager.GetString("JavaEntry.Invalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Application {0} cannot start {1}. Include a Linux ELF executable or a script with a valid #! interpreter line in the package. 的本地化字符串。
+        /// </summary>
+        internal static string LibraryPlan_Entry {
+            get {
+                return ResourceManager.GetString("LibraryPlan.Entry", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Application {0} cannot load {1}. Missing or incompatible dependency ({2}). Check the ELF architecture, loader, library paths and upstream ABI. 的本地化字符串。
+        /// </summary>
+        internal static string LibraryPlan_Failure {
+            get {
+                return ResourceManager.GetString("LibraryPlan.Failure", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Application {0} has an unknown or incompatible libraries declaration ({1}). Check the library name, ABI and upstream distribution. 的本地化字符串。
+        /// </summary>
+        internal static string LibraryPlan_Invalid {
+            get {
+                return ResourceManager.GetString("LibraryPlan.Invalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Invalid built-in shared library profile ({0}). 的本地化字符串。
+        /// </summary>
+        internal static string LibraryPlan_Profile {
+            get {
+                return ResourceManager.GetString("LibraryPlan.Profile", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Application {0} libraries — ELF ({1}), runtime ({2}), explicit ({3}). 的本地化字符串。
+        /// </summary>
+        internal static string LibraryPlan_Report {
+            get {
+                return ResourceManager.GetString("LibraryPlan.Report", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Application {0} has a statically linked entrypoint ({1}). 的本地化字符串。
+        /// </summary>
+        internal static string LibraryPlan_Static {
+            get {
+                return ResourceManager.GetString("LibraryPlan.Static", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Cannot verify the Python entry of {0} ({1}). Check the interpreter path, standard library, module search paths and entry file. 的本地化字符串。
+        /// </summary>
+        internal static string PythonEntry_Invalid {
+            get {
+                return ResourceManager.GetString("PythonEntry.Invalid", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Application {0} selects the managed Python runtime but uses {1}. Use python or python3 on PATH, or select runtime=provided for a system or bundled interpreter. 的本地化字符串。
+        /// </summary>
+        internal static string PythonEntry_System {
+            get {
+                return ResourceManager.GetString("PythonEntry.System", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 The package input &apos;{0}&apos; changed or became unavailable after selection. Check the package and its accompanying script, then retry. 的本地化字符串。
+        /// </summary>
+        internal static string PackageReader_Changed_Message {
+            get {
+                return ResourceManager.GetString("PackageReader.Changed.Message", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Application package &apos;{0}&apos; contains an embedded migration at &apos;{1}&apos;. Rebuild the package without Packager&apos;s --migration option and declare the migration separately using migration#N in the container manifest. 的本地化字符串。
+        /// </summary>
+        internal static string PackageReader_EmbeddedMigration_Message {
+            get {
+                return ResourceManager.GetString("PackageReader.EmbeddedMigration.Message", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Invalid package metadata at &apos;{0}&apos;. Supply a nonempty regular UTF-8 file no larger than 1 MiB. Links are not allowed. 的本地化字符串。
+        /// </summary>
+        internal static string PackageReader_InvalidMetadata_Message {
+            get {
+                return ResourceManager.GetString("PackageReader.InvalidMetadata.Message", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Invalid or conflicting installation path &apos;{0}&apos; in the application package. 的本地化字符串。
+        /// </summary>
+        internal static string PackageReader_InvalidPath_Message {
+            get {
+                return ResourceManager.GetString("PackageReader.InvalidPath.Message", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Application &apos;{0}&apos; cannot mount file!{1} because it conflicts with startup file &apos;{2}&apos;. Choose a different mount target. 的本地化字符串。
+        /// </summary>
+        internal static string ServiceSource_EntryConflict {
+            get {
+                return ResourceManager.GetString("ServiceSource.EntryConflict", resourceCulture);
+            }
+        }
+
+        /// <summary>
         ///   查找类似 The application package format must match its upstream profile. 的本地化字符串。
         /// </summary>
         internal static string ApplicationBuilder_1_Message {
@@ -75,15 +327,6 @@ namespace Zongsoft.Tools.Containerizer.Properties {
         internal static string ApplicationBuilder_10_Message {
             get {
                 return ResourceManager.GetString("ApplicationBuilder.10.Message", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   查找类似 A precise supported runtime version is required. 的本地化字符串。
-        /// </summary>
-        internal static string ApplicationBuilder_11_Message {
-            get {
-                return ResourceManager.GetString("ApplicationBuilder.11.Message", resourceCulture);
             }
         }
 
@@ -106,7 +349,7 @@ namespace Zongsoft.Tools.Containerizer.Properties {
         }
 
         /// <summary>
-        ///   查找类似 The package must supply a foreground executable service entry. 的本地化字符串。
+        ///   查找类似 ExecStart must specify one foreground program with space-separated arguments. Shell commands, .sh entry points, quoted arguments and ../ references are unsupported. 的本地化字符串。
         /// </summary>
         internal static string ApplicationBuilder_5_Message {
             get {
@@ -115,7 +358,7 @@ namespace Zongsoft.Tools.Containerizer.Properties {
         }
 
         /// <summary>
-        ///   查找类似 The package has an unsupported systemd environment declaration. 的本地化字符串。
+        ///   查找类似 Application &apos;{0}&apos; cannot replay the {2} directive in &apos;{1}&apos;. Use single-line NAME=value assignments. Quote the entire assignment if it contains spaces. Names cannot differ only by case. 的本地化字符串。
         /// </summary>
         internal static string ApplicationBuilder_6_Message {
             get {
@@ -129,6 +372,15 @@ namespace Zongsoft.Tools.Containerizer.Properties {
         internal static string ApplicationBuilder_9_Message {
             get {
                 return ResourceManager.GetString("ApplicationBuilder.9.Message", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 ExecStart and the .application command array cannot start with the relative path &apos;{0}&apos;. Use an absolute path or a program name without slashes. Use ./ shorthand only with --daemon-command when generating a service. 的本地化字符串。
+        /// </summary>
+        internal static string ApplicationCommand_RelativeProgram {
+            get {
+                return ResourceManager.GetString("ApplicationCommand.RelativeProgram", resourceCulture);
             }
         }
 
@@ -507,6 +759,15 @@ namespace Zongsoft.Tools.Containerizer.Properties {
         internal static string Bundle_9_Message {
             get {
                 return ResourceManager.GetString("Bundle.9.Message", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Component &apos;{0}&apos; declares both &apos;{1}:healthy&apos; and &apos;{1}:initialized&apos; in dependencies. Specify only one state per target. 的本地化字符串。
+        /// </summary>
+        internal static string Dependency_Conflict_Message {
+            get {
+                return ResourceManager.GetString("Dependency.Conflict.Message", resourceCulture);
             }
         }
 
@@ -1414,7 +1675,7 @@ namespace Zongsoft.Tools.Containerizer.Properties {
         }
 
         /// <summary>
-        ///   查找类似 The nginx shorthand conflicts with an explicit component. 的本地化字符串。
+        ///   查找类似 Managed nginx ingress conflicts with a component or template using the same name. 的本地化字符串。
         /// </summary>
         internal static string Manifest_11_Message {
             get {
@@ -1491,15 +1752,6 @@ namespace Zongsoft.Tools.Containerizer.Properties {
         internal static string Manifest_2_Message {
             get {
                 return ResourceManager.GetString("Manifest.2.Message", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   查找类似 Unsupported application dependence; use runtime constraints, nginx shorthand or template dependencies. 的本地化字符串。
-        /// </summary>
-        internal static string Manifest_20_Message {
-            get {
-                return ResourceManager.GetString("Manifest.20.Message", resourceCulture);
             }
         }
 
@@ -1848,6 +2100,15 @@ namespace Zongsoft.Tools.Containerizer.Properties {
         internal static string NodeBuilder_ResolveImage {
             get {
                 return ResourceManager.GetString("NodeBuilder.ResolveImage", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Cannot identify the Node.js entry for {0} ({1}). Check the options and main script. The built-in runtime requires a .js, .mjs or .cjs file. With runtime=provided the script can also have no extension. 的本地化字符串。
+        /// </summary>
+        internal static string NodeEntry_Invalid {
+            get {
+                return ResourceManager.GetString("NodeEntry.Invalid", resourceCulture);
             }
         }
 
@@ -2550,7 +2811,7 @@ namespace Zongsoft.Tools.Containerizer.Properties {
         }
 
         /// <summary>
-        ///   查找类似 Configuration file is missing: {0} 的本地化字符串。
+        ///   查找类似 A readable regular configuration file is required: {0} 的本地化字符串。
         /// </summary>
         internal static string ServiceSource_6_Message {
             get {
@@ -2582,6 +2843,24 @@ namespace Zongsoft.Tools.Containerizer.Properties {
         internal static string ServiceSource_9_Message {
             get {
                 return ResourceManager.GetString("ServiceSource.9.Message", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Cannot verify file! mounts for application &apos;{0}&apos; because the startup entry for &apos;{1}&apos; cannot be determined. Specify a recognizable entry point or remove the mounts. 的本地化字符串。
+        /// </summary>
+        internal static string ServiceSource_EntryUnknown {
+            get {
+                return ResourceManager.GetString("ServiceSource.EntryUnknown", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 {0}: mount target {1} conflicts with a directory, link, parent file or package metadata. 的本地化字符串。
+        /// </summary>
+        internal static string ServiceSource_FileConflict {
+            get {
+                return ResourceManager.GetString("ServiceSource.FileConflict", resourceCulture);
             }
         }
 

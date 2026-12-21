@@ -39,9 +39,22 @@ internal sealed class WebPackage
 	#endregion
 
 	#region 读取说明
+	internal static bool IsConfiguration(ReadOnlySpan<char> relative, string name)
+	{
+		const string PREFIX = ".web/nginx/";
+		if(string.IsNullOrEmpty(name) || !relative.StartsWith(PREFIX, StringComparison.Ordinal))
+			return false;
+
+		var file = relative[PREFIX.Length..];
+		return file.StartsWith(name, StringComparison.Ordinal) && file[name.Length..] is ".conf" or ".conf.template";
+	}
+
 	internal static WebPackage Read(PackageReader.Descriptor package)
 	{
-		var assets = package.Entries.Keys.Where(path => path.Contains("/.web/", StringComparison.Ordinal)).ToArray();
+		var root = package.InstallPath.TrimEnd('/');
+		var directory = root + "/.web/";
+		var assets = package.Entries.Keys.Where(path => path.StartsWith(directory, StringComparison.Ordinal)).ToArray();
+
 		if(assets.Length == 0)
 		{
 			if(package.Bindings.Sites.Length > 0)
@@ -50,15 +63,14 @@ internal sealed class WebPackage
 			return null;
 		}
 
-		var root = package.InstallPath.TrimEnd('/');
-		var prefix = root + "/.web/nginx/";
-		if(package.Bindings.Sites.Length == 0 || assets.Any(path => !path.StartsWith(prefix, StringComparison.Ordinal) && path != root + "/.web/nginx") ||
+		var prefix = directory + "nginx/";
+		if(package.Bindings.Sites.Length == 0 || assets.Any(path => !path.StartsWith(prefix, StringComparison.Ordinal) && path != directory + "nginx") ||
 			assets.Contains(prefix + ".bindings", StringComparer.Ordinal))
 			throw CreateException(package.Name, ".bindings/sites");
 
 		var configuration = prefix + package.Name + ".conf";
 		var template = configuration + ".template";
-		if(!package.WebTexts.ContainsKey(configuration) || !package.WebTexts.ContainsKey(template) ||
+		if(!package.Metadata.ContainsKey(configuration) || !package.Metadata.ContainsKey(template) ||
 			assets.Any(path => path.EndsWith(".conf", StringComparison.Ordinal) && path != configuration))
 			throw CreateException(package.Name, configuration);
 
@@ -89,7 +101,7 @@ internal sealed class WebPackage
 			sites.Add(site);
 		}
 
-		return new() { Root = root, Hoster = "nginx", Template = package.WebTexts[template], Sites = sites };
+		return new() { Root = root, Hoster = "nginx", Template = package.Metadata[template], Sites = sites };
 	}
 	#endregion
 

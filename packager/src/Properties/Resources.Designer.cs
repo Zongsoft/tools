@@ -61,6 +61,69 @@ namespace Zongsoft.Tools.Packager.Properties {
         }
 
         /// <summary>
+        ///   查找类似 Cannot locate a unique installed DLL for &apos;{0}&apos; under the installation root. Check aliases and exclusions or specify --daemon-command. 的本地化字符串。
+        /// </summary>
+        internal static string Daemon_Assembly_Message {
+            get {
+                return ResourceManager.GetString("Daemon.Assembly.Message", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Use --daemon-command with a single foreground command. Use ./ for package files. Shell syntax and quoted arguments are unsupported..
+        /// </summary>
+        internal static string Daemon_Command_Message {
+            get {
+                return ResourceManager.GetString("Daemon.Command.Message", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Cannot combine --daemon:{0} with --daemon-command or --daemon-directory..
+        /// </summary>
+        internal static string Daemon_Conflict_Message {
+            get {
+                return ResourceManager.GetString("Daemon.Conflict.Message", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to --daemon-directory must resolve to a directory in the installed payload under the installation root or to the root itself..
+        /// </summary>
+        internal static string Daemon_Directory_Message {
+            get {
+                return ResourceManager.GetString("Daemon.Directory.Message", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to The file &apos;{0}&apos; referenced by --daemon-command is missing from the installed payload. Check aliases and exclusions..
+        /// </summary>
+        internal static string Daemon_File_Message {
+            get {
+                return ResourceManager.GetString("Daemon.File.Message", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 ExecStart and the .application command array cannot start with the relative path &apos;{0}&apos;. Use an absolute path or a program name without slashes. Use ./ shorthand only with --daemon-command when generating a service. 的本地化字符串。
+        /// </summary>
+        internal static string ApplicationCommand_RelativeProgram {
+            get {
+                return ResourceManager.GetString("ApplicationCommand.RelativeProgram", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Invalid application contract (.application) at &apos;{0}&apos; ({1}). Check the main service, installed paths and runtime requirements. 的本地化字符串。
+        /// </summary>
+        internal static string ApplicationInvalid_Message {
+            get {
+                return ResourceManager.GetString("ApplicationInvalid.Message", resourceCulture);
+            }
+        }
+
+        /// <summary>
         ///   Looks up a localized string similar to Cannot extract a binding from &quot;{0}&quot; at {1}:{2}, configuration &quot;{3}&quot;, field &quot;{4}&quot; (rule: {5})..
         /// </summary>
         internal static string BindingExtraction_Message {
@@ -138,6 +201,15 @@ namespace Zongsoft.Tools.Packager.Properties {
         internal static string HostLocateFailed_Message {
             get {
                 return ResourceManager.GetString("HostLocateFailed.Message", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Cannot identify the executable JAR for &apos;{0}&apos;. Use java [options] -jar app.jar [args]. Check the JVM options and place -jar before any main class, module or source file. 的本地化字符串。
+        /// </summary>
+        internal static string JavaEntry_Invalid {
+            get {
+                return ResourceManager.GetString("JavaEntry.Invalid", resourceCulture);
             }
         }
 

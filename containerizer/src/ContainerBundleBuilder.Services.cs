@@ -45,12 +45,12 @@ partial class ContainerBundleBuilder
 			var target = Files.ResolveRelativePath(delivery, relative);
 			Directory.CreateDirectory(Path.GetDirectoryName(target));
 
-			if(Directory.Exists(pair.Value.Source))
+			if(!source.Component.IsApplication && Directory.Exists(pair.Value.Source))
 				Files.CopyTree(pair.Value.Source, target);
 			else
 			{
 				// 仅复制内容，避免继承 Windows 只读属性而无法清理制作目录。
-				using var input = File.OpenRead(pair.Value.Source);
+				using var input = ServiceBuildContext.OpenConfiguration(pair.Value.Source);
 				using var output = File.Open(target, FileMode.CreateNew, FileAccess.Write);
 				input.CopyTo(output);
 			}

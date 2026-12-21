@@ -1,4 +1,4 @@
-﻿/*
+/*
  *   _____                                ______
  *  /_   /  ____  ____  ____  _________  / __/ /_
  *    / /  / __ \/ __ \/ __ \/ ___/ __ \/ /_/ __/
@@ -38,6 +38,8 @@ public sealed class PackageOptions(TemplateEvaluator evaluator = null)
 	internal const string MAINTAINER = "maintainer";
 	internal const string MANUFACTURER = "manufacturer";
 	internal const string DEFAULT_MANUFACTURER = "Zongsoft";
+	internal const string RUNTIME = "runtime";
+	internal const string LIBRARIES = "libraries";
 	internal const string DEPENDENCIES = "dependencies";
 	internal const string SUMMARY = "summary";
 	internal const string DESCRIPTION = "description";
@@ -96,14 +98,17 @@ public sealed class PackageOptions(TemplateEvaluator evaluator = null)
 	public string Framework => this[FRAMEWORK];
 	/// <summary>获取编译配置；没有相应选项时为 Release。</summary>
 	public string Compilation => this.Evaluator.TryGetVariable(COMPILATION, out _) ? this[COMPILATION] : "Release";
-	/// <summary>获取显式运行时标识，未指定时根据平台和架构生成。</summary>
-	public string RuntimeIdentifier => this.Evaluator.TryGetVariable(nameof(this.RuntimeIdentifier), out _) ? this[nameof(this.RuntimeIdentifier)] : Utility.GetRuntimeIdentifier(this.Platform, this.Architecture);
+	/// <summary>获取应用声明的运行时及可选版本约束。</summary>
+	public string Runtime => this[RUNTIME];
+	public string Libraries => this[LIBRARIES];
 	public string[] Dependencies => Dependency.Split(this[DEPENDENCIES]);
 
 	public DaemonOptions Daemon => new
 	(
 		this[DaemonOptions.DAEMON],
-		this[DaemonOptions.DAEMON_ENVIRONMENTS]
+		this[DaemonOptions.DAEMON_ENVIRONMENTS],
+		this[DaemonOptions.DAEMON_COMMAND],
+		this[DaemonOptions.DAEMON_DIRECTORY]
 	);
 
 	public ScriptOptions Script => new
@@ -135,23 +140,33 @@ public sealed class PackageOptions(TemplateEvaluator evaluator = null)
 	#endregion
 
 	#region 嵌套类型
-	/// <summary>描述应用服务的标识及需要传入服务进程的环境变量名称。</summary>
+	/// <summary>描述应用服务的标识、启动命令、工作目录及环境变量名称。</summary>
 	public readonly struct DaemonOptions
 	{
 		internal const string DAEMON = "daemon";
+		internal const string DAEMON_COMMAND = "daemon-command";
+		internal const string DAEMON_DIRECTORY = "daemon-directory";
 		internal const string DAEMON_ENVIRONMENTS = "daemon-environments";
 
 		/// <summary>创建应用服务选项。</summary>
 		/// <param name="identifier">服务标识；none、disable 或 disabled 表示禁用应用服务。</param>
 		/// <param name="environments">以逗号或分号分隔的环境变量名称；空值表示不附加环境变量。</param>
-		public DaemonOptions(string identifier, string environments)
+		/// <param name="command">待生成服务的前台启动命令。</param>
+		/// <param name="directory">相对于安装根或位于安装根内的工作目录。</param>
+		public DaemonOptions(string identifier, string environments, string command = null, string directory = null)
 		{
 			this.Identifier = identifier;
+			this.Command = command;
+			this.Directory = directory;
 			this.Environments = string.IsNullOrEmpty(environments) ? [] : environments.Split([',', ';'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
 		}
 
 		/// <summary>获取应用服务标识。</summary>
 		public readonly string Identifier;
+		/// <summary>获取显式声明的前台启动命令。</summary>
+		public readonly string Command;
+		/// <summary>获取服务工作目录。</summary>
+		public readonly string Directory;
 		/// <summary>获取需要传入服务进程的环境变量名称；各名称对应的值由工具选项来源提供。</summary>
 		public readonly string[] Environments;
 

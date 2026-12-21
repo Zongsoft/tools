@@ -43,7 +43,7 @@
 > 应用网络绑定：三种包均交付应用根 `.bindings` 文件。通过配置中的声明生成 Web/gRPC 转发并供容器端口发布使用，见 [用法与示例](#application-bindings)。
 
 - **一套命令，三种格式**：`tar`、`deb`、`rpm` 子命令共享同一套元数据、变量、文件条目、服务脚本和输出命名规则。
-- **自动生成服务**：未提供 .service 文件时生成 systemd 服务；监听地址由应用运行配置管理。
+- **systemd 服务**支持指定前台启动命令、自动查找 .NET 宿主或收录已有的 `.service` 文件。监听地址由应用运行配置管理。
 - **完整的生命周期**：为所有格式生成安装和卸载脚本，支持自定义钩子及前置/后置脚本片段。
 - **灵活的载荷选择**：支持显式文件、递归目录、路径段通配（含 `**`）、排除模式、目标别名，以及 `/etc/nginx/conf.d/zongsoft.web.conf` 这类根路径条目。
 - **应用版本管理**：读取源目录的 `.edition` 清单或 `.version` 标识，支持多个发行版。使用 `--writeback` 可在制包成功后回写所选版本。
@@ -75,7 +75,7 @@
 | **源目录** | `--source` 指向的已发布或已暂存的应用文件目录。打包项、输出目录、升迁产物等相对路径都以它为基准。 |
 | **应用身份** | 名称（name）、可选发行版 _(**E**dition)_ 和 版本号 _(**V**ersion)_ 的组合，决定包名、默认安装目录和包内 `.version`。 |
 | **打包项(载荷)** | 最终写入安装包的文件。不提供位置参数时递归包含整个源目录；提供时只包含所列文件和目录。 |
-| **安装根** | 应用在目标主机上的安装目录，默认由标识推导，例如 `/opt/zongsoft/web`。普通载荷相对它安装。 |
+| **安装根** | 应用在目标主机上的安装目录，默认由标识推导，例如 `/opt/zongsoft/hosting/web`。普通载荷相对它安装。 |
 | **根路径条目** | 别名以 `/` 开头的打包项，安装到系统绝对路径（如 `/etc/...`），而不是安装根之下。 |
 | **服务(daemon)** | 默认生成或收录的 systemd 服务，安装后启用。只打包文件时使用 `--daemon:none`。 |
 | **生命周期脚本** | 在目标主机安装前后、卸载前后执行的脚本，默认自动生成，也可自定义。 |
@@ -151,7 +151,7 @@ deploy.cmd web/default
 
 ### 第 2 步：生成安装包
 
-直接在宿主目录中制包，未指定 `--source` 时源目录就是当前目录，位置参数从中挑选载荷。也可运行 hosting 根目录的 [pack.cmd](https://github.com/Zongsoft/hosting/blob/main/pack.cmd)，源目录选择 `web/default`，方案、环境和网络与部署时一致。独立脚本默认 tar、Release、x64，只打包已有文件。以下示例选择 `deb`、版本 `1.0.0`、环境 `production`，升迁提示留空。下面是在 `hosting/web/default` 中执行的核心制包命令（省略空的 `--edition` 和 `--migration` 选项）：
+在 `hosting/web/default` 中执行以下命令。当前目录是源目录，位置参数选择载荷。示例沿用源目录的应用名 `Zongsoft.Hosting.Web`，据此推导默认安装目录并自动查找 DLL。若使用 hosting 仓库的 [pack.cmd](https://github.com/Zongsoft/hosting/blob/main/pack.cmd)，请按脚本实际传入的名称和路径核对产物。
 
 ```cmd
 dotnet-pack deb ^
@@ -165,6 +165,7 @@ dotnet-pack deb ^
 	--DOTNET_ENVIRONMENT:production ^
 	--ASPNETCORE_ENVIRONMENT:production ^
 	--daemon:zongsoft.web ^
+	--runtime:aspnet ^
 	--web:nginx ^
 	--daemon-environments:Environment,DOTNET_ENVIRONMENT,ASPNETCORE_ENVIRONMENT ^
 	--exclude:**/logs/;bin/${compilation}/${framework}/*.staticwebassets.* ^
@@ -180,12 +181,13 @@ dotnet-pack deb ^
 
 | 选项或参数 | 作用 |
 | --- | --- |
-| `--name:Zongsoft.Hosting.Web` | 应用名称，入口程序集为 `Zongsoft.Hosting.Web.dll`。 |
+| `--name:Zongsoft.Hosting.Web` | 软件包名称，默认安装根为 `/opt/zongsoft/hosting/web`。 |
 | `--title:Zongsoft.Web` | 人类可读标题，也作为服务描述。 |
 | `--version:1.0.0` | 示例发行版本号，请按实际版本号设置。 |
 | `--compilation`、`framework` | 编译配置由选项传入，框架从组合变量来源（本例为 hosting `.env`）读取；供 `--exclude` 和载荷参数中的 `${compilation}`、`${framework}` 引用。 |
 | `--Environment`、`--DOTNET_ENVIRONMENT`、`--ASPNETCORE_ENVIRONMENT` | 自定义变量，经 `--daemon-environments` 写入生成服务的环境变量。 |
-| `--daemon:zongsoft.web` | 软件包和服务标识为 `zongsoft.web`，安装目录为 `/opt/zongsoft/web`。 |
+| `--daemon:zongsoft.web` | 选择主服务 `zongsoft.web.service`。 |
+| `--runtime:aspnet` | 根据自动定位的 `Zongsoft.Hosting.Web.dll` 和相邻的 `runtimeconfig.json` 核对 ASP.NET Core 要求。 |
 | `--web:nginx` | 依据宿主的 `web.profile` 生成 Nginx 站点配置。 |
 | `--exclude` | 跳过日志目录和构建产生的静态 Web 资产清单。 |
 | `--output:.packages` | 安装包输出到宿主目录下的 `.packages`。 |
@@ -200,11 +202,11 @@ dotnet-pack deb ^
 
 ### 第 3 步：检查产物
 
-上例在宿主目录生成 `.packages/zongsoft.web@1.0.0-x64.deb`。在 Linux 或 WSL 的宿主目录中，用以下只读命令查看元数据和文件清单，不会执行生命周期脚本：
+上例在宿主目录生成 `.packages/Zongsoft.Hosting.Web@1.0.0-x64.deb`。在 Linux 或 WSL 的宿主目录中，用以下只读命令查看元数据和文件清单，不会执行生命周期脚本：
 
 ```bash
-dpkg-deb --info ./.packages/zongsoft.web@1.0.0-x64.deb
-dpkg-deb --contents ./.packages/zongsoft.web@1.0.0-x64.deb
+dpkg-deb --info ./.packages/Zongsoft.Hosting.Web@1.0.0-x64.deb
+dpkg-deb --contents ./.packages/Zongsoft.Hosting.Web@1.0.0-x64.deb
 ```
 
 其他格式的检查与安装方法见[包格式](#包格式)。
@@ -218,7 +220,7 @@ dpkg-deb --contents ./.packages/zongsoft.web@1.0.0-x64.deb
 <name>-<edition>@<version>-<architecture>.<extension>
 ```
 
-- 指定了未禁用的 `--daemon:<name>` 时，优先用 daemon 标识代替 `<name>`，例如 `zongsoft.web@1.0.0-x64.deb`。
+- `<name>` 取自应用名称。`--daemon` 独立选择服务。更新已有脚本时请核对产物文件名、系统包名和安装目录。需要沿用指定目录时显式设置 `--install-path`。
 - `<architecture>` 为小写架构名，例如 `x64`、`arm64`；`<extension>` 为 `tar.gz`、`deb` 或 `rpm`。
 - tar 包配套的 `.sh` 安装入口使用相同的文件主名。
 
@@ -260,7 +262,7 @@ dotnet-pack rpm <选项...> [打包项...]
 | `--architecture:<arch>` | `x64` | 目标 CPU 架构，例如 `x64`、`x86`、`arm64`、`arm`。 |
 | `--compilation:<name>` | `Release` | 可选 .NET 构建配置，用于查找 `bin/<compilation>/<framework>` 中的宿主；也可通过 `${compilation}` 引用。 |
 
-普通文件打包无需提供 `--framework` 或 `--compilation`，这两个选项不会执行编译。源目录已有应用 DLL，或使用现成的 `.service` 文件时，也可省略两项；从 .NET 构建目录查找宿主时通过 `--framework`、环境变量或source 直属 `.env`（含显式导入）提供框架，`--compilation` 默认使用 `Release`。
+普通文件打包、显式指定服务启动命令、源目录已有应用 DLL 或使用现成的 `.service` 文件时，均可省略 `--framework` 和 `--compilation`。这两个选项不会执行编译。从 .NET 构建目录查找宿主时，通过 `--framework`、环境变量或 source 直属 `.env`（含显式导入）提供框架，`--compilation` 默认为 `Release`。
 
 ### 输入与输出
 
@@ -276,9 +278,13 @@ dotnet-pack rpm <选项...> [打包项...]
 
 | 选项 | 默认值 | 说明 |
 | --- | --- | --- |
-| `--install-path:<path>` | `/opt/<标识路径>` | Linux 安装目录。标识转为小写并把每个点号替换为 `/`：`Zongsoft.Hosting.Web` 对应 `/opt/zongsoft/hosting/web`；指定未禁用的 `--daemon:zongsoft.web` 时改用 daemon 标识，得到 `/opt/zongsoft/web`。 |
+| `--install-path:<path>` | `/opt/<名称路径>` | 应用名称转为小写，每个点号替换为 `/`。例如 `Zongsoft.Hosting.Web` 对应 `/opt/zongsoft/hosting/web`。 |
 | `--daemon:<名称或文件>` | 自动查找/生成 | systemd 服务标识或现有 `.service` 文件；`none`、`disable`、`disabled` 禁用服务。 |
+| `--daemon-command:<命令>` | 自动查找 .NET 宿主 | 生成服务的完整前台启动命令。含空格时用外层引号传递整个值。 |
+| `--daemon-directory:<目录>` | 安装根目录 | 生成服务的工作目录。可写相对于安装根的路径或安装根内的绝对路径。 |
 | `--daemon-environments:<名称列表>` | 空 | 生成服务时从变量视图读取这些名称的值，写入 `Environment=`；用 `,` 或 `;` 分隔。 |
+| `--runtime:<名称[@版本]>` | 省略 | 声明服务运行时，例如 `java@21`、`node`、`python`、`dotnet`、`aspnet` 或 `provided`。 |
+| `--libraries:<列表>` | 省略 | 额外原生运行库，以 `;` 分隔，每项可附加 `@ABI`。在 Shell 中用引号包住整个选项。 |
 
 ### 包描述
 
@@ -496,7 +502,7 @@ Zongsoft.Hosting.Web=Enterprise
 
 ### 包内版本文件
 
-安装根 `.version` 始终由最终名称、Edition 和版本通过 [`ApplicationIdentifier.Save(Stream)`](https://github.com/Zongsoft/framework/blob/main/Zongsoft.Core/src/Services/ApplicationIdentifier.cs) 生成：UTF-8 无 BOM、权限 `0644`。生成项替换所有同安装目标的旧条目（包括根别名），不受排除规则影响。
+安装根 `.version` 始终由最终名称、Edition 和版本通过 [`ApplicationIdentifier.Save(Stream)`](https://github.com/Zongsoft/framework/blob/main/Zongsoft.Core/src/Services/ApplicationIdentifier.cs) 生成：UTF-8 无 BOM、权限 `0644`。它会替换同一目标的旧文件（包括绝对别名），不受排除规则影响。请勿将目录或子项映射到 `.version`，也不要让普通文件占用安装根或它的上级目录。
 
 源直属 `.edition` 不作为载荷入包，即使显式选择或通过别名改名也会排除；指向安装根 `.edition` 的其他条目同样排除。其他子目录文件沿用普通载荷规则。
 
@@ -619,43 +625,120 @@ dotnet-pack deb \
 - **相对路径** 基于 `--source` 解析；也允许 `--source` 之外的绝对路径，未指定别名时只使用文件名。
 - **目录** 会递归包含。目录自身也入包，保留空目录与源权限（Windows 默认为 `0755`）；合成的父目录为 `0755`。
 - **通配**：任一路径段支持 `*`、`?`；独立段 `**` 匹配零层或多层目录。每个参数的匹配结果按相对固定前缀的路径 Ordinal 排序，参数之间保持书写顺序。Windows 匹配忽略大小写，Unix 区分大小写。
-- **冲突**：拒绝文件与目录冲突；重复的目标路径报告为冲突并跳过。
+- **安装目标** 按 Linux 路径区分大小写。`--install-path` 使用绝对路径。安装目录和别名中的重复 `/` 与 `.` 路径段会合并，`..` 会被拒绝。例如 `app:bin//./server` 安装为 `bin/server`。本地源文件仍可用 `../app` 引用。
+- **目标冲突** 按规范化后的路径判断。文件和目录冲突时制包失败。多个文件指定同一别名时，保留首个文件并报告冲突。
+- tar 归档顶层的 `install.sh`、`uninstall.sh` 和 `.root` 由工具保留。相对目标和落入安装根的绝对别名都不能占用这些名称或其子路径。安装到系统目录的文件请使用 `/etc/demo/settings.json` 这样的绝对路径别名。
 - **符号链接**：源链接保留逻辑名称并读取目标内容；目录载荷中的嵌套目录链接会被跳过。本地搜索及链接规则详见[实现说明](docs/implementation.zh-Hans.md#本地搜索与源链接)。
 
 ### 文件权限
 
-| 制包主机 | 权限来源 |
+| 制包主机 | 初始文件权限 |
 | --- | --- |
-| Unix 类系统 | 保留源文件权限。 |
+| Unix 类系统 | 沿用源文件的读、写、执行权限。若这些权限位全为零，则使用下方的 Windows 规则。 |
 | Windows | `.sh`、`.dll`、`.exe` 和无扩展名文件为 `0755`，其他文件为 `0644`。 |
+
+生成的服务和已有的 `.service` 使用相同的权限规则。如果主服务的 `ExecStart` 通过路径直接启动包内程序，Packager 按所有者、组和其他用户各自的读取权限补充执行权限。例如 `0644` 变为 `0755`，`0640` 变为 `0750`。该规则适用于 tar、deb 和 rpm。
+
+Linux 安装包内直接启动的程序必须是有可执行入口的 ELF，或以 `#!` 和解释器绝对路径开头的脚本。请使用 LF 结束首行。普通文本、空文件或以 CRLF 结束的解释器声明会导致制包失败。
+
+只有命令首项指向的安装条目会调整权限。源文件、同源文件的其他别名和参数文件保持原有权限。例如 `ExecStart=/opt/zongsoft/server/bin/worker --config settings.json` 只调整 `worker`。使用 `ExecStart=python app.py` 时，Packager 不会给 `app.py` 增加执行权限。
 
 ## systemd 服务
 
-服务启用且能定位宿主或现成服务文件时，所有包格式都会携带一个 systemd 服务，并由生命周期脚本负责注册、启用和移除。
+tar、deb 和 rpm 共用服务定义，默认生命周期脚本负责注册、启用和移除服务。
 
 ### 服务来源
 
-1. 如果 `--source` 下存在 `--daemon:<name>` 指定的文件，则直接使用该文件。
-2. 否则自动生成 `<daemon>.service`。
-3. 省略 `--daemon` 时，以最终应用名称（`Package.Name`）的小写形式作为服务标识，不附加 Edition。
+- `--daemon:<名称>` 指定服务标识。省略时使用最终应用名称（`Package.Name`）的小写形式，不附加 Edition。原生程序和服务可以同名。
+- `--daemon:units/server.service` 选择现有文件，路径相对于 `--source`。打包整个源目录时，该文件只在安装根收录一份，文件名为 `server.service`。使用 `--daemon:none`、`--daemon:disable` 或 `--daemon:disabled` 可关闭服务。这两种情况都不能同时指定 `--daemon-command` 或 `--daemon-directory`。
+- 生成服务时，显式命令优先。省略命令才会自动查找 .NET 宿主。生成的 `<标识>.service` 位于安装根，若目标已被载荷占用，制包失败。生成的服务会在工作目录下创建 `logs` 目录，请勿在此放置同名文件。
 
-使用 `--daemon:none`、`--daemon:disable` 或 `--daemon:disabled` 可禁用服务，只打包文件。
+### 指定启动命令
+
+以下示例将 `hosting` 中的 Spring Boot 可执行 JAR 安装为 `bin/server.jar`。应用名 `zongsoft.server` 对应默认安装根 `/opt/zongsoft/server`，主服务为 `backend@worker.service`。
+
+```bash
+dotnet-pack tar \
+  --source:./hosting --output:../packages --platform:linux \
+  --name:zongsoft.server --version:1.0.0 --daemon:backend@worker \
+  --runtime:java@21 "--libraries:zlib;openssl@3" \
+  --daemon-directory:bin --daemon-command:"java -jar ./server.jar" \
+  build/server.jar:bin/server.jar
+```
+
+```ini
+WorkingDirectory=/opt/zongsoft/server/bin
+ExecStart=java -jar /opt/zongsoft/server/bin/server.jar
+```
+
+| 应用 | `--daemon-command` 的值 |
+| --- | --- |
+| Java | `java -jar ./server.jar` |
+| Node.js | `node ./server.mjs` |
+| Python 文件或模块 | `python3 -u ./server.py` 或 `python3 -m server` |
+| Python 解释器选项 | `python --check-hash-based-pycs always app.py`（[选项值](https://docs.python.org/3/using/cmdline.html#cmdoption-check-hash-based-pycs) 可为 `default`、`always` 或 `never`，入口为 `app.py`） |
+| Go、Rust、C/C++ 等原生程序 | `./server` |
+| .NET | `dotnet ./Server.dll` |
+
+`--daemon-directory` 指向安装根或其子目录。子目录须由打包的目录或文件形成。独立的 `./文件` 以工作目录为基准，按别名和排除规则生效后的安装路径校验并展开。安装根内的绝对可执行路径也要存在于包内。程序的[文件权限](#文件权限)按最终安装路径确定。`server.mjs`、`--config=./settings.json` 等普通参数原样保留。
+
+`--daemon-command` 只支持单条前台启动命令，参数用空格分隔。程序可以写成命令名 `java`、绝对路径 `/usr/bin/node` 或包内文件 `./server`。工具按程序文件名识别 `sh`、`bash` 等 Shell。`publish`、`refresh`、`finish` 都是合法的程序名。命令不支持 Shell 程序、`.sh` 入口、独立的 `..` 或 `../文件`、管道、重定向、命令连接符、内嵌引号、反斜杠以及求值后残留的 `$`、`%`。
+
+Packager 原样收录指定的 `.service` 文件。其 `[Service]` 段必须包含唯一的 `WorkingDirectory` 和前台 `ExecStart`，工作目录须位于安装根内。其他服务文件可作为普通载荷收录。
+
+主服务文件可以带 UTF-8 BOM。Packager 将工作目录和启动参数写入 `.application`，用户、用户组、环境变量和停止信号保留在服务文件中。若同一安装包还要用于 Containerizer，请使用静态运行身份和直接声明的 `Environment=`。`DynamicUser=yes` 或 `EnvironmentFile=` 可随已有服务交付，但会导致容器规划失败。
+
+Packager 使用同一份内容校验和打包主服务、参与框架校验的 `runtimeconfig.json` 以及生成 `.application` 时检查的入口文件。工具读取并固定文件后，再替换源文件不会影响本次制包。要包含新内容，请重新制包。其他载荷文件请在制包完成前保持不变。
+
+依据 [systemd.service](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html)，已有服务的 `ExecStart` 首项必须是绝对路径或不含 `/` 的程序名。即使设置了 `WorkingDirectory=/opt/zongsoft/server/bin`，也应写 `ExecStart=/opt/zongsoft/server/bin/worker --start`，不能写 `ExecStart=./worker --start`。生成服务时可用 `--daemon-command:"./worker --start"`，Packager 会按工作目录展开程序路径。已有服务中 `python ./app.py` 的脚本参数可以保留相对路径。
+
+程序和明确的文件入口都不能指向安装根或目录。请写 `java -jar api.jar`，不要在文件名后加 `/` 或 `/.`。交给 Containerizer 的主服务应以前台方式持续运行，请避免 `Type=oneshot` 和 `Type=forking`。
+
+程序路径不能以 `/` 或 `/.` 结尾。主服务需要可启动的名称，例如 `worker.service` 或 `worker@east.service`。未指定实例的 `worker@.service` 只能作为辅助文件交付。已有服务的行末反斜杠会接续下一行，请勿将 `ExecStart` 写在其他指令的续行上。
+
+通过 `dotnet` 启动 .NET 或 ASP.NET Core 服务时，使用 `dotnet ./Server.dll` 或 `dotnet exec ./Server.dll`。程序集前只允许可选的 `exec`。例如 `dotnet exec --runtimeconfig other.json Server.dll` 会被拒绝。请把框架要求写入程序集旁的 `Server.runtimeconfig.json`，把应用参数放在 DLL 后面，例如 `dotnet exec ./Server.dll --mode worker`。生成服务和已有 `.service` 都遵守此规则。
+
+直接启动 .NET apphost 时，请将宿主及其绑定的主 DLL 一起打包。已识别的 `#!` 脚本即使带有同名 `.runtimeconfig.json` 也无需提供 DLL。例如将宿主 `worker` 改名为 `launcher` 后，仍须保留原有的 `worker.dll`。声明内置 `dotnet` 或 `aspnet` 时还须带上 `worker.runtimeconfig.json`。单文件发布已内嵌程序集，可使用 `--runtime:provided`，并确保部署环境具备所需运行时。
+
+选择内置共享框架时，请排除主 DLL 旁的 `worker.runtimeconfig.dev.json`，并检查 `.runtimeconfig.json` 中的 `framework` 或 `frameworks` 没有与 `includedFrameworks` 混用。
+
+无论是否声明 `--runtime`，请将命令指向的安装目录内的 DLL、JAR 或脚本一起打包。已有和生成的服务遵守同一规则。例如 `node api.js` 会按 `WorkingDirectory` 查找 `api.js`，缺少文件会导致制包失败。自备环境可提供安装根之外的文件。`python -m` 的模块由目标环境解析。
+
+如果已有服务写的是 `ExecStart=launcher`，请在 `Environment=PATH=/opt/zongsoft/server/bin:/usr/bin` 中包含安装程序的目录，或直接使用绝对路径。Packager 按搜索顺序检查第一个匹配的包内程序并补充执行权限。仅设置工作目录不会把它加入搜索路径。 搜索时跳过包中已知的同名目录。
+
+内置 .NET 运行时接受带或不带 UTF-8 BOM 的配置。省略 `rollForward` 或指定 `Minor`、`LatestPatch` 时，允许在相同主次版本上使用较新补丁。`Disable` 要求补丁完全匹配。其他策略见[应用交接契约](docs/application-contract.zh-Hans.md#net-宿主命令)。 主服务中的 `DOTNET_ROLL_FORWARD` 可由容器清单覆盖，Containerizer 按最终生效的值检查补丁要求。
+
+显式命令使用 `SIGTERM`，写入 `--daemon-environments` 指定的环境变量。
+
+### 运行时与原生运行库要求
+
+存在生成或指定的主服务时，Packager 在安装根写入 [`.application`](docs/application-contract.zh-Hans.md)。该路径始终保留。无服务的包省略此文件，指定 `--runtime` 或 `--libraries` 会报错。
+
+`--runtime` 和 `--libraries` 与 Containerizer 清单使用相同的名称和别名，不区分大小写。Packager 将 `--runtime:Py` 和 `"--libraries:CPP;stdc++"` 写为 `"runtime": "python"` 和 `"libraries": ["libstdc++"]`。别名仅用于声明，启动命令仍须使用实际程序名，例如 `python3 -m worker`。
+
+- 运行时支持 `java`（`jre`）、`nodejs`（`node`）、`python`（`py`、`python3`）、`dotnet`（`net`）和 `aspnetcore`（`aspnet`），均可省略版本。Java、Node.js 和 Python 的一段或两段版本约束版本线，三段或四段要求完整匹配。例如 `java@21.0.13` 不接受 `21.0.13.1`。.NET 可填写入口框架的主次版本或声明的最低补丁版本。应用或底图自带运行时可写 `provided`，不能附加版本。
+- 原生运行库支持 `glibc`、`libgcc`、`libstdc++`（`cpp`、`stdc++`）、`libatomic`、`libunwind`、`openssl`、`zlib`、`zstd` 和 `icu`。没有外部要求的静态程序可同时省略两个选项。
+- Packager 离线检查安装后的入口与显式要求。运行时和原生库由目标主机提供，发行版软件包关系另用 `--dependencies` 声明。交给 [Containerizer](../containerizer/README.zh-Hans.md) 时，在应用节显式选择运行时。上例填写 `runtime=java` 会选择 21 系列，`libraries=libgcc` 会在包的要求上追加运行库。
+
+声明 `--runtime:java` 或 `--runtime:jre` 时，主服务须用 `java [选项] -jar 文件.jar [应用参数]` 启动。已有服务和生成服务都可以写 `java -Xmx256m -jar server.jar --port 8080`。请把可执行 JAR 放入安装包。`java com.example.Main -jar server.jar` 启动的是主类，后面的 `-jar` 属于应用参数，无法通过制包校验。详见 [Java 启动选项](docs/application-contract.zh-Hans.md#java-entry)。
 
 ### 定位 .NET 宿主
 
-自动生成服务时，按以下顺序查找宿主程序集：
+省略 `--daemon-command` 时，按以下顺序查找宿主程序集。
 
 1. `<source>/<name>.dll`
 2. `<source>` 下唯一的 `.exe`，转换为同名 `.dll`
 3. `<source>/bin/<compilation>/<framework>/<name>.dll`
 4. `<source>/bin/<compilation>/<framework>` 下唯一的 `.exe`，转换为同名 `.dll`
 
-未提供有效的 `framework` 或 `compilation` 时跳过第 3、4 步。找不到宿主时提示定位失败并继续打包，不生成服务；带升迁产物的包须能定位宿主或指定 `--daemon:none`。
+未提供有效的 `framework` 或 `compilation` 时跳过第 3、4 步。找不到宿主时提示定位失败并继续打包，不生成服务。带升迁产物的包须能定位宿主、显式指定启动命令、提供已有服务文件或使用 `--daemon:none`。
 
-生成的服务运行：
+Packager 按别名和排除规则生效后的 DLL 安装路径生成启动命令。`--daemon-directory` 只改变工作目录。例如安装根为 `/opt/zongsoft/server`，指定 `--daemon-directory:bin` 和 `example.dll:bin/example.dll` 时，启动命令为 `dotnet /opt/zongsoft/server/bin/example.dll`。依赖共享框架的容器应用还应将配套的 `example.runtimeconfig.json` 安装到 DLL 所在目录。
+
+一旦识别出候选宿主，DLL 必须存在，并且在安装根内只能有一个 DLL 目标。需要安装多份时，请用 `--daemon-command` 明确选择。自动生成的 .NET 服务保留 `SIGINT` 和 `DOTNET_NOLOGO=true`。以下示例展示生成的启动命令。
 
 ```ini
-ExecStart=dotnet /opt/zongsoft/web/Zongsoft.Hosting.Web.dll
+ExecStart=dotnet /opt/zongsoft/hosting/web/Zongsoft.Hosting.Web.dll
 ```
 
 ### 监听地址
@@ -663,6 +746,10 @@ ExecStart=dotnet /opt/zongsoft/web/Zongsoft.Hosting.Web.dll
 应用从运行配置读取监听地址，HTTPS 证书也由应用配置。打包保留应用启动参数。通过配置中的处理指令提供绑定声明，详见 [应用网络绑定](#application-bindings)。
 
 ### 服务环境变量
+
+生成服务时，变量名只允许 ASCII 字母、数字和下划线，不能以数字开头。值不能含控制字符或首尾空白。Packager 自动处理引号和转义。例如 `LABEL=two words` 会生成 `Environment="LABEL=two words"`。每个变量单独占一行。
+
+指定已有 `.service` 时，Packager 原样收录文件。交给 Containerizer 制作时，请遵循[安装包服务环境变量](../containerizer/README.zh-Hans.md#安装包服务环境变量)的规则。
 
 `--daemon-environments` 列出的变量值会写入生成服务的 `Environment=`。Web 宿主的 [pack.cmd](https://github.com/Zongsoft/hosting/blob/main/pack.cmd) 用它写入 `Environment`、`DOTNET_ENVIRONMENT` 和 `ASPNETCORE_ENVIRONMENT`。下面的 Bash 示例显式指定框架；根脚本接受显式覆盖或从变量来源读取框架：
 
@@ -802,6 +889,7 @@ zongsoft-enterprise(migrate)@1.0.0_linux-x64.sh
 - 文件前缀为 `<name>[-<edition>](migrate)@<version>_<RID>`，名称原样使用，无 Edition 时省略 `-<edition>`；选项填写制作升迁时的 `--name`，不包含自动生成的 `(migrate)` 标记。
 - 选项值中不要包含 发行版 _(**E**dition)_、版本号 _(**V**ersion)_、RID、扩展名、通配符或路径列表。
 - 升迁名称可以不同于宿主名称，但 发行版 _(**E**dition)_、版本号 _(**V**ersion)_ 和 RID 必须匹配。
+- RID 由目标平台和架构决定。例如同时指定 `--platform:Linux --architecture:Arm64 --runtime:jre@21` 时，Packager 查找文件主名以 `_linux-arm64` 结尾的升迁文件，并在 `.application` 中记录应用运行时 `java@21`。
 
 ### 查找位置
 
@@ -897,7 +985,8 @@ dotnet-pack deb \
 | 变量 | 含义 |
 | --- | --- |
 | `name`、`version`、`edition` | 软件包身份及可选发行版名 |
-| `platform`、`architecture`、`RuntimeIdentifier` | 目标操作系统、CPU 架构及组合后的运行时标识 |
+| `platform`、`architecture` | 目标操作系统和处理器架构 |
+| `runtime`、`libraries` | 应用声明的运行时及原生运行库要求（可选） |
 | `framework`、`compilation` | 目标 .NET 框架和构建配置 |
 | `source`、`output` | 规范化后的源目录和安装包输出目录 |
 
@@ -924,7 +1013,7 @@ tar 命令生成 `.tar.gz` 包及同名 `.sh` 安装脚本。tar 包包含应用
 | 属性 | 含义 |
 | --- | --- |
 | `Packager` | 生成工具身份，值为 `Zongsoft.Tools.Packager@<assembly-version>`，独立于应用版本。 |
-| `PackageName` | 最终系统包名，包括 `--daemon` 选定的服务身份及 Edition 后缀，与 `.version` 中的应用身份相区分。 |
+| `PackageName` | 最终应用名称加可选的 Edition 后缀，与主服务名独立。 |
 | `PackageSize` | 载荷文件大小之和，单位为字节；包含生成的载荷和根路径文件，不含 tar 头及 `install.sh`/`uninstall.sh`，不表示文件系统实际占用。 |
 | `Version` | 最终应用版本，与生成的 `.version` 一致。 |
 | `Architecture` | `--architecture` 确定的目标 CPU 架构（默认为 `x64`），采用与文件名一致的小写值，如 `x64`、`arm64`、`x86` 或 `arm`。 |
@@ -945,18 +1034,18 @@ tar 命令生成 `.tar.gz` 包及同名 `.sh` 安装脚本。tar 包包含应用
 检查内容：
 
 ```bash
-tar -tzf ./.packages/zongsoft.web@1.0.0-x64.tar.gz
+tar -tzf ./.packages/Zongsoft.Hosting.Web@1.0.0-x64.tar.gz
 ```
 
 > 🚨 注意：以下安装命令使用 `sudo` 执行生成的安装脚本，可能写入系统目录并管理服务。请先使用 `DESTDIR` 暂存安装，或在预发布主机验证。
 
 | 操作 | 命令 |
 | --- | --- |
-| 一键安装 | `sudo sh ./.packages/zongsoft.web@1.0.0-x64.sh` |
-| 解压后安装 | `tar -xzf ./.packages/zongsoft.web@1.0.0-x64.tar.gz && sudo ./install.sh` |
+| 一键安装 | `sudo sh ./.packages/Zongsoft.Hosting.Web@1.0.0-x64.sh` |
+| 解压后安装 | `tar -xzf ./.packages/Zongsoft.Hosting.Web@1.0.0-x64.tar.gz && sudo ./install.sh` |
 | 安装到暂存目录 | `DESTDIR=/tmp/stage ./install.sh` |
 | 覆盖安装路径 | `sudo env INSTALL_PATH=/srv/zongsoft/web ./install.sh` |
-| 卸载 | `cd /opt/zongsoft/web && sudo ./uninstall.sh` |
+| 卸载 | `cd /opt/zongsoft/hosting/web && sudo ./uninstall.sh` |
 
 覆盖安装路径仅适用于未集成升迁产物的包；集成升迁产物时安装路径在制包时固定，如需调整请在打包时指定 `--install-path`。
 
@@ -965,14 +1054,14 @@ tar -tzf ./.packages/zongsoft.web@1.0.0-x64.tar.gz
 检查元数据和载荷：
 
 ```bash
-dpkg-deb --info ./.packages/zongsoft.web@1.0.0-x64.deb
-dpkg-deb --contents ./.packages/zongsoft.web@1.0.0-x64.deb
+dpkg-deb --info ./.packages/Zongsoft.Hosting.Web@1.0.0-x64.deb
+dpkg-deb --contents ./.packages/Zongsoft.Hosting.Web@1.0.0-x64.deb
 ```
 
 > 🚨 注意：`dpkg` 安装会以特权运行软件包生命周期脚本。请先检查脚本并在预发布主机验证。
 
 ```bash
-sudo dpkg -i ./.packages/zongsoft.web@1.0.0-x64.deb
+sudo dpkg -i ./.packages/Zongsoft.Hosting.Web@1.0.0-x64.deb
 ```
 
 `/etc/` 下的根路径条目会写入 Debian `conffiles` 元数据。
@@ -982,15 +1071,15 @@ sudo dpkg -i ./.packages/zongsoft.web@1.0.0-x64.deb
 检查元数据、载荷和生命周期脚本：
 
 ```bash
-rpm -qip ./.packages/zongsoft.web@1.0.0-x64.rpm
-rpm -qlp ./.packages/zongsoft.web@1.0.0-x64.rpm
-rpm -qp --scripts ./.packages/zongsoft.web@1.0.0-x64.rpm
+rpm -qip ./.packages/Zongsoft.Hosting.Web@1.0.0-x64.rpm
+rpm -qlp ./.packages/Zongsoft.Hosting.Web@1.0.0-x64.rpm
+rpm -qp --scripts ./.packages/Zongsoft.Hosting.Web@1.0.0-x64.rpm
 ```
 
 > 🚨 注意：`rpm` 安装会以特权运行软件包生命周期脚本。请先检查脚本并在预发布主机验证。
 
 ```bash
-sudo rpm -Uvh ./.packages/zongsoft.web@1.0.0-x64.rpm
+sudo rpm -Uvh ./.packages/Zongsoft.Hosting.Web@1.0.0-x64.rpm
 ```
 
 `/etc/` 下的根路径条目会被标记为 RPM 配置文件。
@@ -1064,7 +1153,7 @@ RPM 的 `PACKAGER` 标签（1015）保存的是 `--maintainer` 维护者信息�
 | `指定的 '<路径>' 目录不存在。` | 变量展开和路径规范化后，`--source` 指向的位置不存在。 |
 | `指定的 '<路径>' 源路径不存在。` | 位置参数没有匹配到现有文件、目录或通配路径。 |
 | `必须通过 --version 或所选源版本提供有效的非零版本号。源文件：<路径>` | 命令选项及源目录的 `.edition` 清单文件或 `.version` 版本标识文件都未提供有效版本号，或版本号为零；非版本号文本会在变量展开后、从这些文件选择版本之前报错。 |
-| `后台宿主程序定位失败。` | 找不到已有服务文件或可用的宿主 `.dll`，也无法从唯一的 `.exe` 推断名称。可指定 `--daemon:<service-file>`，或用 `--daemon:none` 禁用服务。 |
+| `后台宿主程序定位失败。` | 未指定启动命令且无法自动定位 .NET 宿主。请用 `--daemon-command` 指定启动命令、用 `--daemon:<文件.service>` 收录现有服务，或用 `--daemon:none` 禁用服务。 |
 | `输出文件“<路径>”已存在。若要替换它，请添加 --overwrite；也可指定其他 --output 目录。` | 指出冲突的安装包或 tar 安装脚本。需要替换时添加 `--overwrite`，或换用其他 `--output` 目录；未启用覆盖时已有产物保持不变。 |
 
 ## 从源码构建

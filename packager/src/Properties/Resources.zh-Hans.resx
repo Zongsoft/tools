@@ -126,6 +126,18 @@
   <data name="PackageFileAlreadyExists.Message" xml:space="preserve">
     <value>输出文件“{0}”已存在。若要替换它，请添加 --overwrite；也可指定其他 --output 目录。</value>
   </data>
+  <data name="Daemon.Command.Message" xml:space="preserve">
+    <value>--daemon-command 必须是单条前台启动命令。用 ./ 引用包内文件，不支持 Shell 语法或带引号的参数。</value>
+  </data>
+  <data name="Daemon.Directory.Message" xml:space="preserve">
+    <value>--daemon-directory 必须指向安装根目录或最终载荷中位于安装根内的目录。</value>
+  </data>
+  <data name="Daemon.Conflict.Message" xml:space="preserve">
+    <value>--daemon:{0} 不能与 --daemon-command 或 --daemon-directory 同时使用。</value>
+  </data>
+  <data name="Daemon.File.Message" xml:space="preserve">
+    <value>安装载荷中缺少 --daemon-command 引用的文件“{0}”，请检查别名和排除规则。</value>
+  </data>
   <data name="HostLocateFailed.Message" xml:space="preserve">
     <value>后台宿主程序定位失败。</value>
   </data>
@@ -235,4 +247,16 @@
   </data>
   <data name="BindingsInvalid.Message" xml:space="preserve"><value>绑定文档在“{0}”处无效（规则：{1}）。</value></data>
   <data name="BindingExtraction.Message" xml:space="preserve"><value>无法从“{0}”的 {1}:{2} 提取绑定，配置“{3}”，字段“{4}”（规则：{5}）。</value></data>
+  <data name="Daemon.Assembly.Message" xml:space="preserve">
+    <value>无法在安装根目录内唯一确定“{0}”对应的宿主 DLL。请检查别名和排除规则，或指定 --daemon-command。</value>
+  </data>
+  <data name="JavaEntry.Invalid" xml:space="preserve">
+    <value>无法确定“{0}”的可执行 JAR。请按 java [选项] -jar app.jar [参数] 启动，检查 JVM 选项，并确保 -jar 前没有主类、模块入口或源文件。</value>
+  </data>
+  <data name="ApplicationCommand.RelativeProgram" xml:space="preserve">
+    <value>主服务 ExecStart 和 .application 的 command 首项不能使用相对程序路径“{0}”。请使用绝对路径或不含斜杠的程序名。仅在使用 --daemon-command 生成服务时可用 ./ 简写。</value>
+  </data>
+  <data name="ApplicationInvalid.Message" xml:space="preserve">
+    <value>应用交接文档（.application）的“{0}”无效（{1}）。请检查主服务、安装路径及运行要求。</value>
+  </data>
 </root>

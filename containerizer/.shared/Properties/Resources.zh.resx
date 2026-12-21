@@ -18,9 +18,6 @@
   <data name="ApplicationBuilder.10.Message" xml:space="preserve">
     <value>显式运行时约束与 runtimeconfig.json 冲突。</value>
   </data>
-  <data name="ApplicationBuilder.11.Message" xml:space="preserve">
-    <value>需要精确且受支持的运行时版本。</value>
-  </data>
   <data name="ApplicationBuilder.3.Message" xml:space="preserve">
     <value>安装包必须提供唯一服务入口和工作目录。</value>
   </data>
@@ -28,10 +25,10 @@
     <value>安装包的 systemd 启动参数不受支持或存在歧义。</value>
   </data>
   <data name="ApplicationBuilder.5.Message" xml:space="preserve">
-    <value>安装包必须提供前台可执行程序的服务入口。</value>
+    <value>ExecStart 必须指定单条前台启动命令，参数用空格分隔。不支持 Shell 命令、.sh 入口、带引号的参数或 ../ 引用。</value>
   </data>
   <data name="ApplicationBuilder.6.Message" xml:space="preserve">
-    <value>安装包的 systemd 环境声明不受支持。</value>
+    <value>应用“{0}”无法回放“{1}”中的 {2} 声明。请使用单行 NAME=value 赋值，含空格时用引号包住整项。变量名不能仅靠大小写区分。</value>
   </data>
   <data name="ApplicationBuilder.9.Message" xml:space="preserve">
     <value>入口 runtimeconfig.json 缺失或存在歧义。</value>
@@ -406,7 +403,7 @@
     <value>{0}：digest 无效。</value>
   </data>
   <data name="Manifest.11.Message" xml:space="preserve">
-    <value>nginx 简写与显式组件冲突。</value>
+    <value>托管 nginx 入口与同名组件或模板设置冲突。</value>
   </data>
   <data name="Manifest.13.Message" xml:space="preserve">
     <value>变量求值失败：{0}（{1}）。</value>
@@ -428,9 +425,6 @@
   </data>
   <data name="Manifest.2.Message" xml:space="preserve">
     <value>源目录不存在：{0}</value>
-  </data>
-  <data name="Manifest.20.Message" xml:space="preserve">
-    <value>不支持此应用依赖，请使用运行时约束或 nginx 简写。</value>
   </data>
   <data name="Manifest.3.Message" xml:space="preserve">
     <value>architecture、imaging、bootstrap 或 engine 无效。</value>
@@ -585,6 +579,15 @@
   <data name="PackageReader.9.Message" xml:space="preserve">
     <value>Debian ar 条目无效。</value>
   </data>
+  <data name="PackageReader.EmbeddedMigration.Message" xml:space="preserve">
+    <value>应用安装包“{0}”包含内嵌升迁“{1}”。请去掉 Packager 的 --migration 选项重新打包，并在容器清单中使用 migration#N 独立声明升迁。</value>
+  </data>
+  <data name="PackageReader.InvalidMetadata.Message" xml:space="preserve">
+    <value>安装包元数据文件“{0}”无效。请提供非空且不超过 1 MiB 的 UTF-8 普通文件，不能使用链接。</value>
+  </data>
+  <data name="PackageReader.InvalidPath.Message" xml:space="preserve">
+    <value>应用安装包中的安装路径“{0}”无效或存在冲突。</value>
+  </data>
   <data name="ProcessRunner.1.Message" xml:space="preserve">
     <value>必需的可执行程序不可用：{0}</value>
   </data>
@@ -631,7 +634,16 @@
     <value>{0}：{1} 的值无效。</value>
   </data>
   <data name="ServiceSource.6.Message" xml:space="preserve">
-    <value>配置文件缺失：{0}</value>
+    <value>配置文件必须是存在且可读的普通文件：{0}</value>
+  </data>
+  <data name="ServiceSource.EntryConflict" xml:space="preserve">
+    <value>应用“{0}”的挂载目标 file!{1} 与启动入口“{2}”冲突。请改用其他挂载路径。</value>
+  </data>
+  <data name="ServiceSource.EntryUnknown" xml:space="preserve">
+    <value>无法确定应用“{0}”的启动入口（{1}），因此无法校验 file! 挂载。请明确指定可识别的入口或移除挂载。</value>
+  </data>
+  <data name="ServiceSource.FileConflict" xml:space="preserve">
+    <value>{0}：挂载目标 {1} 与目录、链接、上级文件或安装包元数据冲突。</value>
   </data>
   <data name="ServiceSource.7.Message" xml:space="preserve">
     <value>未知模板段落：{0}</value>
@@ -864,6 +876,9 @@
   <data name="Distribution.Help" xml:space="preserve">
     <value>未指定 distribution 时 bootstrap 默认为 existing，指定后默认为 offline。offline 和 online 都需要指定目标发行版。upstream 为应用安装包指定构建底图，默认按包格式选择。</value>
   </data>
+  <data name="Dependency.Conflict.Message" xml:space="preserve">
+    <value>组件“{0}”的 dependencies 同时声明了“{1}:healthy”和“{1}:initialized”。请为同一目标只指定一种状态。</value>
+  </data>
   <data name="Dependency.Invalid.Message" xml:space="preserve">
     <value>服务依赖或初始化声明“{0}”无效。</value>
   </data>
@@ -875,5 +890,83 @@
   </data>
   <data name="Dependency.Override.Message" xml:space="preserve">
     <value>不能用 --migration 替换已声明依赖或提供状态的升迁任务。</value>
+  </data>
+  <data name="ApplicationUser.Invalid.Message" xml:space="preserve">
+    <value>应用“{0}”的配置或服务指令无效（{1}）。</value>
+  </data>
+  <data name="ApplicationUser.Unknown.Message" xml:space="preserve">
+    <value>无法在安装后的镜像中解析应用“{0}”的用户或组“{1}”，请检查账号及其数字标识。</value>
+  </data>
+  <data name="ApplicationUser.Root.Message" xml:space="preserve">
+    <value>警告：应用“{0}”将以 root 身份运行（{1}）。</value>
+  </data>
+  <data name="ApplicationSignal.Invalid" xml:space="preserve">
+    <value>应用“{0}”的 KillSignal 无效。请在主服务中指定一个 Linux 信号名称或编号，或省略该指令以使用 SIGTERM。</value>
+  </data>
+  <data name="ApplicationUser.All.Message" xml:space="preserve">
+    <value>警告：应用“{0}”可修改整个安装目录“{1}”，包括程序与配置。</value>
+  </data>
+  <data name="ApplicationUser.Build.Message" xml:space="preserve">
+    <value>无法准备应用“{0}”的用户或可写目录（{1}），请检查账号冲突、路径和文件权限。</value>
+  </data>
+  <data name="RuntimePlan.Required" xml:space="preserve">
+    <value>请在制作前为应用“{0}”明确指定 runtime。应用已自带运行环境时请填写 provided。</value>
+  </data>
+  <data name="RuntimePlan.Invalid" xml:space="preserve">
+    <value>应用“{0}”的运行时声明或锁定信息（{1}）无效或不可用，请检查版本、架构和运行时配置。</value>
+  </data>
+  <data name="RuntimePlan.Entry" xml:space="preserve">
+    <value>应用“{0}”的入口与所选运行时（{1}）不匹配。</value>
+  </data>
+  <data name="RuntimePlan.EntryFile" xml:space="preserve">
+    <value>应用“{0}”的入口文件“{1}”必须在安装包内解析到普通文件。请检查工作目录、安装路径和链接目标。</value>
+  </data>
+  <data name="RuntimePlan.Verification" xml:space="preserve">
+    <value>镜像中的运行时不满足 {0} 的要求，请检查实际版本与完成清单。</value>
+  </data>
+  <data name="RuntimePlan.Profile" xml:space="preserve">
+    <value>内置运行时配置无效（{0}）。</value>
+  </data>
+  <data name="LibraryPlan.Invalid" xml:space="preserve">
+    <value>应用“{0}”的 libraries 声明未知或不兼容（{1}），请检查库名、ABI 和构建发行版。</value>
+  </data>
+  <data name="LibraryPlan.Profile" xml:space="preserve">
+    <value>内置共享库配置无效（{0}）。</value>
+  </data>
+  <data name="LibraryPlan.Failure" xml:space="preserve">
+    <value>应用“{0}”无法加载“{1}”，依赖缺失或不兼容（{2}）。请核对 ELF 架构、加载器、共享库搜索路径和构建底图 ABI。</value>
+  </data>
+  <data name="LibraryPlan.Static" xml:space="preserve">
+    <value>应用“{0}”的入口为静态链接程序（{1}）。</value>
+  </data>
+  <data name="LibraryPlan.Report" xml:space="preserve">
+    <value>应用“{0}”的运行库来自 ELF 依赖（{1}）、运行时（{2}）和显式声明（{3}）。</value>
+  </data>
+  <data name="PythonEntry.Invalid" xml:space="preserve">
+    <value>无法验证应用“{0}”的 Python 入口（{1}）。请检查解释器路径、标准库、模块搜索路径和入口文件。</value>
+  </data>
+  <data name="PythonEntry.System" xml:space="preserve">
+    <value>应用“{0}”选择了内置 Python 运行时，但入口使用“{1}”。请使用 PATH 中的 python 或 python3，或为系统及自带解释器指定 runtime=provided。</value>
+  </data>
+  <data name="RuntimePlan.Location" xml:space="preserve">
+    <value>应用“{0}”的 {1} 与内置运行时路径冲突。请使用内置程序及其搜索路径，自带运行时请指定 runtime=provided。</value>
+  </data>
+  <data name="NodeEntry.Invalid" xml:space="preserve">
+    <value>无法确定应用“{0}”的 Node.js 入口（{1}）。请检查启动选项和主脚本。内置运行时要求 .js、.mjs 或 .cjs 文件，runtime=provided 也支持无扩展名脚本。</value>
+  </data>
+  <data name="LibraryPlan.Entry" xml:space="preserve">
+    <value>应用“{0}”无法启动 {1}。请在安装包内提供 Linux ELF 可执行程序或带有效 #! 解释器声明的脚本。</value>
+  </data>
+  <data name="JavaEntry.Invalid" xml:space="preserve">
+    <value>无法确定“{0}”的可执行 JAR。请按 java [选项] -jar app.jar [参数] 启动，检查 JVM 选项，并确保 -jar 前没有主类、模块入口或源文件。</value>
+  </data>
+  <data name="ApplicationCommand.RelativeProgram" xml:space="preserve">
+    <value>主服务 ExecStart 和 .application 的 command 首项不能使用相对程序路径“{0}”。请使用绝对路径或不含斜杠的程序名。仅在使用 --daemon-command 生成服务时可用 ./ 简写。</value>
+  </data>
+  <data name="ApplicationInvalid.Message" xml:space="preserve">
+    <value>应用交接文档（.application）的“{0}”无效（{1}）。请检查主服务、安装路径及运行要求。</value>
+  </data>
+  <data name="PackageReader.Changed.Message" xml:space="preserve">
+    <value>选定安装包后，输入文件“{0}”已更改或不可用。请检查安装包及其配套脚本后重试。</value>
   </data>
 </root>

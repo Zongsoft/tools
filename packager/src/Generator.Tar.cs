@@ -38,7 +38,29 @@ partial class Generator
 	#region 公共方法
 	public static void Tar(this Package package, string output, bool overwrite)
 	{
-		package.Entries.SetBindings(package.Bindings);
+		using var snapshot = package.Entries.PrepareDocuments();
+
+		// 保留名以安装目录为基准，绝对别名通过 .root/ 交付后也不能覆盖安装和卸载脚本。
+		var prefix = package.InstallPath.TrimStart('/');
+		if(prefix.Length > 0)
+			prefix += "/";
+
+		foreach(var entry in package.Entries)
+		{
+			var path = entry.EntryName.AsSpan();
+			if(entry.Rooted)
+			{
+				if(!path.StartsWith(prefix, StringComparison.Ordinal))
+					continue;
+
+				path = path[prefix.Length..];
+			}
+
+			var index = path.IndexOf('/');
+			var name = index < 0 ? path : path[..index];
+			if(name is TAR_ROOT_DIRECTORY or "install.sh" or "uninstall.sh")
+				throw new InvalidOperationException(string.Format(Properties.Resources.GeneratedEntryConflicted_Message, entry.EntryName));
+		}
 
 		var installer = GetInstallerFileName(package);
 

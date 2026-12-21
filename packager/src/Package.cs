@@ -1,4 +1,4 @@
-﻿/*
+/*
  *   _____                                ______
  *  /_   /  ____  ____  ____  _________  / __/ /_
  *    / /  / __ \/ __ \/ __ \/ ___/ __ \/ /_/ __/
@@ -53,8 +53,7 @@ public abstract partial class Package
 		this.Platform = platform;
 		this.Architecture = architecture;
 		this.Options = options ?? new PackageOptions();
-		this.Runtime = Utility.GetRuntimeIdentifier(platform, architecture);
-		this.PackageIdentity = GetPackageIdentity(name, this.Options);
+		this.PackageIdentity = name;
 		this.PackageName = GetPackageName(this.PackageIdentity, edition);
 		this.Framework = this.Options.Framework;
 		this.Title = this.Options.Title;
@@ -77,7 +76,6 @@ public abstract partial class Package
 	public string PackageName { get; }
 	public string Edition { get; }
 	public Version Version { get; }
-	public string Runtime { get; }
 	public Platform Platform { get; }
 	public Architecture Architecture { get; }
 	public string Framework { get; set; }
@@ -89,7 +87,12 @@ public abstract partial class Package
 	public string License { get; set; }
 	public string Homepage { get; set; }
 	public string Category { get; set; }
-	public string InstallPath { get; set; }
+	public string InstallPath
+	{
+		get;
+		set => field = ApplicationPath.Normalize(value) is { } path && path.StartsWith('/') ? path :
+			throw new InvalidDataException(string.Format(Properties.Resources.PackagePathInvalid_Message, value));
+	}
 	public string[] Dependencies { get; set; }
 	public EntryCollection Entries { get; }
 	public InstallScripts Scripts { get; set; }
@@ -123,9 +126,7 @@ public abstract partial class Package
 	#endregion
 
 	#region 重写方法
-	public override string ToString() => string.IsNullOrEmpty(this.Edition) ?
-		$"{this.PackageIdentity}@{this.Version}_{this.Runtime}":
-		$"{this.PackageIdentity}-{this.Edition}@{this.Version}_{this.Runtime}";
+	public override string ToString() => $"{this.PackageName}@{this.Version}_{Utility.FormatRid(this.Platform, this.Architecture)}";
 	#endregion
 
 	#region 内部方法
@@ -142,26 +143,6 @@ public abstract partial class Package
 
 	#region 私有方法
 	private static string GetPackageName(string name, string edition) => string.IsNullOrEmpty(edition) ? name : $"{name}-{edition}";
-	private static string GetPackageIdentity(string name, PackageOptions options)
-	{
-		var daemon = options.Daemon;
-
-		if(daemon.Disabled || string.IsNullOrWhiteSpace(daemon.Identifier))
-			return name;
-
-		var identifier = daemon.Identifier.Trim();
-		var index = identifier.LastIndexOfAny(['/', '\\']);
-
-		if(index >= 0)
-			identifier = identifier[(index + 1)..];
-
-		const string SERVICE_SUFFIX = ".service";
-
-		if(identifier.EndsWith(SERVICE_SUFFIX, StringComparison.OrdinalIgnoreCase))
-			identifier = identifier[..^SERVICE_SUFFIX.Length];
-
-		return string.IsNullOrWhiteSpace(identifier) ? name : identifier;
-	}
 	#endregion
 
 	#region 嵌套结构
@@ -174,12 +155,19 @@ public abstract partial class Package
 
 	public readonly struct Entry(string source, string entryName, long size, long modifiedTime, UnixFileMode mode, bool rooted, bool isDirectory = false)
 	{
-		private readonly byte[] _content;
+		private readonly Func<Stream> _open;
 
 		internal Entry(byte[] content, string entryName, long modifiedTime, UnixFileMode mode, bool rooted) :
 			this(null, entryName, content.LongLength, modifiedTime, mode, rooted)
 		{
-			_content = (byte[])content.Clone();
+			var bytes = (byte[])content.Clone();
+			_open = () => new MemoryStream(bytes, false);
+		}
+
+		internal Entry(Entry entry, UnixFileMode mode, Func<Stream> open) :
+			this(entry.Source, entry.EntryName, entry.Size, entry.ModifiedTime, mode, entry.Rooted)
+		{
+			_open = open;
 		}
 
 		public readonly string Source = source;
@@ -190,53 +178,167 @@ public abstract partial class Package
 		public readonly bool Rooted = rooted;
 		public readonly bool IsDirectory = isDirectory;
 
-		internal Stream OpenRead() => this.IsDirectory ? throw new InvalidOperationException(string.Format(Properties.Resources.PackageEntryTypeConflict_Message, this.EntryName)) : _content == null ? File.OpenRead(this.Source) : new MemoryStream(_content, false);
+		internal Stream OpenRead() => this.IsDirectory ? throw new InvalidOperationException(string.Format(Properties.Resources.PackageEntryTypeConflict_Message, this.EntryName)) : _open?.Invoke() ?? File.OpenRead(this.Source);
 
 		public override string ToString() => string.IsNullOrEmpty(this.Source) ?
 			$"{this.EntryName}({this.Size})" :
 			$"[{this.Source}] {this.EntryName}({this.Size})";
 	}
 
-	public sealed class EntryCollection(Package package) : IReadOnlyCollection<Entry>
+	public sealed partial class EntryCollection(Package package) : IReadOnlyCollection<Entry>
 	{
 		private readonly Package _package = package;
 		private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
 		private string _manifest;
 		private string _bindings;
+		private string _application;
 
+		private string InstallPrefix => _package.InstallPath.TrimEnd('/') + "/";
 		public int Count => _entries.Count;
 		public bool Contains(string name) => name != null && _entries.ContainsKey(name);
 
-		internal void SetBindings(BindingDocument document)
-		{
-			var name = Utility.NormalizePath(Path.Combine(_package.EntryPrefix ?? "", BindingDocument.FileName));
-			var rooted = "/" + Utility.NormalizePath(Path.Combine(_package.InstallPath, BindingDocument.FileName)).TrimStart('/');
-			if(_entries.Any(item => item.Key == name && _bindings != name || item.Key == rooted ||
-			   item.Key.StartsWith(name + "/", StringComparison.Ordinal) || item.Key.StartsWith(rooted + "/", StringComparison.Ordinal)))
-				throw new InvalidOperationException(string.Format(Properties.Resources.GeneratedEntryConflicted_Message, name));
+		#region 安装路径
+		internal string GetInstalledPath(Entry entry) =>
+			entry.Rooted || _package.EntryPrefix != null ? "/" + entry.EntryName : this.InstallPrefix + entry.EntryName;
 
-			_entries[name] = new(document.Serialize(), name, 0, Utility.Unix.Mode644, false);
-			_bindings = name;
+		// 同一安装路径可以来自相对条目或绝对别名。两者只能在同为目录时合并。
+		internal Entry? FindInstalled(string path)
+		{
+			var rooted = _entries.TryGetValue(path, out var entry);
+			var name = this.GetEntryName(path);
+			if(name == null || !_entries.TryGetValue(name, out var relative))
+				return rooted ? entry : null;
+
+			if(rooted && (!entry.IsDirectory || !relative.IsDirectory))
+				throw ApplicationDocument.Invalid("file", path);
+
+			return relative;
 		}
 
-		internal void RemoveGenerated(string name)
+		internal Entry? FindInstalledFile(string path) => path != _package.InstallPath && path != this.InstallPrefix + ".version" &&
+			this.FindInstalled(path) is { IsDirectory: false } file ? file : null;
+
+		internal bool IsInstalledDirectory(string path) =>
+			this.FindInstalled(path)?.IsDirectory ?? (path == _package.InstallPath || this.HasChildren(path));
+
+		internal bool RequiresFile(string path)
 		{
-			string[] keys = [Utility.NormalizePath(Path.Combine(_package.EntryPrefix ?? "", name)), "/" + Utility.NormalizePath(Path.Combine(_package.InstallPath, name)).TrimStart('/')];
+			if(path == _package.InstallPath || path.StartsWith(this.InstallPrefix, StringComparison.Ordinal) || this.FindInstalled(path) != null)
+				return true;
 
-			foreach(var key in keys)
+			// 安装根外的目标也不能被包内文件阻断，或指向由子项隐式创建的目录。
+			for(int index = path.IndexOf('/', 1); index > 0; index = path.IndexOf('/', index + 1))
 			{
-				if(_entries.TryGetValue(key, out var entry) && entry.IsDirectory)
-					throw new InvalidOperationException(string.Format(Properties.Resources.GeneratedEntryConflicted_Message, name));
-
-				_entries.Remove(key);
+				if(this.FindInstalled(path[..index]) is { IsDirectory: false })
+					return true;
 			}
+
+			return this.HasChildren(path);
+		}
+
+		private string GetEntryName(string path)
+		{
+			if(_package.EntryPrefix != null)
+				return path[1..];
+
+			if(path == _package.InstallPath)
+				return ".";
+
+			var prefix = this.InstallPrefix;
+			return path.StartsWith(prefix, StringComparison.Ordinal) ? path[prefix.Length..] : null;
+		}
+
+		private bool HasChildren(string path)
+		{
+			var prefix = path + "/";
+			if(_package.InstallPath.StartsWith(prefix, StringComparison.Ordinal))
+				return true;
+
+			var name = this.GetEntryName(path);
+			var child = name + "/";
+			return _entries.Keys.Any(key => key.StartsWith(prefix, StringComparison.Ordinal) || name != null && key.StartsWith(child, StringComparison.Ordinal));
+		}
+
+		private (string Name, string Rooted) GetTargets(string file)
+		{
+			var path = this.InstallPrefix + file;
+			return (this.GetEntryName(path), path);
+		}
+
+		internal (string Name, string Rooted) ValidateGenerated(string file, string source = null, string generated = null)
+		{
+			var (name, rooted) = this.GetTargets(file);
+			var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+			if(Conflicts(name) || Conflicts(rooted) || this.HasChildren(rooted))
+				throw new InvalidOperationException(string.Format(Properties.Resources.GeneratedEntryConflicted_Message, name));
+
+			return (name, rooted);
+
+			// 允许重新生成本次交付的文档，或把同源的已有服务归到安装根。
+			bool Conflicts(string key) => key != generated && _entries.TryGetValue(key, out var entry) &&
+				(source == null || entry.IsDirectory || !string.Equals(entry.Source, source, comparison));
+		}
+		#endregion
+
+		internal void AddServiceFile(string path, string name)
+		{
+			var source = Utility.Resolve(path).FullName;
+			var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+			var (target, rooted) = this.ValidateGenerated(name, source);
+			var original = Utility.NormalizePath(Path.Combine(_package.EntryPrefix ?? "", Path.GetRelativePath(_package.Options.Source, path)));
+
+			// 整目录收录时将所选服务归到安装根，保留其他文件和显式别名。
+			if(_entries.TryGetValue(original, out var existing) && string.Equals(existing.Source, source, comparison))
+				_entries.Remove(original);
+
+			_entries.Remove(target);
+			_entries.Remove(rooted);
+			this.AddGenerated(source, name, Utility.Unix.GetFileMode(source));
+		}
+
+		internal IDisposable PrepareDocuments()
+		{
+			var snapshot = new Snapshot(this);
+
+			try
+			{
+				var application = ApplicationHost.GetDocument(_package, snapshot);
+				SetDocument(ApplicationDocument.FileName, application?.Serialize(), ref _application);
+				SetDocument(BindingDocument.FileName, _package.Bindings.Serialize(), ref _bindings);
+				return snapshot;
+			}
+			catch
+			{
+				snapshot.Dispose();
+				throw;
+			}
+
+			void SetDocument(string file, byte[] data, ref string generated)
+			{
+				var name = this.ValidateGenerated(file, generated: generated).Name;
+				if(data != null)
+				{
+					_entries[name] = new(data, name, 0, Utility.Unix.Mode644, false);
+					generated = name;
+				}
+			}
+		}
+
+		internal string RemoveGenerated(string name)
+		{
+			// 旧文件可以替换，但相对条目和绝对别名都不能在此建立目录。
+			var (target, rooted) = this.GetTargets(name);
+			if(_entries.GetValueOrDefault(target).IsDirectory || _entries.GetValueOrDefault(rooted).IsDirectory || this.HasChildren(rooted))
+				throw new InvalidOperationException(string.Format(Properties.Resources.GeneratedEntryConflicted_Message, name));
+
+			_entries.Remove(target);
+			_entries.Remove(rooted);
+			return target;
 		}
 
 		internal void SetVersion(ApplicationIdentifier identifier)
 		{
-			var name = Utility.NormalizePath(Path.Combine(_package.EntryPrefix ?? "", ".version"));
-			var rootedName = Utility.NormalizePath(Path.Combine(_package.InstallPath ?? "", ".version"));
-			_entries.Remove("/" + rootedName.TrimStart('/'));
+			var name = this.RemoveGenerated(".version");
 			using var content = new MemoryStream();
 			identifier.Save(content);
 			_entries[name] = new(content.ToArray(), name, Utility.Unix.GetTimestamp(DateTime.UtcNow), Utility.Unix.Mode644, false);
@@ -244,7 +346,7 @@ public abstract partial class Package
 
 		internal void AddGenerated(string source, string name, UnixFileMode mode, bool rooted = false)
 		{
-			var entryName = Utility.NormalizePath(rooted ? name.TrimStart('/') : Path.Combine(_package.EntryPrefix ?? "", name));
+			var entryName = NormalizeEntry(rooted ? null : _package.EntryPrefix, name.TrimStart('/'));
 			var key = rooted ? "/" + entryName : entryName;
 
 			if(_entries.ContainsKey(key))
@@ -254,10 +356,10 @@ public abstract partial class Package
 			_entries.Add(key, new(source, entryName, file.Length, Utility.Unix.GetTimestamp(file.LastWriteTimeUtc), mode, rooted));
 		}
 
-		internal void AddGeneratedContent(string name, string content, UnixFileMode mode, bool overwrite = false)
+		internal void AddGeneratedContent(string name, string content, UnixFileMode mode)
 		{
-			var entryName = Utility.NormalizePath(Path.Combine(_package.EntryPrefix ?? "", name));
-			if(_entries.TryGetValue(entryName, out var existing) && (!overwrite || existing.IsDirectory))
+			var entryName = NormalizeEntry(_package.EntryPrefix, name);
+			if(_entries.ContainsKey(entryName))
 				throw new InvalidOperationException(string.Format(Properties.Resources.GeneratedEntryConflicted_Message, entryName));
 
 			_entries[entryName] = new(System.Text.Encoding.UTF8.GetBytes(content), entryName, Utility.Unix.GetTimestamp(DateTime.UtcNow), mode, false);
@@ -294,16 +396,13 @@ public abstract partial class Package
 		{
 			var rooted = IsRootedAlias(alias);
 
-			if(alias != null)
-				alias = alias
-					.Trim('~')
-					.Trim(Path.DirectorySeparatorChar)
-					.Trim(Path.AltDirectorySeparatorChar);
-			else if(Utility.IsExternal(source, path))
-				alias = string.Empty;
-
 			if(!Path.IsPathFullyQualified(path))
 				path = Path.Combine(source, path);
+
+			if(alias != null)
+				alias = alias.Trim('~').Replace('\\', '/').Trim('/');
+			else if(Utility.IsExternal(source, path))
+				alias = string.Empty;
 
 			if(path.Contains('*') || path.Contains('?'))
 			{
@@ -316,7 +415,8 @@ public abstract partial class Package
 
 				var working = matches[0].Origin.FullName;
 				alias ??= Path.GetRelativePath(source, working);
-				if(alias == "." || alias.StartsWith(".."))
+
+				if(alias == ".")
 					alias = string.Empty;
 
 				var directories = new List<string>();
@@ -340,7 +440,7 @@ public abstract partial class Package
 			{
 				alias ??= Path.GetRelativePath(source, path);
 
-				if(alias == "." || alias.StartsWith(".."))
+				if(alias == ".")
 					alias = string.Empty;
 
 				var match = Utility.Search(path).SingleOrDefault();
@@ -358,15 +458,11 @@ public abstract partial class Package
 		void AddDirectory(string source, string path, string alias, string prefix, bool rooted, EntryExclusion exclusion)
 		{
 			var resolved = Utility.Resolve(path);
-			var name = Utility.NormalizePath(Path.Combine(prefix ?? string.Empty, alias));
+			var name = NormalizeEntry(prefix, alias);
 
 			if(exclusion != null && exclusion.IsMatch(path, name))
 				return;
 
-			if(string.IsNullOrEmpty(name))
-				name = ".";
-
-			ValidatePath(name);
 			Installation.ValidateEntry(_package, name, rooted, path, true);
 			var key = rooted ? "/" + name : name;
 
@@ -392,10 +488,17 @@ public abstract partial class Package
 			}
 		}
 
-		static void ValidatePath(string path)
+		static string NormalizeEntry(string prefix, string name)
 		{
-			if(path.Split('/').Any(part => part == "..") || path.IndexOfAny(['\r', '\n', '\0']) >= 0)
+			var path = string.IsNullOrEmpty(prefix) ? name : $"{prefix}/{name}";
+			if(string.IsNullOrEmpty(path))
+				return ".";
+
+			var target = ApplicationPath.Normalize(path.Replace('\\', '/'));
+			if(target == null || target.StartsWith('/'))
 				throw new InvalidDataException(string.Format(Properties.Resources.PackagePathInvalid_Message, path));
+
+			return target;
 		}
 
 		void AddFile(string source, string entryName, string prefix, bool rooted, EntryExclusion exclusion)
@@ -413,8 +516,7 @@ public abstract partial class Package
 					entryName = Path.Combine(Path.GetDirectoryName(entryName), Path.GetFileName(source));
 			}
 
-			entryName = Utility.NormalizePath(Path.Combine(prefix ?? string.Empty, entryName));
-			ValidatePath(entryName);
+			entryName = NormalizeEntry(prefix, entryName);
 			var manifest = Utility.NormalizePath(Path.Combine(rooted ? _package.InstallPath.TrimStart('/') : _package.EntryPrefix ?? string.Empty, ".edition"));
 
 			if(string.Equals(entryName, manifest, StringComparison.Ordinal))

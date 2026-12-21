@@ -33,9 +33,12 @@ internal static partial class Utility
 	/// <returns>唯一匹配的文件系统项；匹配数量不为一时抛出异常。</returns>
 	public static FileSystemInfo Resolve(string path) => Search(path).Single().Result;
 
-	public static string GetRuntimeIdentifier(Platform platform, Architecture? architecture) => platform == Platform.Windows ?
-		(!architecture.HasValue ? "win" : $"win-{architecture.ToString().ToLowerInvariant()}") :
-		(!architecture.HasValue ? platform.ToString().ToLowerInvariant() : $"{platform.ToString().ToLowerInvariant()}-{architecture.ToString().ToLowerInvariant()}");
+	/// <summary>按目标操作系统和处理器架构格式化 RID。</summary>
+	public static string FormatRid(Platform platform, Architecture? architecture)
+	{
+		var name = platform == Platform.Windows ? "win" : platform.ToString().ToLowerInvariant();
+		return architecture.HasValue ? $"{name}-{architecture.Value.ToString().ToLowerInvariant()}" : name;
+	}
 
 	public static bool IsExternal(string source, string path)
 	{

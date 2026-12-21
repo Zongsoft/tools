@@ -19,13 +19,17 @@ internal sealed class MigrationTestDirectory : IDisposable
 	#endregion
 
 	#region 辅助方法
-	public string Write(string relative, string content)
+	public string Write(string relative, string content) => this.WriteText(relative, content.Replace("\r\n", "\n").Replace("\n", "\r\n"));
+
+	public string WriteProgram(string relative, string content = "#!/bin/sh\nexit 0\n") => this.WriteText(relative, content);
+
+	private string WriteText(string relative, string content)
 	{
 		var path = System.IO.Path.GetFullPath(System.IO.Path.Combine(this.Path, relative));
 		if(!path.StartsWith(this.Path + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
 			throw new InvalidOperationException("Fixture path escapes its owned directory.");
 		Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path));
-		File.WriteAllText(path, content.Replace("\r\n", "\n").Replace("\n", "\r\n"), new UTF8Encoding(false));
+		File.WriteAllText(path, content, new UTF8Encoding(false));
 		return path;
 	}
 

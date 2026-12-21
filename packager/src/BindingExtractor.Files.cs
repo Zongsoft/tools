@@ -76,12 +76,11 @@ partial class BindingExtractor
 		{
 			foreach(var entry in package.Entries)
 			{
-				var name = entry.Rooted || !string.IsNullOrEmpty(package.EntryPrefix) ?
-					entry.EntryName : package.InstallPath.TrimEnd('/') + "/" + entry.EntryName;
+				string name;
 
 				try
 				{
-					name = NormalizePath(name);
+					name = NormalizePath(package.Entries.GetInstalledPath(entry));
 				}
 				catch(FormatException)
 				{

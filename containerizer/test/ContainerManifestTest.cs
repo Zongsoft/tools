@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Globalization;
 using System.Threading.Tasks;
 using System.Formats.Tar;
 using System.IO.Compression;
@@ -17,6 +18,28 @@ public sealed class ContainerManifestTest : IDisposable
 	private readonly string _root = Path.Combine(Path.GetTempPath(), "containerizer-tests-" + Guid.NewGuid().ToString("N"));
 	public ContainerManifestTest() => Directory.CreateDirectory(_root);
 	public void Dispose() => Directory.Delete(_root, true);
+
+	[Theory]
+	[InlineData("zh-Hans", "至少需要一个组件。")]
+	[InlineData("zh-SG", "至少需要一个组件。")]
+	[InlineData("zh-TW", "至少需要一个组件。")]
+	[InlineData("zh-HK", "至少需要一个组件。")]
+	[InlineData("en-US", "At least one component is required.")]
+	public void MissingComponentDiagnosticUsesTheInterfaceLanguage(string culture, string expected)
+	{
+		var original = CultureInfo.CurrentUICulture;
+
+		try
+		{
+			CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
+			var error = Assert.Throws<ContainerizationException>(() => new ContainerManifest().Normalize());
+			Assert.Equal(expected, error.Message);
+		}
+		finally
+		{
+			CultureInfo.CurrentUICulture = original;
+		}
+	}
 
 	[Theory]
 	[InlineData(false)]
@@ -479,6 +502,101 @@ public sealed class ContainerManifestTest : IDisposable
 		Assert.Equal(["debian@12", "rocky@9", "debian@12"], replay.Components.Select(item => item.ResolveUpstream(replay).Id));
 	}
 
+	[Theory]
+	[InlineData("tar.gz", true)]
+	[InlineData("tar.gz", false)]
+	[InlineData("deb", true)]
+	[InlineData("deb", false)]
+	[InlineData("rpm", true)]
+	[InlineData("rpm", false)]
+	public void DirectorySelectionFiltersByHeaderBeforeValidatingTheSelectedPayload(string format, bool migration)
+	{
+		var directory = Directory.CreateDirectory(Path.Combine(_root, ".packages")).FullName;
+		var entries = new Dictionary<string, string>
+		{
+			[".bindings"] = """{"version":1,"bindings":[],"sites":[]}""",
+			["example.service"] = "[Service]\nWorkingDirectory=/opt/example\nExecStart=/opt/example/server\n",
+			["server"] = "#!/bin/sh\nexit 0\n",
+		};
+
+		var file = PackageFixtures.Write(Path.Combine(directory, $"example-one.{format}"), "example", entries);
+		entries.Add(migration ? ".migration/app(migrate)@1.0_linux-arm64.sh" : ".application", "");
+		var other = PackageFixtures.Write(Path.Combine(directory, $"example-two.{format}"), "example", entries, "arm64");
+		var selected = PackageReader.Select(_root, "example", null, "x64");
+
+		Assert.Equal(file, selected.Path);
+		Assert.Equal("x64", selected.Package.Architecture);
+		Assert.Equal("example.service", selected.Package.Application.Service);
+		Assert.Equal(Files.Hash(file), selected.Package.Hash);
+
+		foreach(var path in new[] { _root, other })
+		{
+			var error = Assert.Throws<ContainerizationException>(() => PackageReader.Select(path, "example", null, "arm64"));
+			Assert.Equal(2, error.Code);
+			Assert.Contains(migration ? "migration#N" : ".application", error.Message);
+		}
+	}
+
+	[Theory]
+	[InlineData("deb", "/opt/api\nInstallPath: /opt/other")]
+	[InlineData("rpm", "/opt/../other")]
+	[InlineData("tar.gz", "/opt/../other")]
+	public void DirectorySelectionLeavesUnrelatedHeaderFieldsForFullValidation(string format, string installPath)
+	{
+		var selected = PackageFixtures.Write(Path.Combine(_root, $"api-one.{format}"), "api", new()
+		{
+			[".bindings"] = """{"version":1,"bindings":[],"sites":[]}""",
+		});
+		var other = PackageFixtures.Write(Path.Combine(_root, $"api-two.{format}"), "api", new(), "arm64", installPath: installPath);
+
+		Assert.Equal(selected, PackageReader.Select(_root, "api", null, "x64").Path);
+		Assert.Equal(2, Assert.Throws<ContainerizationException>(() => PackageReader.Select(other, "api", null, "arm64")).Code);
+	}
+
+	[Fact]
+	public void DirectorySelectionFallsBackToTarWhenNativePackagesTargetAnotherArchitecture()
+	{
+		PackageFixtures.Write(Path.Combine(_root, "api.deb"), "api", new() { [".application"] = "" });
+		PackageFixtures.Write(Path.Combine(_root, "api.rpm"), "api", new() { [".application"] = "" });
+		var file = PackageFixtures.Write(Path.Combine(_root, "api.tar.gz"), "api", new()
+		{
+			[".bindings"] = """{"version":1,"bindings":[],"sites":[]}""",
+			["api.service"] = "[Service]\nWorkingDirectory=/opt/api\nExecStart=node app.js\n",
+			["app.js"] = "main",
+		}, "aarch64");
+
+		Assert.Equal(file, PackageReader.Select(_root, "api", null, "arm64").Path);
+		Assert.Equal(2, Assert.Throws<ContainerizationException>(() => PackageReader.Select(file, "api", null, "x64")).Code);
+	}
+
+	[Theory]
+	[InlineData("", "x64", "api@1.0.0-x64.tar.gz")]
+	[InlineData(".packages", "arm64", "api(migrate)@1.0.0-x64.tar.gz")]
+	public void DirectorySelectionExcludesOnlyStandaloneMigrationNames(string directory, string architecture, string application)
+	{
+		var migration = this.Write(Path.Combine(directory, $"api(migrate)@1.0.0_linux-{architecture}.tar.gz"), "");
+
+		using(var output = File.Create(migration))
+		using(var gzip = new GZipStream(output, CompressionLevel.Optimal))
+		using(var writer = new TarWriter(gzip))
+		{
+			writer.WriteEntry(new PaxGlobalExtendedAttributesTarEntry(new Dictionary<string, string>
+			{
+				["Migrator"] = "Sample",
+				["Runtime"] = "linux-" + architecture,
+			}));
+		}
+
+		File.WriteAllText(migration[..^7] + ".sh", "never executed");
+		this.WriteTarPackage(Path.Combine(directory, application), "api", "x64");
+		var manifest = ManifestFactory.Create(CreateContext(_root, "--source:" + _root, "--name:api"), planning: true);
+
+		Assert.Equal(application, Path.GetFileName(Assert.Single(manifest.Components).Package.Path));
+		Assert.Empty(manifest.Migrations);
+		MigrationInput.Validate([migration], architecture);
+		Assert.Equal(2, Assert.Throws<ContainerizationException>(() => PackageReader.Select(migration, "api", null, architecture)).Code);
+	}
+
 	[Fact]
 	public void DirectorySelectionUsesTheUpstreamAndRejectsAmbiguousNativePackages()
 	{
@@ -607,14 +725,14 @@ public sealed class ContainerManifestTest : IDisposable
 	}
 
 	[Fact]
-	public void SelectedPackageMetadataIsReusedWithinOnePreparation()
+	public void SelectedPackageMetadataIsReusedAfterContentVerification()
 	{
 		var path = this.WriteTarPackage("example.tar.gz", "example", "x64");
 		var candidate = PackageReader.Select(path, "example", "deb", "x64");
+		File.SetLastWriteTimeUtc(path, File.GetLastWriteTimeUtc(path).AddMinutes(-1));
 		var manifest = new ContainerManifest { ["source"] = _root, ["architecture"] = "x64" };
 		manifest.Components.Add(new(candidate));
 
-		using var exclusive = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
 		manifest.Normalize();
 		var source = Assert.Single(ServicePlanner.Prepare(manifest));
 
@@ -845,6 +963,10 @@ public sealed class ContainerManifestTest : IDisposable
 			writer.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, ".bindings") { DataStream = bindings });
 			using var service = new MemoryStream(System.Text.Encoding.UTF8.GetBytes($"[Service]\nWorkingDirectory=/opt/{name}\nExecStart=/opt/{name}/{name}\n"));
 			writer.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, name + ".service") { DataStream = service });
+			using var application = new MemoryStream(System.Text.Encoding.UTF8.GetBytes($$"""{"version":1,"service":"{{name}}.service","directory":".","command":["/opt/{{name}}/{{name}}"]}"""));
+			writer.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, ".application") { DataStream = application });
+			using var program = new MemoryStream("#!/bin/sh\nexit 0\n"u8.ToArray());
+			writer.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, name) { DataStream = program });
 		}
 
 		File.WriteAllText(path[..^7] + ".sh", "#!/bin/sh\nexit 0\n");

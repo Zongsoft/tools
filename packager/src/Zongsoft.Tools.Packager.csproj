@@ -3,11 +3,21 @@
 		<OutputType>Exe</OutputType>
 		<TargetFrameworks>net10.0;net11.0</TargetFrameworks>
 		<DefineConstants>$(DefineConstants);PACKAGER</DefineConstants>
-		<Version>2.1.0</Version>
+		<Version>3.0.0</Version>
 		<PackAsTool>true</PackAsTool>
 		<ToolCommandName>dotnet-pack</ToolCommandName>
 		<PackageDescription>The Zongsoft Packaging .NET Tool.</PackageDescription>
-		<PackageReleaseNotes>默认不再回写源目录的 .edition 和 .version。需要保留原有回写行为的脚本请显式传入 --writeback=true。 Source .edition and .version files are no longer updated by default. Pass --writeback=true to keep updating them after successful packaging.</PackageReleaseNotes>
+		<PackageReleaseNotes>简体中文
+- 升级前请核对包名和安装路径。--daemon 只选择服务，包名和默认安装路径由应用名称决定。需要沿用原目录时请显式设置 --install-path。
+- 新增 --daemon-command 和 --daemon-directory，可为 Java、Node.js、Python、.NET 和原生程序生成 systemd 服务。已有 .service 的 ExecStart 必须以绝对路径或不含斜杠的程序名开头。
+- TAR、DEB 和 RPM 服务包在安装根生成 .application，记录主服务、工作目录、启动参数及可选的 --runtime 和 --libraries 要求，供 Containerizer 读取。运行时和运行库由目标环境提供。
+- 生成服务和已有服务采用相同的入口校验及执行权限规则。制包时检查目录冲突，确保交付的主服务和入口文件与校验时一致。
+
+English
+- Check package names and installation paths before upgrading. --daemon now selects only the service. The application name determines the package name and default installation path. Set --install-path to keep a previous location.
+- Use --daemon-command and --daemon-directory to generate systemd units for Java, Node.js, Python, .NET and native applications. In an existing .service file, ExecStart must begin with an absolute path or a program name without slashes.
+- TAR, DEB and RPM service packages now include .application at the installation root. It records the main unit, working directory, startup arguments and optional --runtime and --libraries requirements for Containerizer. The target environment supplies the runtime and libraries.
+- Generated and existing units share entry point checks and executable permission rules. Packaging detects directory conflicts and ships the same main unit and entry files it validated.</PackageReleaseNotes>
 		<Product>Zongsoft Packaging Tool</Product>
 		<Description>Zongsoft Application Packaging Tool.</Description>
 		<PackageProjectUrl>https://github.com/Zongsoft/tools/tree/main/packager</PackageProjectUrl>
@@ -20,6 +30,18 @@
 		<Compile Include="..\..\.shared\Utility.cs" Link="Shared\Utility.cs" />
 		<Compile Include="..\..\.shared\Utility.Output.cs" Link="Shared\Utility.Output.cs" />
 		<Compile Include="..\..\.shared\ArtifactPublisher.cs" Link="Shared\ArtifactPublisher.cs" />
+		<Compile Include="..\..\.shared\ApplicationPath.cs" Link="Shared\ApplicationPath.cs" />
+		<Compile Include="..\..\.shared\ApplicationEntry.cs" Link="Shared\ApplicationEntry.cs" />
+		<Compile Include="..\..\.shared\ApplicationCommand.cs" Link="Shared\ApplicationCommand.cs" />
+		<Compile Include="..\..\.shared\ApplicationDocument.cs" Link="Shared\ApplicationDocument.cs" />
+		<Compile Include="..\..\.shared\ApplicationDocument.Service.cs" Link="Shared\ApplicationDocument.Service.cs" />
+		<Compile Include="..\..\.shared\ApplicationDocument.Requirements.cs" Link="Shared\ApplicationDocument.Requirements.cs" />
+		<Compile Include="..\..\.shared\ElfFile.cs" Link="Shared\ElfFile.cs" />
+		<Compile Include="..\..\.shared\DotnetEntry.cs" Link="Shared\DotnetEntry.cs" />
+		<Compile Include="..\..\.shared\DotnetEntry.AppHost.cs" Link="Shared\DotnetEntry.AppHost.cs" />
+		<Compile Include="..\..\.shared\JavaEntry.cs" Link="Shared\JavaEntry.cs" />
+		<Compile Include="..\..\.shared\NodeEntry.cs" Link="Shared\NodeEntry.cs" />
+		<Compile Include="..\..\.shared\PythonEntry.cs" Link="Shared\PythonEntry.cs" />
 		<Compile Include="..\..\.shared\BindingDocument.cs" Link="Shared\BindingDocument.cs" />
 		<Compile Include="..\..\.shared\FilterExpression.cs" Link="Shared\FilterExpression.cs" />
 		<InternalsVisibleTo Include="Zongsoft.Tools.Packager.Tests" />

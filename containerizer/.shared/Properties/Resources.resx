@@ -18,9 +18,6 @@
   <data name="ApplicationBuilder.10.Message" xml:space="preserve">
     <value>The explicit runtime constraint conflicts with runtimeconfig.json.</value>
   </data>
-  <data name="ApplicationBuilder.11.Message" xml:space="preserve">
-    <value>A precise supported runtime version is required.</value>
-  </data>
   <data name="ApplicationBuilder.3.Message" xml:space="preserve">
     <value>The package must supply one unambiguous service entry and working directory.</value>
   </data>
@@ -28,10 +25,10 @@
     <value>The package has unsupported or ambiguous systemd startup arguments.</value>
   </data>
   <data name="ApplicationBuilder.5.Message" xml:space="preserve">
-    <value>The package must supply a foreground executable service entry.</value>
+    <value>ExecStart must specify one foreground program with space-separated arguments. Shell commands, .sh entry points, quoted arguments and ../ references are unsupported.</value>
   </data>
   <data name="ApplicationBuilder.6.Message" xml:space="preserve">
-    <value>The package has an unsupported systemd environment declaration.</value>
+    <value>Application '{0}' cannot replay the {2} directive in '{1}'. Use single-line NAME=value assignments. Quote the entire assignment if it contains spaces. Names cannot differ only by case.</value>
   </data>
   <data name="ApplicationBuilder.9.Message" xml:space="preserve">
     <value>The entry runtimeconfig.json is missing or ambiguous.</value>
@@ -406,7 +403,7 @@ Probe details:
     <value>{0}: invalid digest.</value>
   </data>
   <data name="Manifest.11.Message" xml:space="preserve">
-    <value>The nginx shorthand conflicts with an explicit component.</value>
+    <value>Managed nginx ingress conflicts with a component or template using the same name.</value>
   </data>
   <data name="Manifest.13.Message" xml:space="preserve">
     <value>Variable evaluation failed: {0} ({1}).</value>
@@ -428,9 +425,6 @@ Probe details:
   </data>
   <data name="Manifest.2.Message" xml:space="preserve">
     <value>Source directory does not exist: {0}</value>
-  </data>
-  <data name="Manifest.20.Message" xml:space="preserve">
-    <value>Unsupported application dependence; use runtime constraints, nginx shorthand or template dependencies.</value>
   </data>
   <data name="Manifest.3.Message" xml:space="preserve">
     <value>Invalid architecture, imaging, bootstrap or engine.</value>
@@ -585,6 +579,15 @@ Probe details:
   <data name="PackageReader.9.Message" xml:space="preserve">
     <value>Invalid Debian ar entry.</value>
   </data>
+  <data name="PackageReader.EmbeddedMigration.Message" xml:space="preserve">
+    <value>Application package '{0}' contains an embedded migration at '{1}'. Rebuild the package without Packager's --migration option and declare the migration separately using migration#N in the container manifest.</value>
+  </data>
+  <data name="PackageReader.InvalidMetadata.Message" xml:space="preserve">
+    <value>Invalid package metadata at '{0}'. Supply a nonempty regular UTF-8 file no larger than 1 MiB. Links are not allowed.</value>
+  </data>
+  <data name="PackageReader.InvalidPath.Message" xml:space="preserve">
+    <value>Invalid or conflicting installation path '{0}' in the application package.</value>
+  </data>
   <data name="ProcessRunner.1.Message" xml:space="preserve">
     <value>Required executable is unavailable: {0}</value>
   </data>
@@ -631,7 +634,16 @@ Probe details:
     <value>{0}: invalid value for {1}.</value>
   </data>
   <data name="ServiceSource.6.Message" xml:space="preserve">
-    <value>Configuration file is missing: {0}</value>
+    <value>A readable regular configuration file is required: {0}</value>
+  </data>
+  <data name="ServiceSource.EntryConflict" xml:space="preserve">
+    <value>Application '{0}' cannot mount file!{1} because it conflicts with startup file '{2}'. Choose a different mount target.</value>
+  </data>
+  <data name="ServiceSource.EntryUnknown" xml:space="preserve">
+    <value>Cannot verify file! mounts for application '{0}' because the startup entry for '{1}' cannot be determined. Specify a recognizable entry point or remove the mounts.</value>
+  </data>
+  <data name="ServiceSource.FileConflict" xml:space="preserve">
+    <value>{0}: mount target {1} conflicts with a directory, link, parent file or package metadata.</value>
   </data>
   <data name="ServiceSource.7.Message" xml:space="preserve">
     <value>Unknown template section: {0}</value>
@@ -864,6 +876,9 @@ The environment {1} is retained for inspection. Press Ctrl+C to remove it. Insta
   <data name="Distribution.Help" xml:space="preserve">
     <value>bootstrap defaults to existing without distribution and offline with distribution. Both offline and online require a target distribution. upstream selects the build environment for application packages and defaults by package format.</value>
   </data>
+  <data name="Dependency.Conflict.Message" xml:space="preserve">
+    <value>Component '{0}' declares both '{1}:healthy' and '{1}:initialized' in dependencies. Specify only one state per target.</value>
+  </data>
   <data name="Dependency.Invalid.Message" xml:space="preserve">
     <value>Invalid service dependency or initialization declaration '{0}'.</value>
   </data>
@@ -875,5 +890,83 @@ The environment {1} is retained for inspection. Press Ctrl+C to remove it. Insta
   </data>
   <data name="Dependency.Override.Message" xml:space="preserve">
     <value>The --migration option cannot replace migrations with explicit dependencies or provided states.</value>
+  </data>
+  <data name="ApplicationUser.Invalid.Message" xml:space="preserve">
+    <value>{0} has an invalid application setting or service directive ({1}).</value>
+  </data>
+  <data name="ApplicationUser.Unknown.Message" xml:space="preserve">
+    <value>Cannot resolve user or group {1} for {0} in the installed image. Check the account and its numeric IDs.</value>
+  </data>
+  <data name="ApplicationUser.Root.Message" xml:space="preserve">
+    <value>Warning: {0} will run as root ({1}).</value>
+  </data>
+  <data name="ApplicationSignal.Invalid" xml:space="preserve">
+    <value>Application {0} has an invalid KillSignal. Specify one Linux signal name or number in the main service or omit the directive to use SIGTERM.</value>
+  </data>
+  <data name="ApplicationUser.All.Message" xml:space="preserve">
+    <value>Warning: {0} can modify its entire installation directory ({1}), including programs and configuration.</value>
+  </data>
+  <data name="ApplicationUser.Build.Message" xml:space="preserve">
+    <value>Cannot prepare the user or writable directories of {0} ({1}). Check account conflicts, paths and file permissions.</value>
+  </data>
+  <data name="RuntimePlan.Required" xml:space="preserve">
+    <value>Specify runtime for application {0} before making the bundle. Use provided for a bundled runtime.</value>
+  </data>
+  <data name="RuntimePlan.Invalid" xml:space="preserve">
+    <value>Application {0} has an invalid or unavailable runtime declaration or lock ({1}). Check the version, architecture and runtime profile.</value>
+  </data>
+  <data name="RuntimePlan.Entry" xml:space="preserve">
+    <value>The entrypoint of {0} does not match the selected runtime ({1}).</value>
+  </data>
+  <data name="RuntimePlan.EntryFile" xml:space="preserve">
+    <value>The entry file '{1}' for application '{0}' must resolve to a regular file in the package. Check the working directory, installed path and links.</value>
+  </data>
+  <data name="RuntimePlan.Verification" xml:space="preserve">
+    <value>The runtime in the image does not satisfy {0}. Check the installed version and the completed manifest.</value>
+  </data>
+  <data name="RuntimePlan.Profile" xml:space="preserve">
+    <value>Invalid built-in runtime profile ({0}).</value>
+  </data>
+  <data name="LibraryPlan.Invalid" xml:space="preserve">
+    <value>Application {0} has an unknown or incompatible libraries declaration ({1}). Check the library name, ABI and upstream distribution.</value>
+  </data>
+  <data name="LibraryPlan.Profile" xml:space="preserve">
+    <value>Invalid built-in shared library profile ({0}).</value>
+  </data>
+  <data name="LibraryPlan.Failure" xml:space="preserve">
+    <value>Application {0} cannot load {1}. Missing or incompatible dependency ({2}). Check the ELF architecture, loader, library paths and upstream ABI.</value>
+  </data>
+  <data name="LibraryPlan.Static" xml:space="preserve">
+    <value>Application {0} has a statically linked entrypoint ({1}).</value>
+  </data>
+  <data name="LibraryPlan.Report" xml:space="preserve">
+    <value>Application {0} libraries — ELF ({1}), runtime ({2}), explicit ({3}).</value>
+  </data>
+  <data name="PythonEntry.Invalid" xml:space="preserve">
+    <value>Cannot verify the Python entry of {0} ({1}). Check the interpreter path, standard library, module search paths and entry file.</value>
+  </data>
+  <data name="PythonEntry.System" xml:space="preserve">
+    <value>Application {0} selects the managed Python runtime but uses {1}. Use python or python3 on PATH, or select runtime=provided for a system or bundled interpreter.</value>
+  </data>
+  <data name="RuntimePlan.Location" xml:space="preserve">
+    <value>Application {0} cannot use the built-in runtime with {1}. Use the built-in executable and its search path or select runtime=provided for a bundled runtime.</value>
+  </data>
+  <data name="NodeEntry.Invalid" xml:space="preserve">
+    <value>Cannot identify the Node.js entry for {0} ({1}). Check the options and main script. The built-in runtime requires a .js, .mjs or .cjs file. With runtime=provided the script can also have no extension.</value>
+  </data>
+  <data name="LibraryPlan.Entry" xml:space="preserve">
+    <value>Application {0} cannot start {1}. Include a Linux ELF executable or a script with a valid #! interpreter line in the package.</value>
+  </data>
+  <data name="JavaEntry.Invalid" xml:space="preserve">
+    <value>Cannot identify the executable JAR for '{0}'. Use java [options] -jar app.jar [args]. Check the JVM options and place -jar before any main class, module or source file.</value>
+  </data>
+  <data name="ApplicationCommand.RelativeProgram" xml:space="preserve">
+    <value>ExecStart and the .application command array cannot start with the relative path '{0}'. Use an absolute path or a program name without slashes. Use ./ shorthand only with --daemon-command when generating a service.</value>
+  </data>
+  <data name="ApplicationInvalid.Message" xml:space="preserve">
+    <value>Invalid application contract (.application) at '{0}' ({1}). Check the main service, installed paths and runtime requirements.</value>
+  </data>
+  <data name="PackageReader.Changed.Message" xml:space="preserve">
+    <value>The package input '{0}' changed or became unavailable after selection. Check the package and its accompanying script, then retry.</value>
   </data>
 </root>

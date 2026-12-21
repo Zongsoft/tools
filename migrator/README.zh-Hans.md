@@ -4,6 +4,8 @@
 
 终端用颜色区分警告、错误和成功提示；重定向输出为纯文本，并保留原输出通道。
 
+制作端和原生执行器分别按运行环境的界面语言显示诊断信息。所有中文区域（包括 `zh-TW` 和 `zh-HK`）均使用简体中文，其他语言使用英文。
+
 运行 `dotnet-migrate --help` 或 `dotnet-migrate -h` 查看常用选项：命令名为粗体青色，选项名为青色，占位符及候选值为绿色。帮助直接返回 `0`，不读取 `.env` 或处理输入文件。 升迁制包流程开始后，结束时显示一行总耗时，命令名称和秒数以粗体青色突出；失败退出也显示已用时间，耗时本身不表示成功。
 
 dotnet-migrate 制作可移交的升迁归档和启动脚本。制作阶段描述并准备变更，执行阶段将升迁包应用到目标环境。
@@ -383,7 +385,7 @@ SQLite、DuckDB 不接受用户段。Privileges、Roles 用逗号或 `|` 分隔�
 - **删除：** `DropTable`、`DropIndex`、`DropView`、`DropProcedure`、`DropFunction`。
 
 ```ini
-[mysql automao program]
+[mysql shop program]
 Password=${program_password}
 Permission=ReadWrite
 Privileges=CreateTable,CreateIndex,AlterTable

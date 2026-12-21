@@ -47,7 +47,7 @@ server = http://127.0.0.1:8069
 假设 `publish` 中已有 `Example.Web.dll` 及运行所需文件，以下单行命令可从 Windows 或 Linux 终端执行；`1.0.0` 为示例应用版本：
 
 ```shell
-dotnet-pack deb --name:Example.Web --version:1.0.0 --platform:linux --architecture:x64 --framework:net10.0 --source:publish --output:../packages --daemon:example.web --web:nginx --exclude:*.profile
+dotnet-pack deb --name:example.web --version:1.0.0 --platform:linux --architecture:x64 --framework:net10.0 --source:publish --output:../packages --daemon:example.web --daemon-command:"dotnet ./Example.Web.dll" --runtime:aspnet --web:nginx --exclude:*.profile
 ```
 
 应用运行配置应监听 http://127.0.0.1:8069；server 显式引用该连接地址。Nginx 的 IPv4/IPv6 HTTP 入口监听 80，bind 仅控制代理入口。

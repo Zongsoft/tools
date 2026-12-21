@@ -22,7 +22,6 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Collections.Generic;
@@ -44,10 +43,13 @@ internal sealed partial class RuntimeEnvironmentCache(ContainerEngine engine, st
 	#endregion
 
 	#region 公共方法
-	public async Task<ImagePlan> PrepareAsync(Distribution distribution, string architecture, string runtime, string directory, CancellationToken cancellation)
+	public async Task<ImagePlan> PrepareAsync(Distribution distribution, string architecture, RuntimePlan runtime, string directory, CancellationToken cancellation, LibraryPlan libraries = null)
 	{
-		var recipe = GetRecipe(distribution, runtime);
-		var profile = GetProfile(distribution.Id, architecture, runtime);
+		var recipe = RuntimePlan.GetRecipe(distribution, runtime, libraries);
+		var profile = $"{distribution.Id}-{architecture}-{runtime?.Profile ?? "native"}";
+		if(!string.IsNullOrEmpty(libraries?.Identity))
+			profile += $"-{Files.HashText(libraries.Identity)[..16]}";
+
 		var root = Path.Combine(cacheRoot ?? BuildStorage.CacheRoot, "runtime", engine.Executable, profile);
 
 		Files.EnsureNoLinks(root);
@@ -63,13 +65,21 @@ internal sealed partial class RuntimeEnvironmentCache(ContainerEngine engine, st
 			_baseImages.Add(baselineKey, baseline);
 		}
 
-		var signature = Files.HashText($"{baseline.Repository}@{baseline.Digest}\n{baseline.Platform}\n{recipe}");
+		var signature = GetSignature(recipe);
 		var metadata = Path.Combine(root, "environment.json");
 
 		Files.EnsureNoLinks(metadata);
 
 		var rebuild = refresh && !_refreshedProfiles.Contains(profile);
 		var cached = rebuild ? null : ReadRecord(metadata, root, signature, runtime);
+
+		// 已有缓存通过实际版本核验时直接复用。否则尝试从软件源还原锁定的补丁。
+		if(cached == null && runtime?.HasLockedFrameworks == true)
+		{
+			recipe = RuntimePlan.GetRecipe(distribution, runtime, libraries, true);
+			signature = GetSignature(recipe);
+			cached = rebuild ? null : ReadRecord(metadata, root, signature, runtime);
+		}
 
 		if(cached != null)
 			_output(Utility.FormatOutput(Properties.Resources.RuntimeCache_Hit, profile));
@@ -87,79 +97,14 @@ internal sealed partial class RuntimeEnvironmentCache(ContainerEngine engine, st
 		CleanUnusedArchives(root, cached.Archive);
 
 		return baseline;
-	}
 
-	#endregion
-
-	#region 内部方法
-	internal static string GetInstalledRuntime(string required, string output)
-	{
-		var match = GetRuntimeRegex().Match(required);
-		var minimum = Versioning.Version.Number.Parse(match.Groups[2].Value);
-		var framework = match.Groups[1].Value == "aspnetcore-runtime" ? "Microsoft.AspNetCore.App" : "Microsoft.NETCore.App";
-		var versions = output.Split('\n')
-			.Select(line => line.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-			.Where(parts => parts.Length >= 2 && parts[0] == framework)
-			.Select(parts => Versioning.Version.Number.TryParse(parts[1], out var version) ? version : (Versioning.Version.Number?)null)
-			.OfType<Versioning.Version.Number>()
-			.Where(version => version.Major == minimum.Major && version.Minor == minimum.Minor && version >= minimum)
-			.OrderDescending().ToArray();
-
-		if(versions.Length == 0)
-			throw new ContainerizationException(2, Properties.Resources.ApplicationBuilder_10_Message);
-
-		return $"{match.Groups[1].Value}-{versions[0]}";
+		string GetSignature(string command) => Files.HashText($"{baseline.Repository}@{baseline.Digest}\n{baseline.Platform}\n{command}\n{runtime?.Environment}\n{libraries?.Identity}");
 	}
 
 	#endregion
 
 	#region 私有方法
-	private static string GetProfile(string distribution, string architecture, string runtime)
-	{
-		var line = runtime == null ? "native" : runtime[..runtime.LastIndexOf('.')];
-		return $"{distribution}-{architecture}-{line}";
-	}
-
-	private static string GetRecipe(Distribution distribution, string runtime) =>
-		$"{GetProbeInstallCommand(distribution, runtime == null || distribution.Format != "deb" || distribution.Runtime == "system")}{GetRuntimeInstallCommand(distribution, runtime)}rm -rf /tmp/* /var/tmp/* /var/log/* /var/cache/apt/* /var/cache/dnf/*";
-
-	private static string GetProbeInstallCommand(Distribution distribution, bool required)
-	{
-		if(!required)
-			return string.Empty;
-
-		if(distribution.Format == "deb")
-			return "apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && ";
-
-		return "dnf install -y ca-certificates && (command -v curl >/dev/null 2>&1 || dnf install -y curl-minimal) && ";
-	}
-
-	private static string GetRuntimeInstallCommand(Distribution distribution, string runtime)
-	{
-		if(runtime == null)
-			return string.Empty;
-
-		var match = GetRuntimeRegex().Match(runtime);
-		if(!match.Success)
-			throw new ContainerizationException(2, Properties.Resources.ApplicationBuilder_11_Message);
-
-		var number = Versioning.Version.Number.Parse(match.Groups[2].Value);
-		var name = $"{match.Groups[1].Value}-{number.Major}.{number.Minor}";
-		var repository = distribution.Runtime;
-
-		if(repository.StartsWith("ubuntu/", StringComparison.Ordinal) && number.Major >= 9)
-			return $"apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gnupg software-properties-common && add-apt-repository -y ppa:dotnet/backports && apt-get update && apt-get install -y --no-install-recommends {name} && ";
-
-		if(repository == "system")
-			return distribution.Format == "deb" ? $"apt-get install -y --no-install-recommends {name} && " : $"dnf install -y {name} && ";
-
-		if(distribution.Format == "deb")
-			return $"apt-get update && apt-get install -y ca-certificates curl && curl -fsSL https://packages.microsoft.com/config/{repository}/packages-microsoft-prod.deb -o /tmp/microsoft.deb && dpkg -i /tmp/microsoft.deb && apt-get update && apt-get install -y --no-install-recommends {name} && ";
-
-		return $"rpm --import https://packages.microsoft.com/keys/microsoft.asc && rpm -U https://packages.microsoft.com/config/{repository}/packages-microsoft-prod.rpm && dnf install -y {name} && ";
-	}
-
-	private async Task<Record> CreateEnvironmentAsync(string root, ImagePlan baseline, string recipe, string signature, string runtime, CancellationToken cancellation)
+	private async Task<Record> CreateEnvironmentAsync(string root, ImagePlan baseline, string recipe, string signature, RuntimePlan runtime, CancellationToken cancellation)
 	{
 		var workspace = Path.Combine(Path.GetTempPath(), $"containerizer-runtime-{Guid.NewGuid():N}");
 		var archive = $"runtime-{Guid.NewGuid():N}.tar";
@@ -172,12 +117,10 @@ internal sealed partial class RuntimeEnvironmentCache(ContainerEngine engine, st
 			await using var resources = new BuildResources(engine, error);
 
 			var image = resources.RegisterImage();
-			Files.Write(Path.Combine(workspace, "Dockerfile"), $"FROM {engine.GetBuildReference(baseline)}\nRUN {recipe}\n", true);
+			Files.Write(Path.Combine(workspace, "Dockerfile"), $"FROM {engine.GetBuildReference(baseline)}\nRUN {recipe}\n{runtime?.Environment}\n", true);
 			await engine.BuildAsync(workspace, baseline.Platform, image, cancellation);
-			var runtimes = runtime == null ? string.Empty : await engine.RunAsync(["run", "--name", resources.RegisterContainer(), "--rm", "--network", "none", "--entrypoint", "dotnet", image, "--list-runtimes"], workspace, cancellation);
-
-			if(runtime != null)
-				GetInstalledRuntime(runtime, runtimes);
+			var probe = runtime == null ? default : await runtime.ProbeAsync(engine, resources, image, workspace, cancellation);
+			runtime?.Verify(probe.Output, probe.Metadata);
 
 			using var inspected = JsonDocument.Parse(await engine.InspectAsync(image, cancellation));
 			if(!ContainerEngine.MatchesPlatform(inspected.RootElement[0], baseline.Platform))
@@ -197,7 +140,8 @@ internal sealed partial class RuntimeEnvironmentCache(ContainerEngine engine, st
 				Archive = archive,
 				Hash = Files.Hash(path),
 				Length = new FileInfo(path).Length,
-				Runtimes = runtimes,
+				Runtimes = probe.Output ?? string.Empty,
+				Framework = probe.Metadata,
 				Environment = config.TryGetProperty("Env", out var variables) && variables.ValueKind == JsonValueKind.Array ? variables.EnumerateArray().Select(value => value.GetString()).ToArray() : [],
 			};
 
@@ -218,7 +162,7 @@ internal sealed partial class RuntimeEnvironmentCache(ContainerEngine engine, st
 		}
 	}
 
-	private static Record ReadRecord(string metadata, string root, string signature, string runtime)
+	private static Record ReadRecord(string metadata, string root, string signature, RuntimePlan runtime)
 	{
 		if(!File.Exists(metadata))
 			return null;
@@ -234,8 +178,7 @@ internal sealed partial class RuntimeEnvironmentCache(ContainerEngine engine, st
 			var path = Files.ResolveRelativePath(root, record.Archive);
 			if(!File.Exists(path) || new FileInfo(path).Length != record.Length || Files.Hash(path) != record.Hash)
 				return null;
-			if(runtime != null)
-				GetInstalledRuntime(runtime, record.Runtimes);
+			runtime?.Verify(record.Runtimes, record.Framework);
 
 			return record;
 		}
@@ -263,13 +206,12 @@ internal sealed partial class RuntimeEnvironmentCache(ContainerEngine engine, st
 		public string Hash { get; set; }
 		public long Length { get; set; }
 		public string Runtimes { get; set; }
+		public RuntimePlan.FrameworkMetadata Framework { get; set; }
 		public string[] Environment { get; set; }
 	}
 
 	[JsonSerializable(typeof(Record))]
 	private partial class CacheJson : JsonSerializerContext;
 
-	[GeneratedRegex(@"^(dotnet-runtime|aspnetcore-runtime)-(\d+\.\d+\.\d+)$")]
-	private static partial Regex GetRuntimeRegex();
 	#endregion
 }

@@ -4,6 +4,8 @@
 
 Terminal colors distinguish warnings, errors and success messages. Redirected output remains plain text on its original stream.
 
+The generator and native executor each use the UI language of the environment in which they run. Migrator diagnostics appear in Simplified Chinese for all Chinese locales, including `zh-TW` and `zh-HK`, and in English otherwise.
+
 Run `dotnet-migrate --help` or `dotnet-migrate -h` for common options: the command name is bold cyan, option names are cyan, and placeholders and candidate values are green. Help returns `0` without reading `.env` or processing input files. Once migration packaging starts, it ends with one elapsed-time line, with the command name and seconds in bold cyan. Failed operations also report elapsed time; timing alone does not indicate success.
 
 dotnet-migrate creates a portable migration archive and launcher. The package phase describes and prepares changes; the execution phase applies them to a target environment.
@@ -383,7 +385,7 @@ SQLite and DuckDB reject user sections. Privileges/Roles are comma- or pipe-sepa
 - **Removal:** `DropTable`, `DropIndex`, `DropView`, `DropProcedure`, `DropFunction`.
 
 ```ini
-[mysql automao program]
+[mysql shop program]
 Password=${program_password}
 Permission=ReadWrite
 Privileges=CreateTable,CreateIndex,AlterTable

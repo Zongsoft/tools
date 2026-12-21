@@ -38,6 +38,8 @@ executor 使用显式工厂选择六种数据库或 Amazon S3，实现连接、�
 
 Linux 需要匹配的 CPU 架构、允许执行程序的临时目录、POSIX sh、tar/gzip 和基本命令行工具。Shell 命令替换会去掉末尾换行，因此 Linux 入口先用 `wc -c` 检查字节数，再用 `cat` 读取标记并比较指纹。TLS 使用目标环境的证书信任配置。涉及 Kerberos/GSSAPI 等额外原生库的认证方式需要单独验证。Windows 需要系统 PowerShell、tar.exe 和发行目录内的原生 DLL。目标机无需 .NET。AOT 不启用 invariant globalization，保留中英文资源；原生产物位于 `executor/src/bin/<配置>/net11.0/<RID>/publish/`，同级 logs/ 和 symbols/ 分别保存日志/架构检查及符号。普通构建和独立发布通过文件链接收录到程序目录的 .migrator/<RID>/；NuGet 制包仅在 tools/.migrator/<RID>/ 保存一份，并移除包内各框架的重复副本。MigrationBundle 先检查程序目录的 .migrator/，该目录不存在时定位 tools/<TFM>/any/ 上两级的共享目录。不向源码目录写入原生产物。第三方 AOT 警告保留并审查，不屏蔽。
 
+制作端、执行器及共享代码的中文资源均使用 `zh`，由 .NET 按当前界面区域性逐级查找。例如，`zh-TW` 经 `zh-Hant` 回退到 `zh`，`zh-CN` 经 `zh-Hans` 回退到 `zh`。
+
 通用包版本由仓库根 Directory.Packages.props 管理；数据库驱动与 AWS SDK 在执行器项目通过 VersionOverride 维护。所有项目使用根 Directory.Packages.props 指定的 CodeAnalysis 版本，严格构建之外运行 IDE0049 verify。资源使用 ResXFileCodeGenerator；不编写本地化测试。普通构建不依赖 packager，也不启动容器。
 
 MigrationPlan 使用 Name 保存规范升迁名称，状态文件对应 name；使用 Steps 和 Databases，Step 与 Database 的连接设置统一命名为 Settings。步骤没有 Id，执行器按数组位置设置 MigrationContext.StepNumber；Database 不再保存 Id；Step.DatabaseIndex 引用 Databases 数组位置（从零开始），执行前校验范围及 provider 一致性，Amazon S3 省略该字段。数据库初始化、步骤执行和状态使用同一索引，状态字段为 databaseIndex。去重及 pending 恢复仍使用实际目标键，与数组位置无关。格式化序列化上下文复制 Serialization.Default.Options（包括 WhenWritingNull），与紧凑指纹共用空值规则，不在成员上重复注解。SQL 中间文件序号不补零，执行以列表顺序为准。
@@ -49,7 +51,7 @@ MigrationPlan 使用 Name 保存规范升迁名称，状态文件对应 name；�
 - [公共 Alpine 初始化脚本](../../.shared/setup-alpine.sh)校验 musl SDK，通过签名 APK 仓库准备 x64 构建工具和 ARM64 Sysroot。两个工具各自使用独立的 Pod 和缓存。[公共发布函数](../../.shared/native-aot.sh)将交付目录 `linux-x64`、`linux-arm64` 映射到 `linux-musl-*` 构建目标，每次使用新的中间目录并检查 ELF 文件。
 - [Migrator 发布脚本](../executor/build/publish.sh)选用 SQLite 的 musl 原生库，按托管包版本和目标架构选择 [DuckDB 官方 musl 归档](https://github.com/duckdb/duckdb/releases)，校验 SHA-256 后解压。Full 包自带的 Linux 二进制文件面向 glibc，不进入升迁包。
 - 每份 Linux 归档自带 `ld-musl`、C++ 运行库、zlib、OpenSSL、ICU 库及完整数据，第三方许可文件随包放入 `.library/licenses/`。发布时检查程序解释器、每个 ELF 文件的架构及各库的直接依赖是否齐备。libc 由加载器自身提供，符号文件单独存放。
-- 制作端检查加载器和执行器的 ELF 头，两者的权限均为 0755。内部 `migrate.sh` 将 `ICU_DATA` 和 `ld-musl` 的 `--library-path` 都指向解压目录下的 `.library/`，在 glibc 和 musl 主机上均保留数据库驱动的区域性支持和 `zh-Hans` 资源。运行时应保留完整目录，通过脚本启动。随包运行库更新后需重新构建并交付。
+- 制作端检查加载器和执行器的 ELF 头，两者的权限均为 0755。内部 `migrate.sh` 将 `ICU_DATA` 和 `ld-musl` 的 `--library-path` 都指向解压目录下的 `.library/`，在 glibc 和 musl 主机上均保留数据库驱动的区域性支持。运行时应保留完整目录，通过脚本启动。随包运行库更新后需重新构建并交付。
 - `publish.ps1`：在 Windows 本机使用 SDK 默认 publish/ 目录发布 win-x64 执行器，检查 PE 架构并分离符号文件。
 
 这些脚本只服务于构建，不随升迁包在目标机执行。

@@ -442,7 +442,7 @@ environment=DATABASE_ADDRESS
 required=true
 ```
 
-填写 `settings=mysql=store` 时，传入 `DATABASE_ADDRESS=store:3306`，并等待 `store:initialized`。同一模板对一个目标的多个依赖合并，优先采用 `initialized`。组件可在清单中用 `dependencies=store:healthy` 覆盖该要求。声明初始化任务的示例见[升迁](../README.zh-Hans.md#升迁)。
+填写 `settings=mysql=store` 时，传入 `DATABASE_ADDRESS=store:3306`，并等待 `store:initialized`。同一模板对一个目标的多个依赖合并，优先采用 `initialized`。组件可在清单中用 `dependencies=store:healthy` 覆盖该要求。同一组件显式重复声明同一状态时会合并，显式声明两种不同状态时会报错。声明初始化任务的示例见[升迁](../README.zh-Hans.md#升迁)。
 
 #### 格式化服务引用
 

@@ -106,6 +106,18 @@
   <data name="PackageFileAlreadyExists.Message" xml:space="preserve">
     <value>The output file '{0}' already exists. Use --overwrite to replace it, or choose another --output directory.</value>
   </data>
+  <data name="Daemon.Command.Message" xml:space="preserve">
+    <value>Use --daemon-command with a single foreground command. Use ./ for package files. Shell syntax and quoted arguments are unsupported.</value>
+  </data>
+  <data name="Daemon.Directory.Message" xml:space="preserve">
+    <value>--daemon-directory must resolve to a directory in the installed payload under the installation root or to the root itself.</value>
+  </data>
+  <data name="Daemon.Conflict.Message" xml:space="preserve">
+    <value>Cannot combine --daemon:{0} with --daemon-command or --daemon-directory.</value>
+  </data>
+  <data name="Daemon.File.Message" xml:space="preserve">
+    <value>The file '{0}' referenced by --daemon-command is missing from the installed payload. Check aliases and exclusions.</value>
+  </data>
   <data name="HostLocateFailed.Message" xml:space="preserve">
     <value>The daemon host location failed.</value>
   </data>
@@ -215,4 +227,16 @@
   </data>
   <data name="BindingsInvalid.Message" xml:space="preserve"><value>Invalid bindings document at "{0}" (rule: {1}).</value></data>
   <data name="BindingExtraction.Message" xml:space="preserve"><value>Cannot extract a binding from "{0}" at {1}:{2}, configuration "{3}", field "{4}" (rule: {5}).</value></data>
+  <data name="Daemon.Assembly.Message" xml:space="preserve">
+    <value>Cannot locate a unique installed DLL for '{0}' under the installation root. Check aliases and exclusions or specify --daemon-command.</value>
+  </data>
+  <data name="JavaEntry.Invalid" xml:space="preserve">
+    <value>Cannot identify the executable JAR for '{0}'. Use java [options] -jar app.jar [args]. Check the JVM options and place -jar before any main class, module or source file.</value>
+  </data>
+  <data name="ApplicationCommand.RelativeProgram" xml:space="preserve">
+    <value>ExecStart and the .application command array cannot start with the relative path '{0}'. Use an absolute path or a program name without slashes. Use ./ shorthand only with --daemon-command when generating a service.</value>
+  </data>
+  <data name="ApplicationInvalid.Message" xml:space="preserve">
+    <value>Invalid application contract (.application) at '{0}' ({1}). Check the main service, installed paths and runtime requirements.</value>
+  </data>
 </root>
