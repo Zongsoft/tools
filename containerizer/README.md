@@ -710,6 +710,8 @@ dependencies=api:healthy
 
 Ship the executable JAR or the Node.js application with its production dependencies, including any native modules built for the target. The maker runs no Maven, Gradle or npm build. Java, Node.js and Python use verified Linux archives. Native DEB and RPM package requirements still have to resolve through the distribution’s repositories. Custom distribution profiles are optional.
 
+To run an executable JAR on Java 8, set `runtime=java@8` or `runtime=jre@8` in the application section. For example, package the application with `--runtime:java@8 "--daemon-command:java -jar fixture.jar"` and select `java@8` in the container manifest. The maker installs the Eclipse Temurin JRE for the target architecture. You can use the built-in distribution without supplying a JRE or a custom template. Use `8` as the major version even though `java -version` displays `1.8`.
+
 `runtime=java` and `runtime=jre` require an executable JAR. In `java -Xmx256m -jar server.jar -jar data.jar`, the entry is `server.jar` and the application receives `-jar data.jar`. Both `plan` and `make` reject `java com.example.Main -jar server.jar` because it launches a class. With `runtime=provided`, `file!` mounts require an identifiable Java entry. See [Java launch options](../packager/docs/application-contract.md#java-entry).
 
 For `node --require ./helper.js --import ./setup.mjs ./server.mjs`, the main script is `./server.mjs`. Include it in the package and keep it clear of `file!` mounts. Use `--` to end interpreter options. Arguments after the script are passed through. An unknown option before the script or a missing main script fails planning with the built-in Node.js runtime. See the [supported option forms](docs/implementation.md#node-entry).

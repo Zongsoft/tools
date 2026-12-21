@@ -93,6 +93,7 @@ internal static partial class RuntimeCatalog
 				foreach(var section in profile.Sections["release"].Sections)
 				{
 					var version = section.Entries["version"]?.Value;
+					var build = section.Entries["build"]?.Value ?? version;
 
 					if(version == null || !ReleaseVersion().IsMatch(version))
 						throw Invalid(name);
@@ -104,7 +105,7 @@ internal static partial class RuntimeCatalog
 
 						if(!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||
 							hash?.Length != 64 || !hash.All(char.IsAsciiHexDigit) ||
-							!definition.Releases.TryAdd((architecture, version), new(version, url, hash)))
+							!definition.Releases.TryAdd((architecture, version), new(version, url, hash, build)))
 							throw Invalid(name);
 					}
 				}
@@ -148,6 +149,6 @@ internal static partial class RuntimeCatalog
 			this.Name == ApplicationDocument.PythonRuntime && PythonEntry.IsVersioned(executable);
 	}
 
-	internal sealed record Release(string Version, string Url, string Hash);
+	internal sealed record Release(string Version, string Url, string Hash, string Build);
 	#endregion
 }

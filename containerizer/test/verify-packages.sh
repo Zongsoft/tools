@@ -322,6 +322,12 @@ for format in tar deb rpm; do
 	plan java-version 2 runtime=java@21
 	plan invalid-path 2 runtime=java 'environment!PATH=/nonexistent'
 
+	package java8 --runtime:java@8 '--daemon-command:java -jar api.jar' api.jar:bin/api.jar
+	plan java8 0 runtime=jre@8
+	check_setting java8 'runtime=java@8'
+	plan java8-default 0 runtime=java
+	plan java8-conflict 2 runtime=java@17
+
 	package exact --runtime:java@21.0.13.1 '--daemon-command:java -jar api.jar' api.jar:bin/api.jar
 	plan exact-line 0 runtime=java@21.0
 	plan exact-short 2 runtime=java@21.0.13

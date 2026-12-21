@@ -710,6 +710,8 @@ dependencies=api:healthy
 
 安装包应交付可执行 JAR，或包含生产依赖的 Node.js 应用。原生扩展要适配目标平台。制作端不执行 Maven、Gradle 或 npm 构建。Java、Node.js 和 Python 从校验过的 Linux 归档安装。DEB 和 RPM 自身声明的系统软件包依赖仍须由发行版软件源满足。常规项目无需提供自定义发行版目录。
 
+要用 Java 8 启动可执行 JAR，在应用段填写 `runtime=java@8` 或 `runtime=jre@8`。例如，制包时使用 `--runtime:java@8 "--daemon-command:java -jar fixture.jar"`，容器清单可直接选择 `java@8`。工具按目标架构安装 Eclipse Temurin JRE，无需自备 JRE 或自定义发行版模板。Java 8 的主版本写作 `8`，不要使用 `java -version` 显示的 `1.8`。
+
 `runtime=java` 和 `runtime=jre` 只支持可执行 JAR。例如 `java -Xmx256m -jar server.jar -jar data.jar` 的入口是 `server.jar`，后面的 `-jar data.jar` 会传给应用。`java com.example.Main -jar server.jar` 属于主类启动，`plan` 和 `make` 会拒绝。选择 `runtime=provided` 时，若无法确定 Java 入口，不能使用 `file!` 挂载。详见 [Java 启动选项](../packager/docs/application-contract.zh-Hans.md#java-entry)。
 
 在 `node --require ./helper.js --import ./setup.mjs ./server.mjs` 中，主脚本是 `./server.mjs`。请把主脚本打入安装包，避免用 `file!` 覆盖它。可用 `--` 结束解释器选项。主脚本后的参数原样传递。使用内置 Node.js 时，脚本前出现无法识别的选项或包内缺少主脚本都会导致规划失败。详见[支持的选项形式](docs/implementation.zh-Hans.md#node-entry)。

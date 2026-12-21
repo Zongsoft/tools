@@ -112,7 +112,8 @@ internal sealed partial class RuntimePlan(RuntimeCatalog.Definition definition, 
 			var version = this.Release.Version;
 			var valid = this.Definition.Provider switch
 			{
-				"temurin" => output.Contains($"(build {version})", StringComparison.Ordinal) || output.Contains($"(build {version}-", StringComparison.Ordinal),
+				// JRE 8 的 java -version 使用旧式构建号，锁定标识仍使用发行版本。
+				"temurin" => output.Contains($"(build {this.Release.Build})", StringComparison.Ordinal) || output.Contains($"(build {this.Release.Build}-", StringComparison.Ordinal),
 				"nodejs" => output == $"v{version}",
 				"cpython" => output == $"Python {version}",
 				_ => false,

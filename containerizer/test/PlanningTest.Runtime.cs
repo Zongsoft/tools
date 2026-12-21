@@ -49,6 +49,23 @@ partial class PlanningTest
 	}
 
 	[Theory]
+	[InlineData("x64", "x64")]
+	[InlineData("arm64", "aarch64")]
+	public void Java8VerifiesTheRuntimeBuildAndLocksTheReleaseVersion(string architecture, string target)
+	{
+		var input = this.WriteRuntimePackage("api.tar.gz", "java -jar api.jar", "runtime=jre@8", architecture);
+		var manifest = ManifestFactory.Create(CreateContext(input), planning: true);
+		var app = Assert.Single(ServicePlanner.Prepare(manifest));
+		var runtime = app.Runtime;
+
+		Assert.Equal("java@8", app.Component["runtime"]);
+		Assert.Contains($"OpenJDK8U-jre_{target}_linux_hotspot_8u514b01.tar.gz", runtime.Release.Url);
+		Assert.Equal("temurin@8.0.514+1", runtime.Verify("OpenJDK Runtime Environment (Temurin)(build 1.8.0_514-b01)"));
+		Assert.Throws<ContainerizationException>(() => runtime.Verify("OpenJDK Runtime Environment (Temurin)(build 1.8.0_514-b02)"));
+		Assert.Throws<ContainerizationException>(() => runtime.Verify("OpenJDK 64-Bit Server VM (Temurin)(build 25.514-b01, mixed mode)"));
+	}
+
+	[Theory]
 	[InlineData("api.tar.gz", "Java", "java -Xmx256m -jar api.jar --flag", "java", "api.jar", "x64")]
 	[InlineData("api.deb", "JRE@17", "/usr/bin/java -jar /opt/api/a.jar", "java@17", "/opt/api/a.jar", "arm64")]
 	[InlineData("api.rpm", "java@25", "java -jar a.jar", "java@25", "a.jar", "x64")]

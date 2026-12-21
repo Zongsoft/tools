@@ -212,6 +212,8 @@ Podman 构建使用已验证的本地镜像并禁止拉取；Docker 使用独立
 
 **版本来源与环境。** [运行时目录](../src/Runtimes/RuntimeCatalog.cs)通过配置中的 `executable` 和 `executables` 识别启动程序。声明别名不扩展可执行文件列表。归档配置根级 `default` 指定未填写版本时选用的版本线，`[release …]` 中的 `version` 标识一个具体制品。[.NET 配置](../templates/runtimes/dotnet.profile)和 [ASP.NET Core 配置](../templates/runtimes/aspnetcore.profile)从应用元数据确定版本要求，因此没有固定的 `default`。运行时配置可用 `[environment]` 声明静态环境变量默认值。变量随运行时环境参与缓存签名并写入最终镜像，应用环境只在应用层覆盖。
 
+**Temurin 版本校验。** [Java 配置](../templates/runtimes/java.profile)的 `version` 使用 Adoptium 的 `semver`，用于版本选择和 `runtime-id` 锁定。Java 8 在 `java -version` 的运行环境行中输出旧式构建号，配置项 `build` 对应 Adoptium 的 `openjdk_version`。省略 `build` 时按 `version` 校验。公共运行环境和最终镜像均检查该构建号，回放还须匹配目标架构的 `runtime-sha256`。
+
 **Java 入口。** 两端通过 `ApplicationEntry.Resolve` 调用 [JavaEntry](../../.shared/JavaEntry.cs)。内置 Java 按[应用交接契约](../../packager/docs/application-contract.zh-Hans.md#java-entry)识别可执行 JAR。规划和草稿回放均保留完整命令，只将启动 JAR 路径写入 `RuntimePlan.File`。主类、模块或源文件之后的 `-jar` 无法指定入口。
 
 <a id="node-entry"></a>

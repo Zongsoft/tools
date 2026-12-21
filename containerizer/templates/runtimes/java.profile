@@ -6,6 +6,14 @@ home=JAVA_HOME
 verify=-version
 libraries=libstdc++;zlib
 
+[release 8.0.514_1]
+version=8.0.514+1
+build=1.8.0_514-b01
+x64=https://github.com/adoptium/temurin8-binaries/releases/download/jdk8u514-b01/OpenJDK8U-jre_x64_linux_hotspot_8u514b01.tar.gz
+x64-sha256=b3e38dc60261a548fe83d297bf6faf7880f1b84f7d48e5741f3c6f3c3021cd4d
+arm64=https://github.com/adoptium/temurin8-binaries/releases/download/jdk8u514-b01/OpenJDK8U-jre_aarch64_linux_hotspot_8u514b01.tar.gz
+arm64-sha256=5669548cd06075421e2c1f8c9e9430f4f5c25179f1a72ed3bb25358f8070ad74
+
 [release 17.0.21.1_2]
 version=17.0.21.1+2
 x64=https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jre_x64_linux_hotspot_17.0.21.1_2.tar.gz

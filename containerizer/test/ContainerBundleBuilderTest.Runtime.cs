@@ -59,6 +59,7 @@ partial class ContainerBundleBuilderTest
 
 	[Theory]
 	[InlineData("podman", "java", "debian@13")]
+	[InlineData("podman", "java@8", "debian@13")]
 	[InlineData("docker", "node", "rocky@9")]
 	[InlineData("podman", "jre@17", "rocky@9")]
 	[InlineData("docker", "nodejs@22", "debian@13")]
@@ -75,7 +76,8 @@ partial class ContainerBundleBuilderTest
 		var plan = RuntimeResolver.Resolve(source, manifest, null);
 		var release = plan.Release;
 		var expected = $"{plan.Definition.Provider}@{release.Version}";
-		var runner = new BuildRunner { Probe = _ => java ? new(0, "", $"OpenJDK Runtime Environment (build {release.Version}-LTS)") : new(0, $"v{release.Version}\n", "") };
+		var build = runtime == "java@8" ? "1.8.0_514-b01" : $"{release.Version}-LTS";
+		var runner = new BuildRunner { Probe = _ => java ? new(0, "", $"OpenJDK Runtime Environment (build {build})") : new(0, $"v{release.Version}\n", "") };
 		var archive = await this.CreateBuilder(runner).BuildAsync(manifest, TestContext.Current.CancellationToken);
 		var recipe = Assert.Single(runner.RuntimeRecipes);
 		var completed = ContainerManifest.Read(manifest.ManifestPath).Components[0];

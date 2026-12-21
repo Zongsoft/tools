@@ -33,6 +33,10 @@ README 面向使用者；implementation 解释当前契约和实现；本文件�
 
 工具通过共享 Utility 显式启用 TemplateEvaluatorOptions.Fallback；同一命名空间按来源顺序查询，全部未找到才逐级进入父命名空间及全局，最后查询来源已声明的默认值。原始值读取、递归模板和指令参数评估使用同一设置。Profile 变量视图不自行展开模板。共享 Utility 只读取指定工作源目录直属的 `.env`，其他配置由 `#@import` 显式导入，不搜索父目录或子目录。
 
+## 更新 Temurin JRE
+
+在 [Java 配置](templates/runtimes/java.profile)中按 Adoptium 正式发行版的 `semver` 填写 `version`。核对 Linux HotSpot JRE 的 x64 和 aarch64 制品、官方 SHA-256 及解压一层后的 `bin/java`。Java 8 另用 `openjdk_version` 填写 `build`，以 `java -version` 的运行环境行核对，避免误用虚拟机行的版本。用可执行 JAR 验证 `plan`、`make`、完成清单回放和最终镜像入口，区分归档检查与目标架构实测。
+
 ## 添加内置服务模板
 
 在 [templates](templates) 根目录新增以服务名命名的 `.template` 文件，按[模板参考](docs/templates.zh-Hans.md)声明镜像和运行参数。使用小写组件名，无需维护 C# 名称表。优先选择上游最新稳定版，核对官方发布记录、镜像标签和目标架构。`image` 只写仓库，用模板根字段 `tag` 声明已核实的默认镜像标签，`version` 保留给模板协议。验证显式标签与 `.settings` 覆盖、无标签时回退到 `latest` 以及草稿回放。项目特有的配置和旧版适配保留在项目模板中。

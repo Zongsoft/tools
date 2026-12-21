@@ -3,24 +3,18 @@
 		<OutputType>Exe</OutputType>
 		<TargetFrameworks>net10.0;net11.0</TargetFrameworks>
 		<DefineConstants>$(DefineConstants);CONTAINERIZER</DefineConstants>
-		<Version>3.0.0</Version>
+		<Version>3.1.0</Version>
 		<PackAsTool>true</PackAsTool>
 		<ExecutorDirectory>../executor/src/bin/$(Configuration)/net11.0</ExecutorDirectory>
 		<ToolCommandName>dotnet-containerize</ToolCommandName>
 		<PackageDescription>The Zongsoft Containerization .NET Tool.</PackageDescription>
 		<PackageReleaseNotes>简体中文
-- package 应用必须包含 .application。旧包缺少该文件时，请用新版 Packager 重新制包。容器化应用包不能内嵌升迁，请在清单中用 migration#N 单独声明。
-- 移除 dependences。需要语言运行时的应用须显式设置 runtime，包括 .NET 和 ASP.NET Core。受管 nginx 由包内 Web 配置自动启用，可在 [nginx] 中指定 tag。
-- 新增内置 Java、Node.js 和 Python 运行时。规划时核对包与清单的版本要求，完成清单记录实际版本及适用的 SHA-256 摘要。通过 ELF 分析识别原生依赖，可用 libraries 补充运行库。静态链接程序可省略 runtime 和 libraries。
-- 用 user 设置运行用户和组，用 writable 指定可写目录，writable=* 允许写入整个应用目录。package 应用支持用 file! 只读挂载外部文件，挂载目标可相对安装根填写，不能覆盖启动入口。
-- package 和 image 应用统一使用 dependencies，启动和重启时检查依赖健康状态及基础服务的升迁初始化状态。
+- 容器化可执行 JAR 时，设置 runtime=java@8 或 runtime=jre@8 即可使用内置 Eclipse Temurin JRE 8，无需自备 JRE 或自定义发行版模板。默认 Java 版本保持不变。
+- 制作时校验 Java 8 的构建号，完成清单锁定运行时版本和目标架构对应的 SHA-256 摘要。
 
 English
-- Package applications require .application. Use the new Packager to rebuild any service package missing this file. Packages with embedded migrations are rejected. Declare migrations separately with migration#N in the manifest.
-- The dependences field is no longer supported. Explicitly set runtime for applications that need a language runtime, including .NET and ASP.NET Core. Packaged Web configuration enables managed nginx automatically. Set tag in [nginx] to pin its version.
-- Built-in runtimes now include Java, Node.js and Python. Planning checks package and manifest version constraints. Completed manifests record resolved versions and applicable SHA-256 digests. ELF analysis identifies native dependencies. Use libraries to add requirements. Statically linked programs can omit both runtime and libraries.
-- Use user to set the account and group. List writable directories in writable or use writable=* for the entire application directory. Package applications support read-only file! mounts with absolute or installation-relative targets. Mounts cannot replace startup files.
-- Both package and image applications use dependencies. On start and restart, Containerizer checks dependency health and verifies that migrations have initialized the required infrastructure services.</PackageReleaseNotes>
+- Set runtime=java@8 or runtime=jre@8 to run an executable JAR with the built-in Eclipse Temurin JRE 8. No separate JRE or custom distribution template is needed. The default Java version is unchanged.
+- Containerizer verifies the Java 8 build number and records the runtime version and architecture-specific SHA-256 digest in the completed manifest.</PackageReleaseNotes>
 		<Product>Zongsoft Containerizer</Product>
 		<PackageProjectUrl>https://github.com/Zongsoft/tools/tree/main/containerizer</PackageProjectUrl>
 		<RepositoryUrl>https://github.com/Zongsoft/tools/tree/main/containerizer</RepositoryUrl>
