@@ -76,6 +76,8 @@ MigrationPrivileges 将 20 项统一能力规范化，并在指纹之前将 Perm
 
 数据库用户由 `MigrationPlan.Database.User` 表达，并保存在 `Database.Users`。例如数据库项声明 `Name=orders`，其 Users 包含 `Name=reader`、`Permission=readonly`，则 reader 的权限随 orders 数据库执行；Host、Privileges、Roles 与初始密码也属于这个用户声明。共享模型、权限校验和执行器使用同一嵌套类型。
 
+MySQL 执行器用 `SHOW GLOBAL VARIABLES WHERE Variable_name = 'partial_revokes'` 精确查询开关。MySQL 5.7 返回空集，与开关关闭时一样，生成库级授权时转义库名中的反斜杠、`_` 和 `%`。开关开启时直接引用库名。查询出错会中止授权。
+
 ### 两阶段求值与执行状态
 
 `MigrationLoader` 通过默认指示符 `$` 的 `TemplateEvaluator` 读取参数。段名用于定位配置，数据库和用户段的可选 `Name` 映射到计划中的实际名称。计划中的字符串保留 `@{...}` 的大小写和位置。制作和加载计划时校验结构、参数名、静态值和引用关系，延后依赖运行时值的转换、派生默认值和校验。例如 TDengine 的 `Keep` 含运行时变量时，未指定的 `Duration` 要等确定保留天数后才能计算。

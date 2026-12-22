@@ -350,7 +350,7 @@ MySQL 的 `Secured=false` 映射 `SslMode=Disabled`，`Secured=true` 映射 `Ssl
 
 确定的默认值在生成计划时补齐并参与验证和指纹。全部设置仅用于新库，已有库不比较、不修改。不支持的服务端设置明确失败。
 
-MySQL 两项均省略时使用表中默认值；仅指定非默认 Charset 时使用该字符集的服务端默认排序规则；仅指定 Collation 时由它确定字符集；同时指定时在建库前查询服务端检查匹配。MySQL 拒绝 Timezone。
+MySQL 两项均省略时使用表中默认值；仅指定非默认 Charset 时使用该字符集的服务端默认排序规则；仅指定 Collation 时由它确定字符集；同时指定时在建库前查询服务端检查匹配。MySQL 拒绝 Timezone。新建 MySQL 5.7 数据库时，请显式指定该版本支持的排序规则，例如 `Collation=utf8mb4_unicode_ci`。
 
 PostgreSQL 仅提供 libc locale，编码、locale、模板必须相容，不硬编码区域名称。Timezone 在新库创建后设置，之后重新连接业务库。SQL Server 不接受独立 Charset 或库级 Timezone。DuckDB 库段仅支持 Path、CommandTimeout。SQLite 编码在首次初始化时持久化，不接受库级 Collation、Timezone。
 
@@ -407,7 +407,7 @@ Privileges=CreateTable,CreateIndex,AlterTable
 
 ### 驱动展开与限制
 
-- MySQL：基础操作映射同名原生权限；CreateProcedure/CreateFunction 合并为 CREATE ROUTINE，AlterProcedure/AlterFunction 合并为 ALTER ROUTINE 和 CREATE ROUTINE，DropProcedure/DropFunction 合并为 ALTER ROUTINE。CreateIndex/DropIndex 共用 INDEX；AlterIndex 补齐 ALTER、CREATE、INSERT、INDEX；AlterTable 还包含 REFERENCES。CreateView 包含 CREATE VIEW、SHOW VIEW、SELECT，AlterView 再包含 DROP；DropTable/DropView 共用 DROP。合并后的权限只授权一次，保留数据库名通配符转义。Admin 展开 20 项能力，不使用全局 ALL 或转授权。
+- MySQL：基础操作映射同名原生权限；CreateProcedure/CreateFunction 合并为 CREATE ROUTINE，AlterProcedure/AlterFunction 合并为 ALTER ROUTINE 和 CREATE ROUTINE，DropProcedure/DropFunction 合并为 ALTER ROUTINE。CreateIndex/DropIndex 共用 INDEX；AlterIndex 补齐 ALTER、CREATE、INSERT、INDEX；AlterTable 还包含 REFERENCES。CreateView 包含 CREATE VIEW、SHOW VIEW、SELECT，AlterView 再包含 DROP；DropTable/DropView 共用 DROP。合并后的权限只授权一次。库名中的 `_` 和 `%` 均按字面值授权。例如，为 `tenant_20` 授权不会同时授权 `tenantX20`。Admin 展开 20 项能力，不使用全局 ALL 或转授权。
 - SQL Server：数据和执行权限授权到目标数据库；DDL 所需 CREATE TABLE/VIEW/PROCEDURE/FUNCTION 授权到该库，ALTER、VIEW DEFINITION 及适用的 REFERENCES 授权到业务 schema。ALTER ON SCHEMA 也允许创建序列及修改、删除 schema 内其他对象，这是允许的颗粒度扩大。基础读写为已有序列单独补齐 UPDATE，ReadOnly 不向业务表授予 UPDATE；Execute 为已有表值函数补齐 SELECT。不自动加入 db_owner。
 - PostgreSQL：先授予目标库 CONNECT、业务 schema USAGE；创建对象的能力包含 schema CREATE。已有表、序列、例程及迁移连接账号将来创建的对象得到相应权限。CreateIndex、Alter*、Drop* 会检查相关现有对象的所有者权限；不足时抛出派生自 NotSupportedException 的 MigrationPrivilegeException，不自动转移所有权或授予 SUPERUSER。Admin 也必须满足所有权条件，GRANT ALL 不能替代。schema CREATE 会同时允许创建多种对象。
 - TDengine：统一能力目前仅支持 Select、Insert、Delete，展开为已有 READ/WRITE 授权；ReadWrite/Admin 包含无法满足的操作，提前报告 UnsupportedOperation。实际授权仍要求服务器支持原有授权语法及版本类型。SQLite、DuckDB 没有数据库账号授权模型。

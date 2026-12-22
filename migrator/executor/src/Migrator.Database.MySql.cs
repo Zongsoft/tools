@@ -75,8 +75,9 @@ partial class Migrator
 				await connection.OpenAsync(cancellation);
 				var timeout = database.Options.Seconds("CommandTimeout", 300);
 				var quote = await GetLiteralAsync(connection, timeout, cancellation);
-				var partial = await QueryAsync(connection, "SELECT @@GLOBAL.partial_revokes", timeout, cancellation);
-				var literalScope = partial.Count > 0 && partial[0][0] is "1" or "ON";
+				// MySQL 5.7 没有 partial_revokes，按名称查询返回空集，库名仍按通配模式处理。
+				var partial = await QueryAsync(connection, "SHOW GLOBAL VARIABLES WHERE Variable_name = 'partial_revokes'", timeout, cancellation);
+				var literalScope = partial.Count > 0 && partial[0][1] is "1" or "ON";
 				var scope = Quote(literalScope ? database.Name : database.Name.Replace("\\", "\\\\").Replace("_", "\\_").Replace("%", "\\%")) + ".*";
 
 				foreach(var user in database.Users)

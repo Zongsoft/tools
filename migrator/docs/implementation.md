@@ -77,6 +77,8 @@ The help entry point matches standalone `--help`/`-h` before parsing business co
 
 `MigrationPlan.Database.User` represents entries in `Database.Users`. For a database named `orders`, a user named `reader` with `Permission=readonly` is provisioned for that database. Host, Privileges, Roles and the initial password belong to the same user declaration. Shared models, privilege validation and executors use this nested type.
 
+The MySQL executor queries the exact variable name with `SHOW GLOBAL VARIABLES WHERE Variable_name = 'partial_revokes'`. MySQL 5.7 returns no rows. In that case, or when the setting is off, the executor escapes backslashes, `_` and `%` in database-level grants. When the setting is on, it quotes the database name directly. A query failure stops the grant phase.
+
 ### Two-stage evaluation and execution state
 
 `MigrationLoader` reads parameters with the default `$` sigil of `TemplateEvaluator`. Section names select configuration. The optional `Name` in database and user sections supplies the actual name in the plan. Strings retain the spelling and position of `@{...}`. Packaging and plan loading check structure, parameter names, constant values and references. Conversions, derived defaults and checks that depend on runtime values wait for execution. For example, a dynamic TDengine `Keep` delays the default calculation for `Duration`.

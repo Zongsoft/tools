@@ -33,6 +33,8 @@ Native AOT 显式发布 Linux x64/arm64 与 Windows x64 到 `executor/src/bin/<�
 
 检查 `logs/dependencies.txt` 中执行器和各原生库的架构与依赖，检查 NuGet 包中 `tools/.migrator/<RID>/ld-musl` 直接对应文件。检查升迁归档的 `.library/` 目录，确认加载器和执行器权限为 0755，ICU 数据和许可文件齐备。用同一架构的同一归档在隔离的 Alpine、glibc 镜像中从其他目录运行生成的脚本，核对无系统 ICU 时的中英文诊断、SQLite 和 DuckDB 的 `apply`、`status`、`check` 及 HTTPS 证书验证。ARM64 模拟与真机分开记录。Pod 使用相对 YAML 路径，继承根中央包和公共构建属性；Linux 发布禁用只读规范配置的同步。DNS 或挂载修改需重建专用 Pod；保留缓存，不修改其他容器。普通 dotnet build/test 不启动环境。文档集中维护命令用法、输入协议和实现机制；临时验证文件在结束后清理。
 
+修改 MySQL 库级授权时，覆盖 `partial_revokes` 不存在、关闭和开启三种情况，确认查询失败会中止授权。使用隔离实例验证只读账号能读取 `tenant_20`，不能读取 `tenantX20` 或写入目标库。MySQL 5.7 测试建库时显式设置 `Collation=utf8mb4_unicode_ci`。
+
 权限变更同时更新 MigrationPrivileges 与驱动展开：统一名称只映射库内能力，ReadWrite 含 Execute，基础读写含 Sequence 取值，CreateTable/CreateIndex 含适用的序列创建。允许粗粒度合并，禁止公开 NativePrivileges 或隐式实例权限。角色范围和 PostgreSQL 所有权不足明确报不支持；测试覆盖合并去重、范围拒绝、权限阶段失败及指纹。
 
 输出逻辑统一复用仓库 `.shared/Utility.Output.cs`：FormatOutput/FormatError 负责格式化，WriteOutput/WriteError 负责终端与文本写入器分流，HandleFailure 负责命令异常输出和已处理标记；各工具只决定退出码和业务诊断，不另建相同的包装层。用 Core CommandOutletContent 分段保存正文和参数：警告为暗黄色正文配粗体青色参数，错误为暗红色正文配粗体紫色参数。追加内容时从 Last 节点追加。Terminals 负责颜色；重定向和调用方提供的错误写入器保留原通道及纯文本；不要把 ANSI 序列写入报告或诊断回调。

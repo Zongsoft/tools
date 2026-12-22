@@ -311,21 +311,46 @@ public sealed partial class MigrationDatabaseUsersTest
 	}
 
 	[Theory]
-	[InlineData(false, "`tenant\\_20\\%`.*")]
-	[InlineData(true, "`tenant_20%`.*")]
-	public async Task MySql_DatabaseWildcardCharacters_GrantTargetsOnlyLiteralDatabaseAsync(bool partialRevokes, string scope)
+	[InlineData(null, "`tenant\\_20\\%`.*")]
+	[InlineData("OFF", "`tenant\\_20\\%`.*")]
+	[InlineData("0", "`tenant\\_20\\%`.*")]
+	[InlineData("ON", "`tenant_20%`.*")]
+	[InlineData("1", "`tenant_20%`.*")]
+	public async Task MySql_DatabaseWildcardCharacters_GrantTargetsOnlyLiteralDatabaseAsync(string partialRevokes, string scope)
 	{
 		using var directory = new MigrationTestDirectory();
 		var database = Database("mysql");
 		database.Name = "tenant_20%";
 		database.Users[0].Permission = "readonly";
 		var commands = new List<string>();
-		var driver = new Migrator.Database.MySql((_, _) => new RecordingConnection(commands, sql => sql == "SELECT @@GLOBAL.partial_revokes" ? [[partialRevokes ? "1" : "0"]] : []));
+		var driver = new Migrator.Database.MySql((_, _) => new RecordingConnection(commands, sql => sql switch
+		{
+			"SELECT @@SESSION.sql_mode" => [],
+			"SHOW GLOBAL VARIABLES WHERE Variable_name = 'partial_revokes'" => partialRevokes == null ? [] : [["partial_revokes", partialRevokes]],
+			_ => throw new InvalidOperationException(sql),
+		}));
 
 		await driver.GrantAsync(database, new(directory.Path, Path.Combine(directory.Path, "state")), TestContext.Current.CancellationToken);
 
 		Assert.Equal("GRANT SELECT ON " + scope + " TO 'application'@'%'", Assert.Single(commands, sql => sql.StartsWith("GRANT", StringComparison.Ordinal)));
 	}
+
+	[Fact]
+	public async Task MySql_FailedVariableQuery_StopsBeforeGrantingAsync()
+	{
+		using var directory = new MigrationTestDirectory();
+		var database = Database("mysql");
+		database.Name = "tenant_20";
+		var commands = new List<string>();
+		var failure = new CatalogException();
+		var driver = new Migrator.Database.MySql((_, _) => new RecordingConnection(commands, sql => sql == "SELECT @@SESSION.sql_mode" ? [] : throw failure));
+
+		var error = await Assert.ThrowsAsync<CatalogException>(() => driver.GrantAsync(database, new(directory.Path, Path.Combine(directory.Path, "state")), TestContext.Current.CancellationToken));
+
+		Assert.Same(failure, error);
+		Assert.DoesNotContain(commands, sql => sql.StartsWith("GRANT", StringComparison.Ordinal));
+	}
+
 	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]

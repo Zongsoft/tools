@@ -3,14 +3,14 @@
 		<OutputType>Exe</OutputType>
 		<TargetFrameworks>net10.0;net11.0</TargetFrameworks>
 		<DefineConstants>$(DefineConstants);MIGRATOR</DefineConstants>
-		<Version>2.2.0</Version>
+		<Version>2.2.1</Version>
 		<ExecutorDirectory>../executor/src/bin/$(Configuration)/net11.0</ExecutorDirectory>
 		<PackAsTool>true</PackAsTool>
 		<ToolCommandName>dotnet-migrate</ToolCommandName>
 		<PackageDescription>The Zongsoft Migration .NET Tool.</PackageDescription>
-		<PackageReleaseNotes>制作端和执行器按各自的界面语言显示诊断信息。所有中文区域均使用简体中文，其他语言使用英文。
+		<PackageReleaseNotes>修复 MySQL 5.7 因缺少 partial_revokes 系统变量而无法完成用户授权的问题。库名中的下划线和百分号按字面值匹配。请重新制作受影响的升迁包，以包含修复后的执行器。
 
-The packaging tool and executor each follow their own UI language for diagnostics. All Chinese locales use Simplified Chinese. Other locales use English.</PackageReleaseNotes>
+Fixed database grants on MySQL 5.7 when the partial_revokes system variable is unavailable. Underscores and percent signs in database names are treated literally. Rebuild affected migration archives to include the updated executor.</PackageReleaseNotes>
 		<Product>Zongsoft Migration Tool</Product>
 		<Description>Zongsoft Application Migration Tool.</Description>
 		<PackageProjectUrl>https://github.com/Zongsoft/tools/tree/main/migrator</PackageProjectUrl>
