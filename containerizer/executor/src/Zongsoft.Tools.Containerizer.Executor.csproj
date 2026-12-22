@@ -5,6 +5,7 @@
 		<IsPackable>false</IsPackable>
 		<UseAppHost>true</UseAppHost>
 		<PublishAot>true</PublishAot>
+		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 		<InvariantGlobalization>true</InvariantGlobalization>
 		<PredefinedCulturesOnly>false</PredefinedCulturesOnly>
 		<IsAotCompatible>true</IsAotCompatible>
@@ -13,6 +14,7 @@
 	</PropertyGroup>
 
 	<ItemGroup>
+		<DirectPInvoke Include="libc" />
 		<InternalsVisibleTo Include="Zongsoft.Tools.Containerizer.Executor.Tests" />
 	</ItemGroup>
 

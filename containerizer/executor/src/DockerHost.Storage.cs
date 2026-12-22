@@ -109,12 +109,15 @@ partial class DockerHost
 
 	public async Task FinalizePurgeAsync(Installation installation, CancellationToken cancellation)
 	{
-		if(!Directory.Exists(installation.DataRoot))
-			return;
-
 		var directory = installation.Directories.SingleOrDefault(item => item.Path == installation.DataRoot);
-		if(directory == null || !directory.Created)
+		if(directory == null)
+		{
+			Files.EnsureNoLinks(installation.DataRoot);
+			if(!Path.Exists(installation.DataRoot))
+				return;
+
 			throw new ContainerizationException(9, Properties.Resources.DockerHost_22_Message);
+		}
 
 		await this.DeleteOwnedDirectoryAsync(installation, directory, cancellation);
 	}
@@ -123,7 +126,6 @@ partial class DockerHost
 	#region 私有方法
 	private void PrepareOwnedDirectory(Installation installation, string path)
 	{
-		this.ValidateOwnedPath(installation, path);
 		Files.EnsureNoLinks(path);
 		var record = installation.Directories.FirstOrDefault(item => item.Path == path);
 
@@ -147,6 +149,7 @@ partial class DockerHost
 		Directory.CreateDirectory(path);
 		var marker = Path.Combine(path, ".containerizer-owner");
 
+		Files.EnsureNoLinks(marker);
 		if(!File.Exists(marker) && Directory.EnumerateFileSystemEntries(path).Any())
 			throw new ContainerizationException(3, Properties.Resources.DockerHost_16_Message);
 		if(File.Exists(marker) && File.ReadAllText(marker).Trim() != $"{installation.Name}/{record.Token}")
@@ -170,18 +173,30 @@ partial class DockerHost
 			this.OverlapsManagedPaths(path))
 			throw new ContainerizationException(3, Properties.Resources.DockerHost_28_Message);
 	}
+
 	private async Task DeleteOwnedDirectoryAsync(Installation installation, Installation.OwnedDirectory directory, CancellationToken cancellation)
 	{
+		var data = this.IsDataPath(installation, directory.Path);
+		if(data)
+			this.ValidateDataPath(directory.Path, installation.Name);
+
+		if(data && OperatingSystem.IsLinux())
+		{
+			var path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory.Path));
+			await this.ValidateMountsAsync(path, cancellation);
+			DataDirectory.Delete(path, installation.Name, directory);
+			return;
+		}
+
+		Files.EnsureNoLinks(directory.Path);
 		if(!Directory.Exists(directory.Path))
 			return;
-
-		this.ValidateOwnedPath(installation, directory.Path);
-		Files.EnsureNoLinks(directory.Path);
 
 		if(!directory.Created)
 			throw new ContainerizationException(9, Properties.Resources.DockerHost_22_Message);
 
 		var marker = Path.Combine(directory.Path, ".containerizer-owner");
+		Files.EnsureNoLinks(marker);
 		var hasInvalidOwnership = File.Exists(marker) ?
 			File.ReadAllText(marker).Trim() != $"{installation.Name}/{directory.Token}" :
 			Directory.EnumerateFileSystemEntries(directory.Path).Any();
@@ -189,7 +204,9 @@ partial class DockerHost
 		if(hasInvalidOwnership)
 			throw new ContainerizationException(9, Properties.Resources.DockerHost_23_Message);
 
-		await this.ValidateDeletionTreeAsync(directory.Path, cancellation);
+		await this.ValidateMountsAsync(directory.Path, cancellation);
+		Files.ValidateTree(directory.Path);
+
 		foreach(var entry in Directory.EnumerateFileSystemEntries(directory.Path).Where(path => path != marker))
 		{
 			if(Directory.Exists(entry))
@@ -202,9 +219,8 @@ partial class DockerHost
 		Directory.Delete(directory.Path);
 	}
 
-	private async Task ValidateDeletionTreeAsync(string path, CancellationToken cancellation)
+	private async Task ValidateMountsAsync(string path, CancellationToken cancellation)
 	{
-		Files.ValidateTree(path);
 		var output = await this.RunCommandAsync("findmnt", ["--json", "--list", "--output", "TARGET"], null, cancellation);
 
 		using var json = JsonDocument.Parse(output);
@@ -232,11 +248,7 @@ partial class DockerHost
 
 	private static bool PathsOverlap(string left, string right) => left == right || left.StartsWith($"{right.TrimEnd('/')}/", StringComparison.Ordinal) || right.StartsWith($"{left.TrimEnd('/')}/", StringComparison.Ordinal);
 
-	private void ValidateOwnedPath(Installation installation, string path)
-	{
-		if(path != store.GetLogPath(installation.Name) && path != store.GetCachePath(installation.Name))
-			this.ValidateDataPath(path, installation.Name);
-	}
+	private bool IsDataPath(Installation installation, string path) => path != store.GetLogPath(installation.Name) && path != store.GetCachePath(installation.Name);
 
 	[GeneratedRegex(@"^\d+:\d+$")]
 	private static partial Regex GetOwnerRegex();

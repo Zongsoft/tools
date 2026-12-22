@@ -1079,6 +1079,8 @@ The executor checks the prerequisites of each explicitly scheduled migration and
 
 An ordinary uninstall removes this application's containers, anonymous volumes and networks while retaining data, release assets, migration records and images for diagnosis, reinstallation or a later purge. A purge additionally removes verified, owned local assets and exclusive images, deleting the registration last; an interrupted cleanup can simply be repeated. The shared executor, Docker and Compose, the original bundle media and remote data stay outside the purge scope.
 
+On Linux, `--purge` removes symbolic links inside verified service data directories, including dangling links, without following them to their targets. The managed directory itself, its ancestors and the `.containerizer-owner` marker must not be links. If ownership cannot be verified or a nested mount is present, cleanup stops with exit code `9` and retains the `CleanupFailed` state. Verify ownership, resolve the problem and run `containerizer uninstall --name NAME --purge` again.
+
 ### Upgrades and migrations
 
 Upgrades allow changes to applications, application configuration and ingress. Keep the target system constraints, infrastructure image identities, effective infrastructure configuration and bootstrap package set unchanged. Upgrades cannot switch into or out of `bootstrap=existing`. An ordinary uninstall followed by a reinstall still runs these checks.

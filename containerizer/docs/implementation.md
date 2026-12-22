@@ -435,6 +435,10 @@ Purge proceeds through: save `Uninstalling` → maintenance/host resource cleanu
 
 Deletion verifies actual ownership, directory markers, parent relationships, links and mount boundaries. Missing evidence cannot count as successful cleanup. Removing this application's image references preserves content still used by other containers or deployments. The shared executor, engine, other applications, original bundle media and remote databases remain outside cleanup; no reverse migrations or global prune are performed.
 
+On Linux, the executor verifies the creation record and `.containerizer-owner` for each registered service data directory. After `findmnt` checks mount boundaries, the executor opens each path component from the filesystem root with `openat` and `O_NOFOLLOW`. Subsequent operations use open directory descriptors. `statx` inspects entries without following links. The executor checks the device and inode when entering a child directory and before removing a directory. `unlinkat` removes links directly. Directory removal uses `AT_REMOVEDIR` and cannot enter a link substituted for the directory.
+
+The executor removes the ownership marker after clearing the contents. If interrupted just after marker removal, it can remove only an empty directory recorded as created by this installation. If the executor cannot check an entry safely, it stops and records a retryable failure. Logs, caches, release assets and archives still reject symbolic links.
+
 ## Preview sessions and process execution
 
 Run first validates the archive with shared `ContainerBundle`, then creates a privileged systemd container labelled with session/application ownership, without mounting the outer engine socket. The outer native architecture must match. Inner Docker uses overlay2 and independent storage; containerd uses a session anonymous volume.

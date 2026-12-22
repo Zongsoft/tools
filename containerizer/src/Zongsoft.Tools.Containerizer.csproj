@@ -3,18 +3,18 @@
 		<OutputType>Exe</OutputType>
 		<TargetFrameworks>net10.0;net11.0</TargetFrameworks>
 		<DefineConstants>$(DefineConstants);CONTAINERIZER</DefineConstants>
-		<Version>3.1.0</Version>
+		<Version>3.1.1</Version>
 		<PackAsTool>true</PackAsTool>
 		<ExecutorDirectory>../executor/src/bin/$(Configuration)/net11.0</ExecutorDirectory>
 		<ToolCommandName>dotnet-containerize</ToolCommandName>
 		<PackageDescription>The Zongsoft Containerization .NET Tool.</PackageDescription>
 		<PackageReleaseNotes>简体中文
-- 容器化可执行 JAR 时，设置 runtime=java@8 或 runtime=jre@8 即可使用内置 Eclipse Temurin JRE 8，无需自备 JRE 或自定义发行版模板。默认 Java 版本保持不变。
-- 制作时校验 Java 8 的构建号，完成清单锁定运行时版本和目标架构对应的 SHA-256 摘要。
+- 修复 Linux 上 uninstall --purge 遇到服务数据目录内的符号链接时清理失败的问题。对已核实归属的目录，只移除链接本身（包括断链），不跟随链接。普通卸载仍保留数据。
+- 请重新制作受影响的容器包，以包含修复后的执行器。升级制作工具不会自动更新已部署的执行器。
 
 English
-- Set runtime=java@8 or runtime=jre@8 to run an executable JAR with the built-in Eclipse Temurin JRE 8. No separate JRE or custom distribution template is needed. The default Java version is unchanged.
-- Containerizer verifies the Java 8 build number and records the runtime version and architecture-specific SHA-256 digest in the completed manifest.</PackageReleaseNotes>
+- Fixed a Linux uninstall --purge failure caused by symbolic links in service data directories. After verifying directory ownership, the executor removes links, including dangling links, without following them. Ordinary uninstall still preserves data.
+- Rebuild affected bundles to include the fixed executor. Updating the packaging tool does not update deployed executors.</PackageReleaseNotes>
 		<Product>Zongsoft Containerizer</Product>
 		<PackageProjectUrl>https://github.com/Zongsoft/tools/tree/main/containerizer</PackageProjectUrl>
 		<RepositoryUrl>https://github.com/Zongsoft/tools/tree/main/containerizer</RepositoryUrl>

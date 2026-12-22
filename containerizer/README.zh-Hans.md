@@ -1079,6 +1079,8 @@ containerizer status --name example
 
 普通卸载删除本应用的容器、匿名卷及网络，保留数据、发行资产、升迁记录和镜像，供排查、重装或后续 purge。purge 进一步删除核实归属的本地资产及独占镜像，最后删除安装记录；中断后可重复执行。全局执行器、Docker/Compose、原始交付介质及远端数据不属于 purge 范围。
 
+在 Linux 上，`--purge` 清理已核实归属的服务数据目录时，只删除其中的符号链接本身，包括断链，不循链接访问目标。受管目录本身、上级目录或归属标记 `.containerizer-owner` 不能是链接。归属无法核实或存在嵌套挂载时，清理会以退出码 `9` 停止并保留 `CleanupFailed` 状态。核实归属、排除异常后，重新执行 `containerizer uninstall --name NAME --purge`。
+
 ### 升级与升迁
 
 升级允许更新应用、应用配置和入口。请保持目标系统约束、基础设施镜像身份、有效配置和 bootstrap 包集合不变。升级时不能切换到或离开 `bootstrap=existing` 模式。普通卸载后重新安装仍会执行这些检查。
