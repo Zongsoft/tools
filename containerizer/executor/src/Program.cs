@@ -32,7 +32,8 @@ internal static class Program
 	{
 		if(arguments.Length == 1 && arguments[0] == "--protocol")
 		{
-			Console.WriteLine($"{{\"tool\":\"containerizer\",\"minimum\":{ContainerBundlePlan.ProtocolVersion},\"maximum\":{ContainerBundlePlan.ProtocolVersion}}}");
+			var version = typeof(Program).Assembly.GetName().Version.ToString(3);
+			Console.WriteLine($"{{\"tool\":\"containerizer\",\"version\":\"{version}\",\"minimum\":{ContainerBundlePlan.ProtocolVersion},\"maximum\":{ContainerBundlePlan.ProtocolVersion}}}");
 			return 0;
 		}
 

@@ -1052,6 +1052,10 @@ containerizer status --name example
 
 `--no-start` 仍会启动基础设施并执行升迁，只让应用和入口停在 `ReadyToStart`。命令执行前已处于维护状态时，同样不会自动启动应用。
 
+在同一主机上，所有实例共用 `/usr/local/bin/containerizer`。`install`、`prepare` 和 `upgrade` 会检查系统执行器。包内执行器版本更高且兼容所有已登记实例时，命令会自动更新。重复安装同一容器包也会进行这项检查。
+
+如果 `containerizer --protocol` 没有输出 `version`，首次更新请从新容器包目录运行 `./install.sh`，或使用包内的 `./containerizer prepare BUNDLE --name NAME`、`./containerizer upgrade BUNDLE --name NAME`。旧系统命令仍按旧规则运行。更新后可再次运行 `containerizer --protocol` 核对版本。
+
 首次安装或普通卸载后重装时，执行器按依赖顺序启动基础服务。若 `client` 通过[服务引用](docs/templates.zh-Hans.md#服务引用)或 `dependencies` 依赖 `store`，执行器会等 `store` 的容器健康检查通过后再启动 `client`。显式执行 `containerizer restart client --name example` 时也会先检查其直接依赖。升级沿用已运行的基础服务。
 
 执行器在每次显式编排的升迁前检查其所需的基础服务，在应用启动前检查全部基础服务。安装期间健康检查失败或超时会返回退出码 `6`，保留维护状态和原事务。排除故障后，执行 `containerizer recover --name example` 恢复，再执行 `containerizer start --name example` 启动应用和入口。

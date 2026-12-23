@@ -10,13 +10,18 @@
 		<PredefinedCulturesOnly>false</PredefinedCulturesOnly>
 		<IsAotCompatible>true</IsAotCompatible>
 		<AssemblyName>containerizer</AssemblyName>
-		<Version>1.0.0</Version>
 	</PropertyGroup>
 
 	<ItemGroup>
 		<DirectPInvoke Include="libc" />
 		<InternalsVisibleTo Include="Zongsoft.Tools.Containerizer.Executor.Tests" />
 	</ItemGroup>
+
+	<Target Name="ReadContainerizerVersion" BeforeTargets="GetAssemblyVersion">
+		<XmlPeek XmlInputPath="$(MSBuildThisFileDirectory)../../src/Zongsoft.Tools.Containerizer.csproj" Query="/Project/PropertyGroup/Version/text()">
+			<Output TaskParameter="Result" PropertyName="Version" />
+		</XmlPeek>
+	</Target>
 
 	<Import Project="..\..\.shared\Containerization.props" />
 </Project>

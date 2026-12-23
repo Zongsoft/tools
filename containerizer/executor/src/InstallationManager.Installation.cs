@@ -45,12 +45,14 @@ partial class InstallationManager
 
 		await host.VerifyTargetAsync(input, installation, cancellation);
 
-		if(installation?.Current != null)
+		using(var current = installation?.Current == null ? null : this.OpenCurrentBundle(installation))
 		{
-			using var current = this.OpenCurrentBundle(installation);
-			ValidateUpgrade(current.Plan, input.Plan);
+			if(current != null)
+				ValidateUpgrade(current.Plan, input.Plan);
 
-			if(installation.Current == input.Id && installation.Pending == null && installation.Status == "Installed" && !installation.IsInMaintenance)
+			await host.InstallExecutorAsync(input, cancellation);
+
+			if(current != null && installation.Current == input.Id && installation.Pending == null && installation.Status == "Installed" && !installation.IsInMaintenance)
 			{
 				await host.PrepareImagesAsync(current, cancellation);
 
@@ -62,7 +64,6 @@ partial class InstallationManager
 		}
 
 		var wasInMaintenance = installation?.IsInMaintenance == true;
-		await host.InstallExecutorAsync(input, cancellation);
 
 		using(var registrationLock = store.AcquireHostLock())
 		{

@@ -21,12 +21,9 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Collections.Generic;
-using System.Text.RegularExpressions;
-using System.Runtime.InteropServices;
 
 using Zongsoft.Tools.Containerizer.Protocol;
 
@@ -35,57 +32,6 @@ namespace Zongsoft.Tools.Containerizer.Execution;
 partial class DockerHost
 {
 	#region 公共方法
-	public async Task InstallExecutorAsync(ContainerBundle bundle, CancellationToken cancellation)
-	{
-		using var hostLock = store.AcquireHostLock();
-		var target = Installation.Paths.ExecutorPath;
-		var marker = Path.Combine(store.StateRoot, "executor.identity");
-		Files.EnsureNoLinks(target);
-
-		if(File.Exists(target))
-		{
-			if(!File.Exists(marker) || File.ReadAllText(marker).Trim() != Files.Hash(target))
-				throw new ContainerizationException(3, Properties.Resources.DockerHost_6_Message);
-
-			var metadata = await this.RunCommandAsync(target, ["--protocol"], null, cancellation);
-			using var json = JsonDocument.Parse(metadata);
-
-			if(json.RootElement.GetProperty("minimum").GetInt32() <= bundle.Plan.Schema && json.RootElement.GetProperty("maximum").GetInt32() >= bundle.Plan.Schema)
-				return;
-		}
-
-		foreach(var installation in store.List())
-		{
-			if(installation.Schema != ContainerBundlePlan.ProtocolVersion)
-				throw new ContainerizationException(3, Properties.Resources.DockerHost_7_Message);
-		}
-
-		var candidate = Files.ResolveRelativePath(bundle.Directory, "containerizer");
-		var protocol = await this.RunCommandAsync(candidate, ["--protocol"], null, cancellation);
-
-		using(var json = JsonDocument.Parse(protocol))
-		{
-			if(json.RootElement.GetProperty("tool").GetString() != "containerizer" ||
-				json.RootElement.GetProperty("minimum").GetInt32() != ContainerBundlePlan.ProtocolVersion ||
-				json.RootElement.GetProperty("maximum").GetInt32() < bundle.Plan.Schema)
-				throw new ContainerizationException(3, Properties.Resources.DockerHost_8_Message);
-		}
-
-		var staging = $"{target}.{Guid.NewGuid().ToString("N")}";
-		Directory.CreateDirectory(Path.GetDirectoryName(target));
-
-		try
-		{
-			File.Copy(candidate, staging);
-			if(!OperatingSystem.IsWindows())
-				File.SetUnixFileMode(staging, (UnixFileMode)493);
-
-			File.Move(staging, target, true);
-			Files.Write(marker, Files.Hash(target));
-		}
-		finally { if(File.Exists(staging)) File.Delete(staging); }
-	}
-
 	public async Task PrepareBootstrapAsync(ContainerBundle bundle, Installation installation, CancellationToken cancellation)
 	{
 		var engineProbe = await runner.RunAsync("sh", ["-c", "command -v docker"], null, cancellation, 30);

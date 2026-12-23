@@ -425,9 +425,17 @@ Phase starts, successes, failures and migration attempts are persisted. Failure 
 
 Migration state is retained per migration version. Successful records are reused only after the original launcher's check succeeds; a new archive with the same version cannot skip that check merely because the version matches. Started, Failed, `Interrupted` and Unknown require explicit retry-migration for the corresponding version in the current transaction. Attempts are saved before execution and become `Succeeded` only after apply and check succeed. Containerizer logs retain version, operation and exit code rather than arbitrary script output or full SQL.
 
+### Shared executor updates
+
+After checking the host and upgrade constraints, `install`, `prepare` and `upgrade` check the system executor. If the release ID matches, the status is `Installed` and no transaction or maintenance is pending, only image and health checks follow. Migrations and services do not run again.
+
+The `--protocol` response includes `version` alongside `tool`, `minimum` and `maximum`. The executor build reads its version from the packaging tool project. Components are compared numerically with a missing fourth component treated as zero. Neither the application version nor the manifest's `toolVersion` selects an update. A compatible installed executable stays in place if the hashes match or its version is equal to or newer than the candidate's. A compatible versioned candidate can replace a legacy executor that reports only its protocol range. If both omit the version, a compatible installed executable stays in place. Invalid versions and unresolved protocol conflicts stop the operation.
+
+Under the host lock, the executor checks the system command and `executor.identity` for links and verifies the ownership hash. It stages the candidate beside the system command and checks its manifest hash before probing and again before publication. Replacement requires compatibility with the bundle and all retained registrations, plus a second ownership check. Each file is replaced in its own directory. If publishing the identity fails, the executor restores the previous command from backup or removes the newly installed command on first installation. If a power loss leaves a hash mismatch, the next check preserves both files and reports an ownership conflict.
+
 ### Asset retention and cleanup
 
-`InstallationStore` owns `apps/<name>/installation.json`, `releases/<id>/assets`, success history and migration directories. Once copied and verified, managed assets supply stable mount/recovery paths independently of the original extraction directory. Shared executor reuse/replacement checks ownership hashes and protocol ranges; unknown existing files conflict. Application version numbers do not select executor updates.
+`InstallationStore` owns `apps/<name>/installation.json`, `releases/<id>/assets`, success history and migration directories. Once copied and verified, managed assets supply stable mount/recovery paths independently of the original extraction directory.
 
 Ordinary uninstall retains registration, release assets, migration records, logs, persistent directories and images, removing this application's containers, anonymous volumes and networks. Reinstallation restores infrastructure containers and rechecks retained state without reinitializing preserved data.
 

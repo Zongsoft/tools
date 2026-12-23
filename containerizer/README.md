@@ -1052,6 +1052,10 @@ Target options are space-separated, and `BUNDLE` means a bundle archive or an ex
 
 `--no-start` still starts infrastructure and runs migrations, leaving applications and ingress at `ReadyToStart`. Being in maintenance before the command also suppresses automatic application startup.
 
+All installations on a host share `/usr/local/bin/containerizer`. The `install`, `prepare` and `upgrade` commands check the system executor, even when you reinstall the same bundle. They update it automatically when the bundled executor is newer and compatible with all registered installations.
+
+If `containerizer --protocol` omits `version`, use the new bundle's executor for the first update. Run `./install.sh` from the extracted bundle, or use `./containerizer prepare BUNDLE --name NAME` or `./containerizer upgrade BUNDLE --name NAME` there. The old system command still follows its original rules. Run `containerizer --protocol` again to verify the installed version.
+
 On first installation or reinstallation after ordinary uninstall, the executor starts infrastructure services in dependency order. If `client` depends on `store` through a [service reference](docs/templates.md#service-references) or `dependencies`, the executor waits for the container health check on `store` to pass before starting `client`. An explicit `containerizer restart client --name example` also checks the infrastructure service’s direct dependencies first. Upgrades reuse running infrastructure.
 
 The executor checks the prerequisites of each explicitly scheduled migration and checks all infrastructure before starting applications. An infrastructure health failure or timeout during installation returns exit code `6` and preserves maintenance mode and the original transaction. After fixing the cause, run `containerizer recover --name example`, then `containerizer start --name example` to start applications and ingress.

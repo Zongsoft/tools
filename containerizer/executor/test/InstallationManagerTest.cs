@@ -20,7 +20,7 @@ public sealed partial class InstallationManagerTest : IDisposable
 	public InstallationManagerTest()
 	{
 		Directory.CreateDirectory(_root);
-		_store = new InstallationStore(Path.Combine(_root, "registry"), Path.Combine(_root, "logs"), Path.Combine(_root, "cache"), Path.Combine(_root, "run"));
+		_store = new InstallationStore(Path.Combine(_root, "registry"), Path.Combine(_root, "logs"), Path.Combine(_root, "cache"), Path.Combine(_root, "run"), Path.Combine(_root, "bin", "containerizer"));
 		_host.Stopping = installation => Assert.True(_store.Load(installation.Name).IsInMaintenance);
 		_manager = new InstallationManager(_store, _host);
 	}
@@ -650,13 +650,17 @@ public sealed partial class InstallationManagerTest : IDisposable
 		Assert.Equal("updated", File.ReadAllText(Path.Combine(bundle.Directory, Assert.Single(app.Mounts).Source)));
 	}
 
-	[Fact]
-	public async Task SameCompletedBundleDoesNotStopOrRecreateServicesAsync()
+	[Theory]
+	[InlineData("install")]
+	[InlineData("prepare")]
+	[InlineData("upgrade")]
+	public async Task SameCompletedBundleDoesNotStopOrRecreateServicesAsync(string command)
 	{
 		var input = this.CreateBundle("1.0", true);
 		await this.RunAsync("install", input);
 		_host.Calls.Clear();
-		await this.RunAsync("install", input);
+		await this.RunAsync(command, input, "--name", "example");
+		Assert.Equal(2, _host.ExecutorChecks);
 		Assert.Equal(["health:redis", "health:web"], _host.Calls);
 		Assert.Equal(1, _host.MigrationApplyCount);
 	}
@@ -1184,9 +1188,16 @@ public sealed partial class InstallationManagerTest : IDisposable
 		public bool FinalPurgeFails { get; set; }
 		public Action<Installation> Stopping { get; set; }
 		public Action<Installation> PreparingDirectories { get; set; }
+		public int ExecutorChecks { get; private set; }
 		public int UninstallCount { get; private set; }
 		public Task VerifyTargetAsync(ContainerBundle bundle, Installation installation, CancellationToken cancellation) => this.TargetVerificationFails ? throw new ContainerizationException(3, "Simulated target failure") : Task.CompletedTask;
-		public Task InstallExecutorAsync(ContainerBundle bundle, CancellationToken cancellation) => Task.CompletedTask;
+
+		public Task InstallExecutorAsync(ContainerBundle bundle, CancellationToken cancellation)
+		{
+			this.ExecutorChecks++;
+			return Task.CompletedTask;
+		}
+
 		public Task PrepareBootstrapAsync(ContainerBundle bundle, Installation installation, CancellationToken cancellation) => Task.CompletedTask;
 		public Task PrepareImagesAsync(ContainerBundle bundle, CancellationToken cancellation) => this.ImagePreparationFails ? throw new ContainerizationException(5, "Simulated image failure") : Task.CompletedTask;
 		public Task PrepareDirectoriesAsync(ContainerBundle bundle, Installation installation, CancellationToken cancellation)

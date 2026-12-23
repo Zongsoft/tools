@@ -3,18 +3,18 @@
 		<OutputType>Exe</OutputType>
 		<TargetFrameworks>net10.0;net11.0</TargetFrameworks>
 		<DefineConstants>$(DefineConstants);CONTAINERIZER</DefineConstants>
-		<Version>3.1.1</Version>
+		<Version>3.1.2</Version>
 		<PackAsTool>true</PackAsTool>
 		<ExecutorDirectory>../executor/src/bin/$(Configuration)/net11.0</ExecutorDirectory>
 		<ToolCommandName>dotnet-containerize</ToolCommandName>
 		<PackageDescription>The Zongsoft Containerization .NET Tool.</PackageDescription>
 		<PackageReleaseNotes>简体中文
-- 修复 Linux 上 uninstall --purge 遇到服务数据目录内的符号链接时清理失败的问题。对已核实归属的目录，只移除链接本身（包括断链），不跟随链接。普通卸载仍保留数据。
-- 请重新制作受影响的容器包，以包含修复后的执行器。升级制作工具不会自动更新已部署的执行器。
+- 修复 Linux 系统执行器在协议范围不变时未自动更新的问题。install、prepare 和 upgrade 会检查包内执行器版本，重复安装同一容器包也会检查。仅在兼容所有已登记实例时升级，避免旧包降级。
+- 若系统命令 containerizer --protocol 未显示 version，首次更新请使用新容器包内的 ./install.sh 或 ./containerizer。
 
 English
-- Fixed a Linux uninstall --purge failure caused by symbolic links in service data directories. After verifying directory ownership, the executor removes links, including dangling links, without following them. Ordinary uninstall still preserves data.
-- Rebuild affected bundles to include the fixed executor. Updating the packaging tool does not update deployed executors.</PackageReleaseNotes>
+- Fixed automatic updates of the shared Linux executor when the protocol range stays the same. The install, prepare and upgrade commands check the bundled executor version even on repeated installs. Updates require compatibility with all registered installations and prevent downgrades.
+- If the system command containerizer --protocol omits version, use ./install.sh or ./containerizer from the new bundle for the first update.</PackageReleaseNotes>
 		<Product>Zongsoft Containerizer</Product>
 		<PackageProjectUrl>https://github.com/Zongsoft/tools/tree/main/containerizer</PackageProjectUrl>
 		<RepositoryUrl>https://github.com/Zongsoft/tools/tree/main/containerizer</RepositoryUrl>

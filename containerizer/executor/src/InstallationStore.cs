@@ -26,13 +26,14 @@ using Zongsoft.Tools.Containerizer.Protocol;
 
 namespace Zongsoft.Tools.Containerizer.Execution;
 
-internal sealed class InstallationStore(string stateRoot = Installation.Paths.StateDirectory, string logRoot = Installation.Paths.LogDirectory, string cacheRoot = Installation.Paths.CacheDirectory, string runtimeRoot = Installation.Paths.RuntimeDirectory)
+internal sealed class InstallationStore(string stateRoot = Installation.Paths.StateDirectory, string logRoot = Installation.Paths.LogDirectory, string cacheRoot = Installation.Paths.CacheDirectory, string runtimeRoot = Installation.Paths.RuntimeDirectory, string executorPath = Installation.Paths.ExecutorPath)
 {
 	#region 公共属性
 	public string StateRoot { get; } = Path.GetFullPath(stateRoot);
 	public string LogRoot { get; } = Path.GetFullPath(logRoot);
 	public string CacheRoot { get; } = Path.GetFullPath(cacheRoot);
 	public string RuntimeRoot { get; } = Path.GetFullPath(runtimeRoot);
+	public string ExecutorPath { get; } = Path.GetFullPath(executorPath);
 	#endregion
 
 	#region 公共方法
